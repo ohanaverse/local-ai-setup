@@ -50,7 +50,7 @@ func (m *model) handleAgentFormUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.formCursor = (m.formCursor + 1) % agentFormFields
 			m.focusAgentField()
 			return m, nil
-		case tea.KeyUp:
+		case tea.KeyShiftTab, tea.KeyUp:
 			m.formCursor = (m.formCursor + agentFormFields - 1) % agentFormFields
 			m.focusAgentField()
 			return m, nil

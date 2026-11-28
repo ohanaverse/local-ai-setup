@@ -57,8 +57,8 @@ func TestAgentForm_EmptyNameErrors(t *testing.T) {
 }
 
 // TestAgentForm_FieldsAreNameAndInstalled verifies that the form shows only
-// Name and the read-only Installed line, and that Tab and Up cycle through
-// exactly those two. Why: the Supported Providers and Default Provider inputs
+// Name and the read-only Installed line, and that Tab, Shift+Tab and Up cycle
+// through exactly those two. Why: the Supported Providers and Default Provider inputs
 // were removed with the derived eligibility rule (#763); a leftover label or a
 // wrap at the old size of 4 would leave dead cursor positions.
 func TestAgentForm_FieldsAreNameAndInstalled(t *testing.T) {
@@ -89,6 +89,10 @@ func TestAgentForm_FieldsAreNameAndInstalled(t *testing.T) {
 	press(tea.KeyUp)
 	if m.formCursor != 1 {
 		t.Errorf("Up from 0: formCursor = %d, want 1", m.formCursor)
+	}
+	press(tea.KeyShiftTab)
+	if m.formCursor != 0 {
+		t.Errorf("Shift+Tab from 1: formCursor = %d, want 0", m.formCursor)
 	}
 }
 

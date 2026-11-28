@@ -309,9 +309,8 @@ func TestSave_ValidatesOnlyTheSessionRules(t *testing.T) {
 // TestSaveNeverWritesASynthesizedAgent pins the spec's rule for the session
 // load: config.LoadSession adds an in-memory agent for each driver with no
 // entry (Synthesized), and a save through the real saveCmd must write only
-// the file's own agents. A synthesized claude written to config.toml would
-// pin claude to whatever providers it was saved with and stop accepting every
-// provider.
+// the file's own agents. Persisting a synthesized claude would turn a driver
+// wt inferred into a configured entry the user never added.
 func TestSaveNeverWritesASynthesizedAgent(t *testing.T) {
 	scratchConfigHome(t)
 	if err := os.MkdirAll(config.Dir(), 0o755); err != nil {

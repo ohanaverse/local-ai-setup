@@ -117,9 +117,8 @@ func TestAgentsTab_InstalledAnnotation(t *testing.T) {
 }
 
 // TestAgentsTabShowsNoProviderColumns verifies that an item's title and
-// description carry neither the supported-provider list nor a "default:" line,
-// even when the stored entry has both. Why: eligibility is derived (#763), so
-// the list is no longer something the tab can truthfully show; the title is
+// description contain no provider or default-provider field: eligibility is
+// derived (#763) and an agent entry no longer has either field. The title is
 // the name and the marker, the description only an issue.
 func TestAgentsTabShowsNoProviderColumns(t *testing.T) {
 	it := agentItem{
