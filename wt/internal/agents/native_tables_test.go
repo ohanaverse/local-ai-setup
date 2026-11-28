@@ -15,9 +15,10 @@ import (
 // name is a registered model-driven driver; the drivers outside the set are
 // exactly pi and opencode (so a new driver forces a decision about its native
 // provider); a native-only agent's Build ignores the model, so offering it
-// only its own native row loses nothing; and claude, codex and copilot's
-// native rows never carry the gateway origin or token, which is what makes
-// offering an agent its own native row safe.
+// only its own native row loses nothing; and every native-capable agent's
+// native row never carries the gateway origin or token, which is what makes
+// offering an agent its own native row safe (driven by the table, so a
+// driver added to NativeCapableAgents is checked without editing this test).
 func TestNativeTablesMatchTheDrivers(t *testing.T) {
 	// (1) every native-capable name is a registered, non-command driver.
 	for _, n := range config.NativeCapableAgents {
@@ -56,8 +57,8 @@ func TestNativeTablesMatchTheDrivers(t *testing.T) {
 		}
 	}
 
-	// (4) a native row of claude, codex or copilot carries no gateway fact.
-	for _, n := range []string{"claude", "codex", "copilot"} {
+	// (4) a native row of any native-capable agent carries no gateway fact.
+	for _, n := range config.NativeCapableAgents {
 		fakeBin(t, n)
 		cmd, _, err := BuildLaunchCmdGateway(n, nativeModel(n), t.TempDir(), false, testGW(), nil, nil)
 		if err != nil {

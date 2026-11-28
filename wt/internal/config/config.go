@@ -929,7 +929,12 @@ var NativeOnlyAgents = []string{"agy"}
 // in this leaf package for the same reason as NativeOnlyAgents, and
 // internal/agents' TestNativeTablesMatchTheDrivers pins it to the drivers.
 // It has no production reader yet: PR 2's wt-model seeding reads it, and today
-// only that test does.
+// only that test does. Deliberately, catalog.providerEligible's clause 3 does
+// NOT consult it: any native row reaches the agent its id names, for every
+// name, so a hand-added pi or opencode native row is offered to that agent
+// (never to any other) — the name-equality rule is the spec's frozen wording
+// (2026-11-28-derived-agent-eligibility-design.md, "The rule"), so this table
+// drives only PR 2's seeding and the driver-pinning test, never eligibility.
 var NativeCapableAgents = []string{"claude", "codex", "copilot", "agy"}
 
 // IsSubscriptionProvider reports whether id is the Claude subscription
