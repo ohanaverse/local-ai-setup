@@ -898,6 +898,17 @@ func sharedBlockAmbiguous(root *yaml.Node, block string) bool {
 	return mergeAmbiguous(resolvedBlock(root, block), mergeDepth)
 }
 
+// blockUnreadable reports whether block is present and its resolution carries
+// repeated merge keys somewhere, so wt's first-source reading and the proxy's
+// last-source one can disagree about a key inside it (sharedBlockAmbiguous).
+// A block absent from every source is not unreadable: there is nothing to
+// disagree about (a literal key, written by wt or by hand, beats the root's
+// merges in both readers alike). Readers use it to fail closed on a block
+// whose keys they cannot vouch for.
+func blockUnreadable(root *yaml.Node, block string) bool {
+	return mergedGet(root, block) != nil && sharedBlockAmbiguous(root, block)
+}
+
 // sharedBlockLacks says whether a block EnsureSettings skipped (a whole-value
 // alias or a root merge, so a write would change what other keys share, or a
 // literal block read through repeated merge keys, which it is not safe to
@@ -1024,12 +1035,18 @@ func ensureStoreModelInDB(root *yaml.Node) {
 // dbRoutesOffWarning says why database routes are off for a config.yaml
 // whose store_model_in_db is not on and that EnsureSettings will not turn on
 // (a hand-written opt-out, or a general_settings it cannot write: shared,
-// read through repeated merge keys, or not a mapping), or
-// "" when they are on or this write enables them. Reported only when the
-// caller would use them (Options.Admin set).
+// read through repeated merge keys, or not a mapping), or "" when they are
+// on or this write enables them. A general_settings whose resolution carries
+// repeated merge keys can hold store_model_in_db either way as far as wt can
+// tell (it reads the first source, the proxy the last), so wt says it cannot
+// tell instead of claiming either state. Reported only when the caller would
+// use them (Options.Admin set).
 func (f *File) dbRoutesOffWarning() string {
 	const off = "database routes are off and local routes stay in config.yaml with a restart per change"
 	root := f.root()
+	if blockUnreadable(root, "general_settings") {
+		return "general_settings is read through repeated merge keys (<<), so wt cannot tell whether the proxy has the database routes on; set store_model_in_db in one plain mapping to settle it"
+	}
 	switch storeModelInDB(root) {
 	case storeOn:
 		return ""

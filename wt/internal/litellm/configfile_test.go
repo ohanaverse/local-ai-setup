@@ -1648,8 +1648,8 @@ func TestEnsureSettingsDoesNotWriteOverAnOptOutAnAliasedListSupplies(t *testing.
 // source's value, mergedGet reads the first's null as absent, and wt used to
 // write a default beside the merges, which an explicit key beats, destroying
 // the user's opt-out. Now nothing is written, store_model_in_db included
-// (cancelOnDisconnectSkipped guards both), and the database-routes-off text
-// names the new reason.
+// (cancelOnDisconnectSkipped guards both), and the database-routes warning
+// says wt cannot tell which way the proxy resolves the block.
 func TestEnsureSettingsNeverWritesOverAValueASecondMergeSupplies(t *testing.T) {
 	t.Run("router_settings", func(t *testing.T) {
 		f, err := Open(writeConfig(t, "a: &a {session_affinity_repin_on_failover: null}\nb: &b {session_affinity_repin_on_failover: false}\nrouter_settings:\n  <<: *a\n  <<: *b\nmodel_list: []\n"+settledWithoutAffinity))
@@ -1673,7 +1673,7 @@ func TestEnsureSettingsNeverWritesOverAValueASecondMergeSupplies(t *testing.T) {
 		if f.Changed() {
 			t.Fatalf("EnsureSettings wrote into an ambiguous general_settings:\n%s", enc(t, f))
 		}
-		want := "general_settings " + whyRepeated + ", so wt did not write store_model_in_db: true; database routes are off and local routes stay in config.yaml with a restart per change"
+		want := "general_settings is read through repeated merge keys (<<), so wt cannot tell whether the proxy has the database routes on; set store_model_in_db in one plain mapping to settle it"
 		if got := f.dbRoutesOffWarning(); got != want {
 			t.Fatalf("dbRoutesOffWarning = %q, want %q", got, want)
 		}
@@ -1802,6 +1802,64 @@ func TestDBRoutesOffWarningTextIsUnchangedForANonMappingGeneralSettings(t *testi
 			}
 		})
 	}
+}
+
+// TestDBRoutesOffWarningCannotTellUnderRepeatedMerges pins the one case the
+// first-source read cannot settle: a general_settings whose resolution chain
+// carries repeated merge keys, so the proxy (last source wins under PyYAML)
+// may see a different store_model_in_db than wt (first source). wt does not
+// claim the routes are off, or on: it says it cannot tell, whatever its own
+// read of the key says (#762 follow-up). A block absent from every source
+// stays writable, so a literal key beats the root merges and the warning
+// stays silent.
+func TestDBRoutesOffWarningCannotTellUnderRepeatedMerges(t *testing.T) {
+	const want = "general_settings is read through repeated merge keys (<<), so wt cannot tell whether the proxy has the database routes on; set store_model_in_db in one plain mapping to settle it"
+	// First source says on / off / nothing; the literal block or the alias
+	// sources make the resolution repeated-merge either way. In every shape
+	// wt's read disagrees with (or might disagree with) the proxy's, so the
+	// warning is the same.
+	cases := map[string]string{
+		"literal block, first source on":                      "a: &a {store_model_in_db: true}\nb: &b {store_model_in_db: false}\ngeneral_settings:\n  <<: *a\n  <<: *b\n",
+		"literal block, first source off":                     "a: &a {store_model_in_db: false}\nb: &b {store_model_in_db: true}\ngeneral_settings:\n  <<: *a\n  <<: *b\n",
+		"literal block, key in no source but repeated merges": "a: &a {cancel_on_disconnect: true}\nb: &b {cancel_on_disconnect: null}\ngeneral_settings:\n  <<: *a\n  <<: *b\n",
+		"aliased block with two inner merges":                 "k: &k {store_model_in_db: true}\nn: &n {store_model_in_db: false}\nr: &r {<<: *k, <<: *n}\ngeneral_settings: *r\n",
+		"root merges, both sources carry the block":           "a: &a {general_settings: {store_model_in_db: true}}\nb: &b {general_settings: {store_model_in_db: false}}\n<<: *a\n<<: *b\n",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, err := Open(writeConfig(t, body+"model_list: []\n"+litellmSettingsDone+affinitySettings))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := f.dbRoutesOffWarning(); got != want {
+				t.Fatalf("dbRoutesOffWarning = %q, want %q", got, want)
+			}
+		})
+	}
+	// An ambiguous root with no general_settings anywhere: nothing to disagree
+	// about, the key is written (a literal beats the merges in both readers),
+	// and the warning stays silent.
+	t.Run("absent everywhere stays silent", func(t *testing.T) {
+		f, err := Open(writeConfig(t, "a: &a {x: 1}\nb: &b {y: 2}\n<<: *a\n<<: *b\nmodel_list: []\n"+litellmSettingsDone+affinitySettings))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.dbRoutesOffWarning(); got != "" {
+			t.Fatalf("dbRoutesOffWarning = %q, want silence (the write turns the routes on)", got)
+		}
+	})
+	// One merge: both readers agree, so the old messages stand (the #758 pins
+	// cover the shared shapes in detail).
+	t.Run("single merge is not ambiguous", func(t *testing.T) {
+		f, err := Open(writeConfig(t, "a: &a {store_model_in_db: false}\ngeneral_settings:\n  <<: *a\nmodel_list: []\n"+litellmSettingsDone+affinitySettings))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "general_settings.store_model_in_db is not true; database routes are off and local routes stay in config.yaml with a restart per change"
+		if got := f.dbRoutesOffWarning(); got != want {
+			t.Fatalf("dbRoutesOffWarning = %q, want %q", got, want)
+		}
+	})
 }
 
 // TestSkipWarningsNameALiteralBlockThatIsNotAMapping pins #762: a hand edit
