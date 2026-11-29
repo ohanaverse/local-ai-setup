@@ -244,7 +244,8 @@ func TestUsageBadSinceNeverCallsTheServer(t *testing.T) {
 func TestUsageHostileGroupIsEscaped(t *testing.T) {
 	rep := usageFixtureReport(t, usageSampleFixture)
 	rep.Aliases[0].ID = "alias/x\x1b[2J\u202eevil"
-	rep.Models[0].Model = "m\x1b]0;t\a"
+	// No id, so MODEL prints the logged string itself.
+	rep.Models[0].Model, rep.Models[0].ID = "m\x1b]0;t\a", ""
 	a, _ := usageRig(t, rep)
 	out, _, err := runUsageCmd(t, a)
 	if err != nil {
