@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 )
 
 // aliasRegistry is baseRegistry plus two cloud models with windows, one
@@ -185,7 +184,7 @@ targets = [{ model = "openrouter/big" }, { model = "openrouter/small" }]
 id = "alias/withheld"
 targets = [{ model = "openrouter/big" }, { model = "openrouter/unknown" }]
 `)
-	views := AliasViews(loadCfg(t), tiers.Index{})
+	views := AliasViews(loadCfg(t))
 	want := []AliasView{
 		{ID: "alias/known", Targets: targets("openrouter/big", 1, "openrouter/small", 2), Context: 131072, Limiting: "openrouter/small"},
 		{ID: "alias/withheld", Targets: targets("openrouter/big", 1, "openrouter/unknown", 2), Context: 0, Limiting: "openrouter/unknown"},
@@ -225,7 +224,7 @@ targets = [{ model = "openrouter/big", order = 2 }, { model = "openrouter/small"
 	if want := targets("openrouter/big", 2, "openrouter/small", 2); !slices.Equal(nw.Targets, want) {
 		t.Fatalf("alias/new targets = %v, want %v", nw.Targets, want)
 	}
-	views := AliasViews(cfg, tiers.Index{})
+	views := AliasViews(cfg)
 	var ov AliasView
 	for _, v := range views {
 		if v.ID == "alias/old" {
@@ -391,12 +390,12 @@ func TestAliasWindowChange(t *testing.T) {
 		"same":         {"alias/x", targets("openrouter/big", 1), false, true, 262144, 262144},
 		"min of group": {"alias/x", targets("openrouter/big", 1, "openrouter/small", 2), true, true, 262144, 131072},
 	} {
-		wc := AliasWindowChange(cfg, tiers.Index{}, AliasRequest{ID: tc.id, Targets: tc.t})
+		wc := AliasWindowChange(cfg, AliasRequest{ID: tc.id, Targets: tc.t})
 		if wc.Shrinks != tc.shrinks || wc.Had != tc.had || wc.Old != tc.old || wc.New != tc.new {
 			t.Errorf("%s: %+v, want shrinks %v had %v old %d new %d", name, wc, tc.shrinks, tc.had, tc.old, tc.new)
 		}
 	}
-	wc := AliasWindowChange(cfg, tiers.Index{}, AliasRequest{ID: "alias/x", Targets: targets("openrouter/small", 1)})
+	wc := AliasWindowChange(cfg, AliasRequest{ID: "alias/x", Targets: targets("openrouter/small", 1)})
 	if got, want := wc.ShrinkSentence("alias/x", 2), "alias/x's context window would go from 262144 to 131072 tokens; 2 client session(s) use it and keep the window they launched with"; got != want {
 		t.Errorf("sentence = %q", got)
 	}
@@ -415,7 +414,7 @@ func TestShrinkGuardIsSilentWhenTheOldWindowIsZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := loadCfg(t)
-	wc := AliasWindowChange(cfg, tiers.Index{}, AliasRequest{ID: "alias/x", Targets: targets("openrouter/small", 1)})
+	wc := AliasWindowChange(cfg, AliasRequest{ID: "alias/x", Targets: targets("openrouter/small", 1)})
 	if wc.Shrinks || !wc.Had || wc.Old != 0 || wc.New != 131072 {
 		t.Errorf("%+v, want no shrink, had, old 0, new 131072", wc)
 	}
@@ -430,7 +429,7 @@ func TestSetAliasGuardRunsInsideTheWrite(t *testing.T) {
 	r := AliasRequest{ID: "alias/g", Targets: targets("openrouter/big", 1)}
 	var seen int
 	r.Guard = func(cfg *config.Config) error {
-		wc := AliasWindowChange(cfg, tiers.Index{}, r)
+		wc := AliasWindowChange(cfg, r)
 		seen = wc.New
 		return errors.New("guard says no")
 	}
@@ -598,7 +597,7 @@ func TestSetAliasesGuardRunsInsideTheWrite(t *testing.T) {
 	var seen int
 	second := AliasRequest{ID: "alias/g", Targets: targets("openrouter/big", 1)}
 	second.Guard = func(cfg *config.Config) error {
-		seen = AliasWindowChange(cfg, tiers.Index{}, second).New
+		seen = AliasWindowChange(cfg, second).New
 		return errors.New("guard says no")
 	}
 	_, err := SetAliases([]AliasRequest{{ID: "alias/a", Targets: targets("openrouter/small", 1)}, second})

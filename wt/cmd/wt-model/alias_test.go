@@ -520,7 +520,7 @@ func TestAliasShrinkGuardRefusesWhenNothingWasApproved(t *testing.T) {
 	req := modeladmin.AliasRequest{ID: "alias/x", Targets: []config.AliasTarget{{Model: "openrouter/big", Order: 1}}}
 	// Between the check (131072 -> 262144, no shrink) and the write, big loses
 	// its window.
-	req.Guard = aliasShrinkGuard(h.tiersIndex(), req, false, false, 0, 0)
+	req.Guard = aliasShrinkGuard(req, false, false, 0, 0)
 	b := strings.Replace(mustRead(t, path), "context_window = 262144", "", 1)
 	if err := os.WriteFile(path, []byte(b), 0o600); err != nil {
 		t.Fatal(err)

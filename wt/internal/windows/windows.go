@@ -2,8 +2,7 @@
 // model have, for the places that must say so (a gateway slot, a LiteLLM
 // route). The answer is the registry's context_window and nothing else: never
 // tiers.toml (so a "largest_row" window, bug #470, can never be declared) and
-// never an identity. It imports config, and tiers only for the parameter its
-// callers still pass.
+// never an identity. It imports only config.
 package windows
 
 import (
@@ -11,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 )
 
 // Model returns m's context window in tokens, 0 when unknown: the registry's
@@ -19,7 +17,7 @@ import (
 // or malformed value (the loader's config.MalformedContextTokens, -1) is
 // unknown, and an unknown window is never filled in from tiers.toml: the
 // window a model serves is the one its owner states.
-func Model(_ *config.Config, m config.Model, _ tiers.Index) int {
+func Model(m config.Model) int {
 	if m.ContextWindow > 0 {
 		return int(m.ContextWindow)
 	}
@@ -33,13 +31,13 @@ func Model(_ *config.Config, m config.Model, _ tiers.Index) int {
 // exactly one model: a minimum over the known targets alone would
 // over-declare, and a client would compact too late on the target with the
 // smaller window. An alias with no targets reads (0, "").
-func Alias(cfg *config.Config, a config.Alias, _ tiers.Index) (min int, limiting string) {
+func Alias(cfg *config.Config, a config.Alias) (min int, limiting string) {
 	for _, t := range cfg.AliasTargets(a) {
 		i := config.IndexModelByID(cfg.Models, t.Model)
 		if i < 0 || cfg.CheckModelRow(t.Model) != nil {
 			return 0, t.Model
 		}
-		w := Model(cfg, cfg.Models[i], tiers.Index{})
+		w := Model(cfg.Models[i])
 		if w <= 0 {
 			return 0, t.Model
 		}

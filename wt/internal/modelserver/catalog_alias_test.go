@@ -114,7 +114,7 @@ func TestAliasRowsKeepTheWireInvariants(t *testing.T) {
 	for _, l := range locals {
 		for _, c := range clouds {
 			for _, routed := range []map[string]bool{nil, {"alias/x": true}, {}} {
-				rows := aliasRows(cfg, []modelapi.Row{l, c}, nil, testSessions(), routed, 0)
+				rows := aliasRows(cfg, []modelapi.Row{l, c}, testSessions(), routed, 0)
 				if len(rows) != 1 {
 					t.Fatalf("rows = %d", len(rows))
 				}

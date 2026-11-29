@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/tomlw"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/windows"
 )
@@ -389,7 +388,7 @@ type AliasView struct {
 
 // AliasViews is every registry alias, malformed ones included (the listing
 // warns about them), in file order.
-func AliasViews(cfg *config.Config, ix tiers.Index) []AliasView {
+func AliasViews(cfg *config.Config) []AliasView {
 	out := make([]AliasView, 0, len(cfg.Aliases))
 	for _, a := range cfg.Aliases {
 		v := AliasView{ID: a.ID, RedirectTo: a.RedirectTo, Targets: slices.Clone(cfg.AliasTargets(a))}
@@ -398,7 +397,7 @@ func AliasViews(cfg *config.Config, ix tiers.Index) []AliasView {
 				v.Targets[i].Order = i + 1
 			}
 		}
-		v.Context, v.Limiting = windows.Alias(cfg, a, ix)
+		v.Context, v.Limiting = windows.Alias(cfg, a)
 		out = append(out, v)
 	}
 	return out
@@ -596,13 +595,13 @@ type WindowChange struct {
 // AliasWindowChange works out the window change of setting req over cfg. It
 // is the one home of the shrink rule: `wt-model alias set` and the Aliases tab
 // both ask it. cfg is not changed.
-func AliasWindowChange(cfg *config.Config, ix tiers.Index, req AliasRequest) WindowChange {
+func AliasWindowChange(cfg *config.Config, req AliasRequest) WindowChange {
 	w := WindowChange{}
 	w.After, w.Alias = ConfigWithAlias(cfg, req)
-	w.New, _ = windows.Alias(w.After, w.Alias, ix)
+	w.New, _ = windows.Alias(w.After, w.Alias)
 	if old, ok := cfg.AliasByID(req.ID); ok {
 		w.Had = true
-		w.Old, _ = windows.Alias(cfg, old, ix)
+		w.Old, _ = windows.Alias(cfg, old)
 	}
 	w.Shrinks = w.Had && w.Old > 0 && (w.New <= 0 || w.New < w.Old)
 	return w
