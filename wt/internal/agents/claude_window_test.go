@@ -14,9 +14,10 @@ import (
 // windowModels returns a constructor for "provider/model_name" ids whose
 // models carry the HostContext the model server reports, from windows (0 or
 // absent: none, as a local build has). It clears the user's own variable
-// unless a test sets it. The server decides which tiers.toml window is a
-// host's (#470, internal/modelserver's TestCatalogContextOnlyWithHostBasis);
-// the driver reads only HostContext.
+// unless a test sets it. The server decides the window (the registry's
+// context_window only, #470, internal/modelserver's
+// TestCatalogContextIsTheRegistryWindowOnly); the driver reads only
+// HostContext.
 func windowModels(t *testing.T, windows map[string]int) func(id string) config.Model {
 	t.Helper()
 	t.Setenv(claudeContextVar, "")
@@ -26,14 +27,14 @@ func windowModels(t *testing.T, windows map[string]int) func(id string) config.M
 	}
 }
 
-// TestClaudeBuildDeclaresTheTiersWindow pins #405 for a single-model launch:
-// a gateway-routed model whose HostContext (the host's tiers.toml window, as
-// the model server reports it) is set gets
+// TestClaudeBuildDeclaresTheHostWindow pins #405 for a single-model launch:
+// a gateway-routed model whose HostContext (the window the model server's
+// catalog carries, the registry's context_window) is set gets
 // CLAUDE_CODE_MAX_CONTEXT_TOKENS, so Claude Code stops assuming 200K and
 // printing its "isn't recognized" notice. A model with no entry, an entry
 // with no context (a local build) and a native model get nothing: wt has no
 // number to give, and the notice is Claude's own message.
-func TestClaudeBuildDeclaresTheTiersWindow(t *testing.T) {
+func TestClaudeBuildDeclaresTheHostWindow(t *testing.T) {
 	model := windowModels(t, map[string]int{"ollama/glm-5.3:cloud": 1048576})
 	for _, tc := range []struct {
 		name string

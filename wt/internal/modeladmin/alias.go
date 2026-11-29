@@ -376,8 +376,9 @@ func RemoveAliases(ids []string) ([]string, error) {
 // AliasView is one alias as `wt-model alias list` shows it: its effective
 // targets in file order (Config.AliasTargets: a redirect shows its target
 // alias's; an order the file leaves out reads as the position), the alias it
-// redirects to (#687, "" for none) and its window (windows.Alias: the smallest over every target, 0 when any is
-// unknown, Limiting the target that sets or withholds it).
+// redirects to (#687, "" for none) and its window (windows.Alias: the
+// smallest registry context_window over every target, 0 when any target has
+// none, Limiting the target that sets or withholds it).
 type AliasView struct {
 	ID         string
 	RedirectTo string
