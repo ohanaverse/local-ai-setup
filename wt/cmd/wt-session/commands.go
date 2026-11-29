@@ -17,11 +17,16 @@ const statsRetired = "2026-11-28 (wt stats retired; use wt usage)"
 // tables have no command left. Without the stub the root would take `stats
 // --window 7d` as agent arguments and open the picker. It needs no model
 // server; flag parsing is off and any arguments are accepted, so every old
-// flag reaches the same line, exit 1. The removedCmdAnnotation marks the
+// flag reaches the same line, exit 1. Its Long is what `wt help stats`
+// prints — cobra's help path never runs RunE — so that page names `wt usage`
+// instead of a bare usage line. The removedCmdAnnotation marks the
 // Hidden as deliberate for TestNoWtCommandIsHidden.
 func removedStatsCmd() *cobra.Command {
 	return &cobra.Command{
-		Use: "stats", Hidden: true, DisableFlagParsing: true, SilenceUsage: true,
+		Use:    "stats",
+		Short:  "Removed; use wt usage",
+		Long:   "stats was removed: run 'wt usage' for LiteLLM usage by alias and served model; nothing was changed.",
+		Hidden: true, DisableFlagParsing: true, SilenceUsage: true,
 		Args:        cobra.ArbitraryArgs,
 		Annotations: map[string]string{removedCmdAnnotation: statsRetired},
 		RunE: func(*cobra.Command, []string) error {

@@ -632,7 +632,9 @@ func TestAgentDriverNamesSkipsCommands(t *testing.T) {
 // same loopback-only client in any test binary (testing.Testing()), so every
 // test app, a bare &app{} included, can reach only the httptest fake
 // (fakeModelServer).
-func testHooks() hooks { return hooks{newClient: loopbackOnlyModelClient} }
+func testHooks() hooks {
+	return hooks{newClient: loopbackOnlyModelClient, stdoutWidth: func() int { return 0 }}
+}
 
 // loopbackOnlyModelClient is testHooks' newClient: a client whose
 // transport refuses to dial any address that is not loopback.
