@@ -18,23 +18,24 @@ One block per gateway alias (the four Claude slot aliases first), each listing t
 Example (illustrative, 2026-11-28 — your aliases, models and numbers will differ; columns narrow to fit the terminal):
 
 ```text
-alias/coder                     since 1h
-  #1 claude-subscription/claude-sonnet              cloud  21 req  100.0%  2 err  180.4k in  21.4k out  $0.00*   7m ago
-  #2 omlx/qwen3.8-35b                               local   0 req    0.0%                                         never
-alias/fast                      since 1h
-  #1 omlx/mini (ambiguous)                          local   0 req    0.0%                                         never
-  #2 mtplx/mini (ambiguous)                         local   0 req    0.0%                                         never
-  ? openai/mini (ambiguous)                                 5 req  100.0%  0 err    2.2k in    640 out   $0.00  18m ago
-alias/review                    since 1h
-  #1 omlx/qwen3.8-35b                               local   7 req   77.8%  0 err   40.2k in   9.9k out   $0.00   1m ago
-  ? openrouter/minimax/minimax-m2.5 (not in chain)          2 req   22.2%  1 err    5.4k in    310 out   $0.00  29m ago
+alias/claude-sonnet  since 1h
+  #1 claude-sonnet-5-5                       cloud  21 req  100.0%  2 err  180.4k in  21.4k out  $3.70*   8m ago
+  #2 openrouter/glm-5.3-flash                cloud   0 req    0.0%                                         never
+alias/open-flash     since 1h
+  #1 openrouter/glm-5.3-flash                cloud   9 req   81.8%  1 err   40.2k in   9.9k out   $0.04   1m ago
+  #2 openrouter/mimo-v2.6-flash              cloud   0 req    0.0%                                         never
+  ? openrouter/other/extra-1 (not in chain)          2 req   18.2%  1 err    5.4k in    310 out   $0.00  29m ago
+alias/fast           since 1h
+  #1 omlx/mini (ambiguous)                   local   0 req    0.0%                                         never
+  #2 mtplx/mini (ambiguous)                  local   0 req    0.0%                                         never
+  ? openai/mini (ambiguous)                          5 req  100.0%  0 err    2.2k in    640 out   $0.00  18m ago
 
-MODEL                            VIA                           REQ  ERR      IN    OUT   SPEND     LAST
-anthropic/claude-sonnet          alias/coder                    21    2  180.4k  21.4k  $0.00*   7m ago
-openai/qwen3.8-35b               alias/review                    7    0   40.2k   9.9k   $0.00   1m ago
-openai/mini                      alias/fast                      5    0    2.2k    640   $0.00  18m ago
-openrouter/minimax/minimax-m2.5  alias/review                    2    1    5.4k    310   $0.00  29m ago
-(no model group)                                                 1    1       0      0   $0.00  45m ago
+MODEL                     VIA                  REQ  ERR      IN    OUT   SPEND     LAST
+claude-sonnet-5-5         alias/claude-sonnet   21    2  180.4k  21.4k  $3.70*   8m ago
+openrouter/glm-5.3-flash  alias/open-flash       9    1   40.2k   9.9k   $0.04   1m ago
+openai/mini               alias/fast             5    0    2.2k    640   $0.00  18m ago
+openrouter/other/extra-1  alias/open-flash       2    1    5.4k    310   $0.00  29m ago
+(no model group)                                 1    1       0      0   $0.00  45m ago
 * list-price estimate for a subscription model, not a bill
 (no model group) is mostly /v1/models listing and auth failures
 ```
@@ -48,7 +49,8 @@ openrouter/minimax/minimax-m2.5  alias/review                    2    1    5.4k 
 - **`?` is traffic the chain does not explain.** `(not in chain)` is a route string none of the alias's targets has: a target replaced since that traffic, or a request served by something else. `(ambiguous)` is a route string that two or more targets share (here `omlx/mini` and `mtplx/mini` both route as `openai/mini`): wt never guesses which one served it, so each stays at `0 req` and one `?` row carries the count. `(none)` stands in for a row whose served model is empty.
 - **`*` on a spend is a list-price estimate**, shown for a subscription model (`claude-subscription`): it is what the tokens would have cost at the list price, not a charge, and the footnote prints when a `*` does.
 - **`(no model group)`** is every request LiteLLM logged without a model group, mostly `/v1/models` listings and auth failures. It is always the last row and has no `VIA`.
-- **`VIA`** in the model table is the alias or aliases that sent the model traffic. A model several aliases share is one row.
+- **`MODEL`** in the model table is the registry id when exactly one registry model has the logged route string (the name the alias blocks print), else the route string LiteLLM logged; `--json` carries both.
+- **`VIA`** is the model groups that sent the model traffic: an alias, a model id a client asked for directly, or any other logged group (a deleted alias, a typo) as its raw string. A model several groups share is one row. A `VIA` too long for the terminal keeps its first entries whole and ends `,+N` for the `N` left out; `--json` lists them all.
 - `LAST` is how long before the report's end the newest request was.
 
 ### `--since` and the two commands
@@ -58,9 +60,9 @@ openrouter/minimax/minimax-m2.5  alias/review                    2    1    5.4k 
 | Command | Where | What it needs |
 |---|---|---|
 | `wt usage [--since DUR] [--json]` | any session machine | a configured model server (`[model-server]` in `config.toml`, or `WT_MODEL_URL`): it asks the server, which holds the registry and the database. Unlike `wt stats`, **it exits 1 without one**. |
-| `wt-model usage [--since DUR] [--json]` | the host that runs `wt-model serve` | the host's registry and a LiteLLM database address (`wt-model litellm set --url URL --api-key KEY`); serve need not be running. |
+| `wt-model usage [--since DUR] [--json]` | the host that runs `wt-model serve` | the host's registry and a LiteLLM database address, found as [Where the data comes from](#4-where-the-data-comes-from) says (not the proxy pair `wt-model litellm set` writes); serve need not be running. |
 
-Both exit 1 when the spend log could not be read (no database named, or the query failed) after printing the chains with no counts and one line saying why; `--json` prints the document either way, with `usage_status` `ok`, `not_configured` or `unavailable`. A model server that predates the command answers 404, and `wt usage` says to update `wt-model` and restart `wt-model serve`. After updating, run `make install` on both machines. Flags, exit codes and the JSON document: [wt/docs/wt-usage.md](../../wt/docs/wt-usage.md).
+Both exit 1 when the spend log could not be read (no database named, or the query failed) after printing the chains with no counts and one line saying why. With no database named, `wt-model usage` names the file it read and the fix, and `wt usage` (whose server sends no reason for it) says to run `wt-model usage` on the host; `--json` prints the document either way, with `usage_status` `ok`, `not_configured` or `unavailable`. A model server that predates the command answers 404, and `wt usage` says to update `wt-model` and restart `wt-model serve`. After updating, run `make install` on both machines. Flags, exit codes and the JSON document: [wt/docs/wt-usage.md](../../wt/docs/wt-usage.md).
 
 The spend log is the same `LiteLLM_SpendLogs` table `wt stats` reads, so the prerequisites below (LiteLLM with Postgres spend logging) apply to both. The sections that follow describe `wt stats`.
 
