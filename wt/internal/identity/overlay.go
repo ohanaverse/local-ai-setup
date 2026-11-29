@@ -1,0 +1,181 @@
+package identity
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+)
+
+// overlayHeader leads every overlay AddRow writes.
+const overlayHeader = "# Written by `wt-model identity add`; it may be edited by hand.\n" +
+	"# Comments are not kept when wt-model rewrites this file.\n"
+
+// AddInput is one claim: this registry row is (a build of) this identity.
+type AddInput struct {
+	Name     string // identity_name, existing or new
+	Family   string // identity_family; "" takes the existing family, or Name for a new identity
+	Evidence string // why the row is this model; the date is appended
+	Row      Row
+	Now      time.Time // the date stamped into checked_on and the evidence
+}
+
+// AddResult says what AddRow did.
+type AddResult struct {
+	Path    string // the overlay file
+	Backup  string // the copy of the file that was replaced, "" when none existed
+	Changed bool   // false: the row was already in this identity, nothing was written
+	Created bool   // a new identity, not just a new row
+}
+
+// overlayFile is the TOML shape AddRow writes: no version key (an overlay's
+// is optional).
+type overlayFile struct {
+	Schema   int     `toml:"schema"`
+	Identity []Entry `toml:"identity"`
+}
+
+// AddRow records in as an entry of the overlay file at overlayPath. current
+// is the catalog the caller loaded (shipped plus overlay); under the file
+// lock AddRow reads the overlay afresh and judges the pair against current
+// merged with it, so a concurrent add is seen and nothing is duplicated.
+//
+// A row already in the named identity changes nothing. A row another
+// identity owns is an error naming it. A new row for an identity the shipped
+// catalog (or the overlay) holds is added to an overlay entry that carries
+// that identity's family and nothing else of its metadata. The previous
+// overlay, when there was one, is copied to the wt-model home's backups
+// first. Nothing is written for any error.
+func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error) {
+	res := AddResult{Path: overlayPath}
+	if overlayPath == "" {
+		return res, errors.New("identity: there is no config home, so there is no overlay file to write")
+	}
+	if current == nil {
+		current = &Catalog{}
+	}
+	if in.Now.IsZero() {
+		in.Now = time.Now()
+	}
+	day := in.Now.Format("2006-01-02")
+	if strings.TrimSpace(in.Evidence) == "" {
+		return res, errors.New("identity: evidence is required: say why this row is this model")
+	}
+	// The same rules the parsers apply, checked before anything is touched so
+	// a refusal leaves not even a lock file.
+	probe := Entry{Name: in.Name, Family: familyOr(in), CheckedOn: day, Evidence: in.Evidence + " (added " + day + ")", Rows: []Row{in.Row}}
+	if msg := new(Catalog).check(probe); msg != "" {
+		return res, fmt.Errorf("identity: %s", msg)
+	}
+
+	err := config.WithFileLock(overlayPath+".lock", func() error {
+		var existing []Entry
+		data, readErr := os.ReadFile(overlayPath)
+		haveFile := readErr == nil
+		var overlay Catalog
+		switch {
+		case haveFile:
+			var problems []Problem
+			var err error
+			overlay, problems, err = ParseOverlay(data)
+			if err != nil {
+				return fmt.Errorf("%s is not readable, so it is left as it is: %w", overlayPath, err)
+			}
+			if len(problems) != 0 {
+				return fmt.Errorf("%s has an entry that cannot be read (%s: %s), so it is left as it is; fix it by hand first", overlayPath, problems[0].Entry, problems[0].Msg)
+			}
+			existing = overlay.Entries()
+		case errors.Is(readErr, fs.ErrNotExist):
+		default:
+			return readErr
+		}
+
+		merged, _ := Merge(*current, overlay)
+		if owner, ok := merged.Resolve(in.Row.ProviderID, in.Row.ModelName); ok {
+			if owner.Name == in.Name {
+				return nil
+			}
+			return fmt.Errorf("identity: %s/%s already belongs to identity %q", in.Row.ProviderID, in.Row.ModelName, owner.Name)
+		}
+
+		known, isKnown := merged.ByName(in.Name)
+		if isKnown && known.Name != in.Name {
+			return fmt.Errorf("identity: %q is a superseded name of identity %q; add the row there", in.Name, known.Name)
+		}
+		if isKnown && in.Family != "" && in.Family != known.Family {
+			return fmt.Errorf("identity: identity %q has family %q, not %q", in.Name, known.Family, in.Family)
+		}
+
+		added := " (added " + day + ")"
+		idx := -1
+		for i := range existing {
+			if existing[i].Name == in.Name {
+				idx = i
+			}
+		}
+		switch {
+		case idx >= 0:
+			e := &existing[idx]
+			e.Rows = append(e.Rows, in.Row)
+			e.Evidence += "; " + in.Evidence + added
+			e.CheckedOn = day
+		default:
+			family := in.Family
+			if isKnown {
+				family = known.Family
+			} else if family == "" {
+				family = in.Name
+			}
+			existing = append(existing, Entry{
+				Name: in.Name, Family: family, CheckedOn: day,
+				Evidence: in.Evidence + added, Rows: []Row{in.Row},
+			})
+			res.Created = !isKnown
+		}
+
+		var buf bytes.Buffer
+		buf.WriteString(overlayHeader)
+		if err := toml.NewEncoder(&buf).Encode(overlayFile{Schema: Schema, Identity: existing}); err != nil {
+			return err
+		}
+		// Refuse to write what the loader would not accept whole.
+		if _, problems, err := ParseOverlay(buf.Bytes()); err != nil {
+			return fmt.Errorf("identity: the new overlay does not parse (nothing was written): %w", err)
+		} else if len(problems) != 0 {
+			return fmt.Errorf("identity: the new overlay is not valid (nothing was written): %s: %s", problems[0].Entry, problems[0].Msg)
+		}
+
+		if haveFile {
+			backup, err := config.BackupHomeFile(overlayPath, in.Now)
+			if err != nil {
+				return fmt.Errorf("back up %s before changing it (nothing was written): %w", overlayPath, err)
+			}
+			res.Backup = backup
+		}
+		if err := config.WriteFileAtomic(overlayPath, buf.Bytes(), 0o644); err != nil {
+			return err
+		}
+		res.Changed = true
+		return nil
+	})
+	if err != nil {
+		return AddResult{Path: overlayPath}, err
+	}
+	return res, nil
+}
+
+// familyOr is the family used to validate in before the catalog is known: the
+// given one, else the name.
+func familyOr(in AddInput) string {
+	if in.Family != "" {
+		return in.Family
+	}
+	return in.Name
+}

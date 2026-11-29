@@ -1,0 +1,227 @@
+package identity
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var addDay = time.Date(2026, 11, 29, 9, 30, 0, 0, time.UTC)
+
+// currentCatalog is the merged catalog AddRow receives: the shipped fixture
+// (qwen3.8-27b and glm-5, one row each) and no overlay.
+func currentCatalog(t *testing.T) *Catalog {
+	t.Helper()
+	c, problems, err := ParseShipped(shippedFixture)
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("fixture: %v %v", err, problems)
+	}
+	return &c
+}
+
+func overlayIn(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "identity.toml")
+}
+
+func readOverlay(t *testing.T, path string) *Catalog {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, problems, err := ParseOverlay(data)
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("written overlay does not parse cleanly: %v %v\n%s", err, problems, data)
+	}
+	return &c
+}
+
+// TestAddRowCreatesAnOverlayIdentity pins the first-write path: a name the
+// catalog does not know becomes a new overlay identity whose family defaults
+// to its name, with the date stamped into both checked_on and the evidence,
+// and no backup since there was no file to copy.
+func TestAddRowCreatesAnOverlayIdentity(t *testing.T) {
+	path := overlayIn(t)
+	res, err := AddRow(path, currentCatalog(t), AddInput{
+		Name: "clef", Evidence: "model card", Now: addDay,
+		Row: Row{ProviderID: "ollama", ModelName: "clef:7b"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || !res.Created || res.Backup != "" || res.Path != path {
+		t.Errorf("result = %+v, want Changed, Created, no backup, path %q", res, path)
+	}
+	e, ok := readOverlay(t, path).ByName("clef")
+	if !ok || e.Family != "clef" || e.CheckedOn != "2026-11-29" || !strings.HasSuffix(e.Evidence, "(added 2026-11-29)") || !strings.HasPrefix(e.Evidence, "model card") {
+		t.Errorf("entry = %+v", e)
+	}
+	if len(e.Rows) != 1 || e.Rows[0] != (Row{ProviderID: "ollama", ModelName: "clef:7b"}) {
+		t.Errorf("rows = %+v", e.Rows)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.HasPrefix(string(data), "#") || !strings.Contains(string(data), "wt-model identity add") || !strings.Contains(string(data), "schema = 1") {
+		t.Errorf("file lacks the hand-edit header or schema:\n%s", data)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o644 {
+		t.Errorf("mode = %v, want 0644", st.Mode().Perm())
+	}
+}
+
+// TestAddRowExtendsAnIdentityTheCatalogKnows pins that a row added to a
+// shipped identity carries that identity's own family (never a copy of its
+// other metadata), and that naming a different family is refused rather
+// than quietly overridden.
+func TestAddRowExtendsAnIdentityTheCatalogKnows(t *testing.T) {
+	path := overlayIn(t)
+	cur := currentCatalog(t)
+	res, err := AddRow(path, cur, AddInput{
+		Name: "qwen3.8-27b", Evidence: "same weights", Now: addDay,
+		Row: Row{ProviderID: "ollama", ModelName: "qwen3.8:27b", Build: "q4"},
+	})
+	if err != nil || !res.Changed || res.Created {
+		t.Fatalf("AddRow = %+v, %v; want Changed and not Created", res, err)
+	}
+	e, _ := readOverlay(t, path).ByName("qwen3.8-27b")
+	if e.Family != "fam" || e.Supersedes != nil || e.ModelsDevKey != "" || len(e.Rows) != 1 || e.Rows[0].Build != "q4" {
+		t.Errorf("entry = %+v", e)
+	}
+
+	before, _ := os.ReadFile(path)
+	_, err = AddRow(path, cur, AddInput{
+		Name: "glm-5", Family: "other", Evidence: "x", Now: addDay,
+		Row: Row{ProviderID: "omlx", ModelName: "GLM-5"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "family") {
+		t.Errorf("a different family: err = %v, want a family refusal", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("a refused add changed the file")
+	}
+}
+
+// TestAddRowIsIdempotentAndBacksUpOnChange pins the lock-time recheck: the
+// same input twice writes once (the second reads the first's overlay through
+// the merge without duplicating the row), and a later real change copies the
+// previous file into the backups with mode 0600.
+func TestAddRowIsIdempotentAndBacksUpOnChange(t *testing.T) {
+	path := overlayIn(t)
+	cur := currentCatalog(t)
+	in := AddInput{Name: "clef", Evidence: "card", Now: addDay, Row: Row{ProviderID: "ollama", ModelName: "clef:7b"}}
+	if _, err := AddRow(path, cur, in); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := os.ReadFile(path)
+
+	merged, _ := Merge(*cur, *readOverlay(t, path))
+	res, err := AddRow(path, &merged, in)
+	if err != nil || res.Changed || res.Backup != "" {
+		t.Fatalf("repeat = %+v, %v; want no change and no backup", res, err)
+	}
+	// A caller holding the stale catalog (before the first add) must also see
+	// the pair as already added once the lock re-reads the overlay.
+	if res, err = AddRow(path, cur, in); err != nil || res.Changed {
+		t.Fatalf("repeat with a stale catalog = %+v, %v; want no change", res, err)
+	}
+	if again, _ := os.ReadFile(path); string(again) != string(first) {
+		t.Error("an idempotent add rewrote the file")
+	}
+
+	in.Row = Row{ProviderID: "omlx", ModelName: "clef-4bit"}
+	res, err = AddRow(path, &merged, in)
+	if err != nil || !res.Changed || res.Created {
+		t.Fatalf("second row = %+v, %v", res, err)
+	}
+	if res.Backup == "" {
+		t.Fatal("no backup of the file that was replaced")
+	}
+	if got, _ := os.ReadFile(res.Backup); string(got) != string(first) {
+		t.Errorf("backup holds %q, want the file as it was", got)
+	}
+	if st, _ := os.Stat(res.Backup); st.Mode().Perm() != 0o600 {
+		t.Errorf("backup mode = %v, want 0600", st.Mode().Perm())
+	}
+	e, _ := readOverlay(t, path).ByName("clef")
+	if len(e.Rows) != 2 {
+		t.Errorf("rows = %+v, want both", e.Rows)
+	}
+}
+
+// TestAddRowRefusesAPairAnotherIdentityOwns pins that a row already claimed
+// by a different identity is an error naming the owner, so a wrong add never
+// silently moves a model between identities.
+func TestAddRowRefusesAPairAnotherIdentityOwns(t *testing.T) {
+	path := overlayIn(t)
+	_, err := AddRow(path, currentCatalog(t), AddInput{
+		Name: "clef", Evidence: "card", Now: addDay,
+		Row: Row{ProviderID: "omlx", ModelName: "Qwen3.8-27B-8bit"},
+	})
+	if err == nil || !strings.Contains(err.Error(), `already belongs to identity "qwen3.8-27b"`) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, statErr := os.Stat(path); statErr == nil {
+		t.Error("a refused add wrote the overlay")
+	}
+
+	// The same pair under its own owner is a no-op, not an error.
+	res, err := AddRow(path, currentCatalog(t), AddInput{
+		Name: "qwen3.8-27b", Evidence: "card", Now: addDay,
+		Row: Row{ProviderID: "omlx", ModelName: "Qwen3.8-27B-8bit"},
+	})
+	if err != nil || res.Changed {
+		t.Errorf("own pair: %+v, %v; want no change", res, err)
+	}
+	if _, statErr := os.Stat(path); statErr == nil {
+		t.Error("a no-op add wrote the overlay")
+	}
+}
+
+// TestAddRowRefusesWithoutAHomeOrEvidence pins the inputs that make an add
+// meaningless: no overlay path (no config home), no evidence, or a name or
+// row the parsers would reject. Nothing is written for any of them.
+func TestAddRowRefusesWithoutAHomeOrEvidence(t *testing.T) {
+	good := AddInput{Name: "clef", Evidence: "card", Now: addDay, Row: Row{ProviderID: "ollama", ModelName: "clef:7b"}}
+	noEvidence := good
+	noEvidence.Evidence = ""
+	badName := good
+	badName.Name = "Clef Two"
+	badRow := good
+	badRow.Row.Build = strings.Repeat("x", 41)
+	emptyModel := good
+	emptyModel.Row.ModelName = ""
+
+	if _, err := AddRow("", currentCatalog(t), good); err == nil || !strings.Contains(err.Error(), "no config home") {
+		t.Errorf("empty path: err = %v, want a no-config-home error", err)
+	}
+	for name, in := range map[string]AddInput{"no evidence": noEvidence, "bad name": badName, "long build": badRow, "empty model": emptyModel} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "identity.toml")
+		if _, err := AddRow(path, currentCatalog(t), in); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+			t.Errorf("%s: wrote %d file(s)", name, len(ents))
+		}
+	}
+}
+
+// TestAddRowKeepsAnOverlayItCannotReadWhole pins that an overlay with a
+// dropped entry or unparseable text is refused, never rewritten: re-encoding
+// would delete what the user wrote by hand.
+func TestAddRowKeepsAnOverlayItCannotReadWhole(t *testing.T) {
+	body := "schema = 1\n" + entryNamed("Bad Name", "")
+	path := writeOverlay(t, body)
+	_, err := AddRow(path, currentCatalog(t), AddInput{
+		Name: "clef", Evidence: "card", Now: addDay,
+		Row: Row{ProviderID: "ollama", ModelName: "clef:7b"},
+	})
+	if err == nil {
+		t.Fatal("an overlay with a bad entry was rewritten")
+	}
+	if got, _ := os.ReadFile(path); string(got) != body {
+		t.Errorf("the overlay changed:\n%s", got)
+	}
+}
