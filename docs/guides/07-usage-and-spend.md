@@ -13,7 +13,7 @@ wt usage --since 6h      # on any machine with a model server configured
 wt-model usage --since 6h   # on the host that runs wt-model serve; serve need not be running
 ```
 
-One block per gateway alias (the four Claude slot aliases first), each listing the alias's chain, the targets in priority order, with what each one served in the window, then one table of the served models. It answers "which model did `alias/x` really reach, and did the chain fall through to a fallback". `wt usage` is the replacement for `wt stats` where spend by model is concerned; the `wt stats` sections below are unchanged.
+One block per gateway alias (the four Claude slot aliases first), each listing the alias's chain, the targets in priority order, with what each one served in the window, then one table of the served models. It answers "which model did `alias/x` really reach, and did the chain fall through to a fallback". `wt usage` shows spend by alias and served model; the `wt stats` sections below are unchanged.
 
 Example (illustrative, 2026-11-28 — your aliases, models and numbers will differ; columns narrow to fit the terminal):
 
@@ -32,14 +32,14 @@ alias/review                    since 1h
 MODEL                            VIA                           REQ  ERR      IN    OUT   SPEND     LAST
 anthropic/claude-sonnet          alias/coder                    21    2  180.4k  21.4k  $0.00*   7m ago
 openai/qwen3.8-35b               alias/review                    7    0   40.2k   9.9k   $0.00   1m ago
-openrouter/minimax/minimax-m2.5  alias/old-coder,alias/review    6    1   36.6k   4.4k   $0.02  29m ago
 openai/mini                      alias/fast                      5    0    2.2k    640   $0.00  18m ago
+openrouter/minimax/minimax-m2.5  alias/review                    2    1    5.4k    310   $0.00  29m ago
 (no model group)                                                 1    1       0      0   $0.00  45m ago
 * list-price estimate for a subscription model, not a bill
 (no model group) is mostly /v1/models listing and auth failures
 ```
 
-(The full captured example, with a renamed alias, is in [wt-usage.md](../../wt/docs/wt-usage.md#reading-the-output).)
+(A longer illustrative example, with a renamed alias, is in [wt-usage.md](../../wt/docs/wt-usage.md#reading-the-output).)
 
 ### How to read it
 

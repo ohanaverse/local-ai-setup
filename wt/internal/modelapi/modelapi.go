@@ -302,8 +302,10 @@ type UsageReport struct {
 
 // UsageAlias is one gateway alias: its chain and what each target served.
 // Requests and Errors total every logged row of the alias, matched to a
-// target or not. Slot marks an alias a slot profile names; RedirectTo is set
-// on a renamed alias that now points at another. Targets is always present.
+// target or not. Slot marks one of the four aliases Claude Code's model
+// slots name (alias/claude-fable, alias/claude-opus, alias/claude-sonnet and
+// alias/claude-haiku: usagereport.SlotAliasIDs); RedirectTo is set on a
+// renamed alias that now points at another. Targets is always present.
 type UsageAlias struct {
 	ID         string        `json:"id"`
 	Slot       bool          `json:"slot"`

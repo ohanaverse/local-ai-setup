@@ -61,6 +61,10 @@ openai/mini                      alias/fast                      5    0    2.2k 
 (no model group) is mostly /v1/models listing and auth failures
 ```
 
+The example is the renderer's test fixture, not a real registry: in a real
+report a renamed alias (`alias/old-coder -> alias/coder`) lists the chain of
+the alias it points at.
+
 - **One block per alias.** `alias/claude-fable`, `alias/claude-opus`,
   `alias/claude-sonnet` and `alias/claude-haiku` (the aliases Claude Code's
   four model slots name) come first, in that order; every other alias
@@ -93,7 +97,7 @@ openai/mini                      alias/fast                      5    0    2.2k 
 
 | Flag | Meaning |
 |---|---|
-| `--since DUR` | The window, the time before now: a Go duration (`90m`, `6h`) or whole days (`2d`), from `1m` to `90d`. Default `1h`. The window is `(as_of - since, as_of]`: a request logged exactly at the start is left out, one at `as_of` is counted (the same rule as `wt stats`); `startTime` is compared as UTC. `0`, a negative value, `30s`, `91d`, `1.5d` and text are refused before anything is asked or queried, as `--since "…" is not a duration (use 90m, 6h or 2d)` or `--since "…" is outside 1m to 90d`. The wire carries whole seconds, and the server computes the window from its own clock, so a skewed session clock moves nothing. |
+| `--since DUR` | The window, the time before now: a Go duration (`90m`, `6h`) or whole days (`2d`), from `1m` to `90d`. Default `1h`. The window is `(as_of - since, as_of]`: a request logged exactly at the start is left out, one at `as_of` is counted (the same rule as `wt stats`); the log's zone-less `startTime` column is read as UTC (the query sets `PGTZ=UTC` and writes the window's bounds as UTC `timestamp` literals). `0`, a negative value, `30s`, `91d`, `1.5d` and text are refused before anything is asked or queried, as `--since "…" is not a duration (use 90m, 6h or 2d)` or `--since "…" is outside 1m to 90d`. The wire carries whole seconds, and the server computes the window from its own clock, so a skewed session clock moves nothing. |
 | `--json` | Print the report as one JSON document ([below](#--json)) instead of the text. |
 
 `wt` also accepts its global flags; none changes this command.
