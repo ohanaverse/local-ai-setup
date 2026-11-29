@@ -103,6 +103,21 @@ Model-picker screen keys (footer, current source): `[↑/↓] navigate   [enter]
 
 Editing `family`/`tags` changes what `wt` offers on the **next launch** — the picker snapshot is rebuilt from the registry each run.
 
+### Identity is not family
+
+The registry `family` is a grouping you set by hand: it is what `wt -F` filters on, and it says nothing about whether two rows are the same weights. An **identity** is something else: a pair of catalog keys, `identity_name` and `identity_family`, that says several registry rows (an omlx build, an ollama tag, an OpenRouter id) are one underlying model, with dated evidence, so another tool can join them. Changing a row's `family` never changes its identity, and the catalog never writes the registry.
+
+Commands that show it (they print live state, so run them rather than copying a snapshot):
+
+```bash
+wt-model identity list                              # every identity in the catalog
+wt-model identity resolve <provider_id>/<model_name>   # one row's identity (exit 1 when it has none)
+wt-model identity suggest                           # rows with no identity, with a proposal where one fits
+wt-model model list --json                          # identity_name and identity_family on every row
+```
+
+A row the catalog does not list is unmatched, which is not an error. Record one with `wt-model identity add` (your overlay, `~/.config/wt-model/identity.toml`; [00-config-map](00-config-map.md)). Reference: [wt-model.md](../../wt/docs/wt-model.md#wt-model-identity).
+
 ## Verification
 
 Display-name check — read the `[[families]]` entries back from `registry.toml`, where Step 2 put the name:
