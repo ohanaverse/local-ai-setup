@@ -26,7 +26,7 @@ The how-to lives in the guides now; this README is just the index. Read
 | [`04-litellm-config.md`](docs/guides/04-litellm-config.md) | audit proxy config, `wt-model litellm sync` routing, admin UI |
 | [`05-benchmarks.md`](docs/guides/05-benchmarks.md) | safe isolated llmbench runs |
 | [`06-wt-agents-and-models.md`](docs/guides/06-wt-agents-and-models.md) | pick worktree/agent/model, then launch |
-| [`07-usage-and-spend.md`](docs/guides/07-usage-and-spend.md) | reconcile wt launches vs LiteLLM spend |
+| [`07-usage-and-spend.md`](docs/guides/07-usage-and-spend.md) | usage by gateway alias and served model (`wt usage`) |
 | [`08-maintenance-and-troubleshooting.md`](docs/guides/08-maintenance-and-troubleshooting.md) | health checks, restarts, log triage, upgrades, cleaning up worktrees and branches (`wt worktrees`, `wt remove`, `wt rescue`, `wt restore-root`, §9) |
 | [`09-agent-benchmarks.md`](docs/guides/09-agent-benchmarks.md) | agentic coding benchmark (`llmbench agent`) |
 | [`10-mlx-lm-quantization.md`](docs/guides/10-mlx-lm-quantization.md) | local mlx-lm quantization + `mlx_lm_server` speculative decoding |

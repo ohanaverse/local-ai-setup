@@ -212,7 +212,7 @@ Every model launch appends one line to `~/.config/agent-wt/usage.jsonl` (`(*usag
 {"model_id":"ollama/glm-5.3-flash:cloud","agent":"claude","timestamp":"2026-08-29T18:33:05.297099Z"}
 ```
 
-The picker reads per-model (and per-agent-pair) 1d/7d/30d counts from this file at query time via `Store.Counts` / `CountsForAgent`. A line without an `agent` field counts per model only, and each write drops lines older than 30 days. See `internal/usage`.
+Two things read this file: the model picker's 1D/7D/30D launch-count columns (per model and per agent pair, at query time via `Store.Counts` / `CountsForAgent`) and `wt profile slots usage` (launches per slot profile, which the `wt-manage-slot-profiles` skill uses). No report command prints it: `wt stats`, which used to, is retired, and `wt usage` ([07-usage-and-spend](07-usage-and-spend.md)) reports LiteLLM spend, not launches. It holds `model_id`, `agent` and `timestamp` only (no tokens, cost or keys). A line without an `agent` field counts per model only, and each write drops lines older than 30 days. A sibling `usage.jsonl.lock` is wt's empty lock file. See `internal/usage`.
 
 ### 9. Local-model launch profiles (pi + little-coder)
 
@@ -355,4 +355,4 @@ Model pin dry explanation (no agent launch required): suppose `ollama/qwen3.8:27
 - `~/github/ohanaverse/local-ai-setup/wt/docs/configuration.md` and `~/github/ohanaverse/local-ai-setup/wt/docs/wt-config.md` — config.toml and themes.toml reference
 - Specs (all verified present): `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-28-wt-registry-consumer-design.md`, `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-14-model-registry-data-model-design.md`, `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-28-native-unification-design.md`
 - [00-config-map](00-config-map.md) — who owns which `~/.config` file; [02-providers-and-models](02-providers-and-models.md) — registry content; [03-model-families](03-model-families.md) — families/tags that feed the picker
-- Launch-log consumers and spend: [07-usage-and-spend](07-usage-and-spend.md)
+- Usage by alias and served model (`wt usage`): [07-usage-and-spend](07-usage-and-spend.md)
