@@ -3,8 +3,9 @@
 // requested model group and the served model. It works from the registry and
 // the rows alone (no live state, no tiers, no secret), so `wt-model usage` can
 // build it with serve stopped and the model server's /usage endpoint with the
-// same code. Host side: it links internal/litellm and internal/spend for their
-// error values only.
+// same code. Host side (an admin package session code may not link): its
+// input rows are internal/spend's ServedRow, and it reads internal/litellm and
+// internal/spend's error values to word the report's usage_status.
 package usagereport
 
 import (
@@ -69,7 +70,8 @@ func Build(in Input) modelapi.UsageReport {
 
 // usageStatus maps the read error to the report's status. A database nothing
 // names is not_configured with no reason (its wrapped text can name host
-// paths; the renderer words the fix); any other failure is unavailable with
+// paths; each command words the detail through usageview.Problem, the host
+// from this same error); any other failure is unavailable with
 // the error's text, which internal/spend keeps free of the address.
 func usageStatus(err error) (status, reason string) {
 	switch {

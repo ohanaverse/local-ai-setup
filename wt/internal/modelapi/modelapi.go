@@ -272,9 +272,15 @@ type SpendReport struct {
 // not SchemaVersion, which stays put so an old pair keeps working); the
 // durations bound the since window a request may ask for.
 const (
-	UsageStatusOK      = "ok"
+	// UsageStatusOK: the spend log was read; the counts are the window's.
+	UsageStatusOK = "ok"
+	// UsageNotConfigured: nothing names the LiteLLM database. The report
+	// carries no UsageReason for it (the host's error text can name host
+	// paths); `wt-model usage` on the host prints the cause.
 	UsageNotConfigured = "not_configured"
-	UsageUnavailable   = "unavailable"
+	// UsageUnavailable: the database is named but could not be read;
+	// UsageReason says why.
+	UsageUnavailable = "unavailable"
 
 	UsageVersion = 1
 
@@ -288,8 +294,9 @@ const (
 // alias and the models that served it over the window (AsOf - SinceSeconds,
 // AsOf], with AsOf an RFC 3339 UTC time read from the server's own clock.
 // UsageStatus is "ok", "not_configured" or "unavailable"; when it is not "ok"
-// the aliases still list their chains with zero counts and UsageReason says
-// why. Aliases and Models are always present, as [] when empty.
+// the aliases still list their chains with zero counts and Models is empty.
+// UsageReason says why only for "unavailable" (not_configured carries none).
+// Aliases and Models are always present, as [] when empty.
 type UsageReport struct {
 	Version      int          `json:"version"`
 	AsOf         string       `json:"as_of"`
@@ -319,7 +326,10 @@ type UsageAlias struct {
 // the chain does not explain. Served is the route string the proxy logged;
 // InChain is false for a row whose model is no longer a target; Ambiguous is
 // true when two targets share one route string, so the traffic is not split
-// between them. Last seen is an RFC 3339 UTC time, absent with no traffic.
+// between them. Subscription marks a target whose provider is a
+// subscription provider: its Spend is a list-price estimate, not a bill (an
+// extra row never carries it). Last seen is an RFC 3339 UTC time, absent with
+// no traffic.
 type UsageTarget struct {
 	ID               string  `json:"id,omitempty"`
 	Served           string  `json:"served,omitempty"`
@@ -337,10 +347,15 @@ type UsageTarget struct {
 	LastSeen         string  `json:"last_seen,omitempty"`
 }
 
-// UsageModel is one served model's totals across every alias. Model is the
-// route string the proxy logged ("(no model group)" when it logged none), ID
-// the registry model it matches when exactly one does, and Via the aliases
-// that sent it traffic (always present).
+// UsageModel is one served model's totals across every model group. Model is
+// the route string the proxy logged, "(none)" when a request under a named
+// group logged none, and "(no model group)" for the one row every request
+// with an empty model group collapses into (last; its Via is []). ID is the
+// registry model it matches when exactly one does, and Subscription marks
+// that model as a subscription provider's (Spend is then a list-price
+// estimate). Via is the model groups that sent it traffic, sorted and always
+// present: an alias, a model id a client requested directly, or any other
+// logged group (a deleted alias, a typo) as its raw string.
 type UsageModel struct {
 	Model            string   `json:"model"`
 	ID               string   `json:"id,omitempty"`
