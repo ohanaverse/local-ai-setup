@@ -341,10 +341,9 @@ func TestSoftOneShotCommandsNeverOpenTheEditor(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string
-		want string
 	}{
-		{"profile slots rm", []string{"profile", "slots", "rm", "base"}, ""},
-		{"profile slots usage", []string{"profile", "slots", "usage"}, ""},
+		{"profile slots rm", []string{"profile", "slots", "rm", "base"}},
+		{"profile slots usage", []string{"profile", "slots", "usage"}},
 	} {
 		for _, tty := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/tty=%v", tc.name, tty), func(t *testing.T) {
@@ -355,8 +354,8 @@ func TestSoftOneShotCommandsNeverOpenTheEditor(t *testing.T) {
 				stubStdinTTY(t, tty)
 				runs, _ := stubEditorSideEffect(t, nil)
 				out, code := runRootWith(t, h, tc.args...)
-				if code != 0 || *runs != 0 || !strings.Contains(out, tc.want) {
-					t.Errorf("exit %d, editor runs %d, want 0, 0 and %q\n%s", code, *runs, tc.want, out)
+				if code != 0 || *runs != 0 {
+					t.Errorf("exit %d, editor runs %d, want 0, 0\n%s", code, *runs, out)
 				}
 			})
 		}

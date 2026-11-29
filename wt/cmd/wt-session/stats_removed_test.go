@@ -8,34 +8,43 @@ import (
 )
 
 // TestWtStatsIsARetiredStub pins the stub `wt stats` became when `wt usage`
-// replaced it (2026-11-28): with no model server configured, `wt stats` given
-// every flag the old command took prints exactly the one removal line, naming
-// `wt usage`, and exits 1, with nothing on stdout, no agent run and the config
-// home left as it was. Without the stub the root's ArbitraryArgs would take
+// replaced it (2026-11-28): with no model server configured, bare `wt stats`,
+// `wt stats --help` and `wt stats` given every flag the old command took each
+// print exactly the one removal line, naming `wt usage`, and nothing else on
+// stderr, and exit 1, with nothing on stdout, no agent run and the config home
+// left as it was. Without the stub the root's ArbitraryArgs would take
 // "stats ..." as agent arguments and open the picker, and an old script would
-// get a launch instead of a pointer. The command is hidden and carries its
-// removal date (style guide C5), so `wt --help` no longer lists it.
+// get a launch instead of a pointer; without flag parsing off, --help would
+// print a help page and exit 0. The command is hidden and carries its removal
+// date (style guide C5), so `wt --help` no longer lists it.
 func TestWtStatsIsARetiredStub(t *testing.T) {
 	const want = "wt: stats was removed: run 'wt usage' for LiteLLM usage by alias and served model; nothing was changed"
-	args := []string{"stats", "--window", "7d", "--json", "--model", "x", "--agent", "y", "--family", "z"}
-	home, marker, h := noServerHome(t)
-	cfgDir := filepath.Join(home, ".config", "agent-wt")
-	before := dirSnapshot(t, cfgDir)
-	stdout, stderr, code := runRootSplit(t, h, args...)
-	if code != 1 {
-		t.Errorf("exit = %d, want 1\nstdout %q\nstderr %q", code, stdout, stderr)
-	}
-	if stdout != "" {
-		t.Errorf("stdout = %q, want nothing", stdout)
-	}
-	if lines := wtLines(stderr); len(lines) != 1 || lines[0] != want || strings.Count(stderr, "stats was removed") != 1 {
-		t.Errorf("stderr %q, want exactly the one line %q", stderr, want)
-	}
-	if fileExists(marker) {
-		t.Error("an agent process ran")
-	}
-	if after := dirSnapshot(t, cfgDir); after != before {
-		t.Errorf("the config home changed:\nbefore %s\nafter  %s", before, after)
+	for _, args := range [][]string{
+		{"stats"},
+		{"stats", "--help"},
+		{"stats", "--window", "7d", "--json", "--model", "x", "--agent", "y", "--family", "z"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			home, marker, h := noServerHome(t)
+			cfgDir := filepath.Join(home, ".config", "agent-wt")
+			before := dirSnapshot(t, cfgDir)
+			stdout, stderr, code := runRootSplit(t, h, args...)
+			if code != 1 {
+				t.Errorf("exit = %d, want 1\nstdout %q\nstderr %q", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want nothing", stdout)
+			}
+			if stderr != want+"\n" {
+				t.Errorf("stderr %q, want exactly the one line %q", stderr, want)
+			}
+			if fileExists(marker) {
+				t.Error("an agent process ran")
+			}
+			if after := dirSnapshot(t, cfgDir); after != before {
+				t.Errorf("the config home changed:\nbefore %s\nafter  %s", before, after)
+			}
+		})
 	}
 
 	c, _, err := rootCmdWith(testHooks()).Find([]string{"stats"})
