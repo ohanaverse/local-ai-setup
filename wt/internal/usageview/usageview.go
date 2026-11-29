@@ -1,0 +1,341 @@
+// Package usageview renders the usage report (modelapi.UsageReport) as the
+// text `wt usage` and `wt-model usage` print: one block per alias with its
+// chain, then a table of the served models, then the footnotes that apply.
+// Both commands print through Render, so their text cannot drift apart. It
+// imports only modelapi and cli, so session code may link it, and it reads
+// no clock: ages are measured from the report's own as_of.
+package usageview
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
+)
+
+const (
+	// noGroup is the model-table row every request with an empty model group
+	// collapses into (internal/usagereport names it).
+	noGroup = "(no model group)"
+	// noServed names an extra row whose served string is empty.
+	noServed = "(none)"
+
+	starNote  = "* list-price estimate for a subscription model, not a bill"
+	groupNote = noGroup + " is mostly /v1/models listing and auth failures"
+
+	// indent leads every target line under its alias header.
+	indent = "  "
+	// viaFloor is the narrowest a cut VIA cell gets before the MODEL column
+	// gives way instead (its long keys move onto lines of their own).
+	viaFloor = 16
+)
+
+// Tokens is a token count in a few cells: plain below a thousand, else one
+// decimal with k, M or B (steps of 1000); a negative count reads as 0. A
+// value that would round to 1000 of one unit moves to the next (999,999 is
+// 1.0M, never 1000.0k).
+func Tokens(n int64) string {
+	if n < 1000 {
+		return strconv.FormatInt(max(n, 0), 10)
+	}
+	v := float64(n)
+	for i, unit := range []string{"k", "M", "B"} {
+		v /= 1000
+		if math.Round(v*10) < 10000 || i == 2 {
+			return strconv.FormatFloat(v, 'f', 1, 64) + unit
+		}
+	}
+	return "" // unreachable
+}
+
+// Age is how long before asOf lastSeen (RFC 3339) was: never when it is
+// empty, <1m under a minute (or after asOf), else whole minutes, hours or
+// days with "ago". A time that does not parse is ? (tried and could not
+// answer).
+func Age(lastSeen string, asOf time.Time) string {
+	if lastSeen == "" {
+		return "never"
+	}
+	t, err := time.Parse(time.RFC3339, lastSeen)
+	if err != nil || asOf.IsZero() {
+		return "?"
+	}
+	switch d := asOf.Sub(t); {
+	case d < time.Minute:
+		return "<1m"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int64(d/time.Minute))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int64(d/time.Hour))
+	default:
+		return fmt.Sprintf("%dd ago", int64(d/(24*time.Hour)))
+	}
+}
+
+// Money is a spend in dollars with two decimals ($0.00 for zero), with a
+// trailing * when it is a subscription model's list-price estimate.
+func Money(v float64, subscription bool) string {
+	s := fmt.Sprintf("$%.2f", v)
+	if subscription {
+		s += "*"
+	}
+	return s
+}
+
+// Render is the report as text at width cells (0: no limit), every line
+// ending in a newline. Each alias gets a header (`<id>  since <window>`, a
+// redirect `<id> -> <target>`) and one line per target. When usage_status is
+// not ok, the chains print with no counts and nothing else; the command says
+// why. Every id and served string goes through cli.VisibleID.
+func Render(rep modelapi.UsageReport, width int) string {
+	asOf, _ := time.Parse(time.RFC3339, rep.AsOf)
+	r := renderer{asOf: asOf, width: width, ok: rep.UsageStatus == modelapi.UsageStatusOK}
+	var lines []string
+	lines = append(lines, r.aliasBlocks(rep.Aliases, sinceText(rep.SinceSeconds))...)
+	if r.ok {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		if len(rep.Models) == 0 {
+			lines = append(lines, "no requests in the last "+sinceText(rep.SinceSeconds))
+		} else {
+			lines = append(lines, r.modelTable(rep.Models)...)
+		}
+	}
+	if r.starred {
+		lines = append(lines, starNote)
+	}
+	if r.sawNoGroup {
+		lines = append(lines, groupNote)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// renderer carries what every line needs and what the footnotes ask: whether
+// a marked spend or the (no model group) row was printed.
+type renderer struct {
+	asOf       time.Time
+	width      int
+	ok         bool
+	starred    bool
+	sawNoGroup bool
+}
+
+// aliasBlocks lays every target of every alias out as one borderless table,
+// so the columns line up across blocks, then splits it back into blocks
+// under their headers. The table has no heading line (each number carries
+// its unit), and its key is the order and name, which the table never cuts:
+// a key too long for the width moves onto a line of its own. When the lines
+// do not fit, the provider leaves the provider and location column first (the
+// target id already starts with its provider), then the column goes.
+func (r *renderer) aliasBlocks(aliases []modelapi.UsageAlias, since string) []string {
+	var rows [][]string
+	var locs []string
+	for _, a := range aliases {
+		for _, t := range a.Targets {
+			rows = append(rows, r.targetRow(a, t))
+			locs = append(locs, cli.VisibleID(t.Location))
+		}
+	}
+	cols := []cli.PlainColumn{{}, {}}
+	if r.ok {
+		cols = append(cols, cli.PlainColumn{Right: true}, cli.PlainColumn{Right: true},
+			cli.PlainColumn{Right: true}, cli.PlainColumn{Right: true}, cli.PlainColumn{Right: true},
+			cli.PlainColumn{Right: true}, cli.PlainColumn{Right: true})
+	}
+	inner := 0
+	if r.width > 0 {
+		inner = max(r.width-len(indent), 1)
+	}
+	fits := func() bool {
+		key, rest := cli.PlainTableWidth(cols, rows)
+		return key+rest <= inner
+	}
+	if inner > 0 && len(rows) > 0 && !fits() {
+		for i := range rows {
+			rows[i][1] = locs[i]
+		}
+		if !fits() {
+			cols = append(cols[:1:1], cols[2:]...)
+			for i, row := range rows {
+				rows[i] = append(row[:1:1], row[2:]...)
+			}
+		}
+	}
+	// The heading line is blank (no column has a head); a row's first line
+	// starts with its key, never a space, so a line that starts with a space
+	// is the rest of a row whose key took the line before.
+	var rowLines [][]string
+	if len(rows) > 0 {
+		for _, l := range strings.Split(cli.RenderPlainTable(cols, rows, inner), "\n")[1:] {
+			if l != "" && l[0] != ' ' {
+				rowLines = append(rowLines, nil)
+			}
+			rowLines[len(rowLines)-1] = append(rowLines[len(rowLines)-1], indent+l)
+		}
+	}
+
+	heads := make([]string, len(aliases))
+	pad := 0
+	for i, a := range aliases {
+		heads[i] = cli.VisibleID(a.ID)
+		if a.RedirectTo != "" {
+			heads[i] += " -> " + cli.VisibleID(a.RedirectTo)
+		}
+		pad = max(pad, cells(heads[i]))
+	}
+	var out []string
+	next := 0
+	for i, a := range aliases {
+		tail := "since " + since
+		head := heads[i] + strings.Repeat(" ", pad-cells(heads[i])+2) + tail
+		if r.width > 0 && cells(head) > r.width {
+			head = heads[i] + "  " + tail
+		}
+		out = append(out, head)
+		for range a.Targets {
+			out = append(out, rowLines[next]...)
+			next++
+		}
+	}
+	return out
+}
+
+// targetRow is one target's cells: key (`#<order> <name>`, ? for a row not
+// in the chain, with (ambiguous) or (not in chain) after the name), provider
+// and location, then the counts. A target with no requests prints its count
+// and share but blanks the rest; an alias with no requests prints - for each
+// share. Without usage data only the key, provider and location remain.
+func (r *renderer) targetRow(a modelapi.UsageAlias, t modelapi.UsageTarget) []string {
+	order := "?"
+	if t.InChain {
+		order = "#" + strconv.Itoa(t.Order)
+	}
+	name := t.ID
+	if name == "" {
+		name = t.Served
+	}
+	if name == "" {
+		name = noServed
+	}
+	key := order + " " + cli.VisibleID(name)
+	switch {
+	case t.Ambiguous:
+		key += " (ambiguous)"
+	case !t.InChain:
+		key += " (not in chain)"
+	}
+	var where []string
+	for _, s := range []string{t.ProviderID, t.Location} {
+		if s != "" {
+			where = append(where, cli.VisibleID(s))
+		}
+	}
+	row := []string{key, strings.Join(where, " ")}
+	if !r.ok {
+		return row
+	}
+	share := "-"
+	if a.Requests > 0 {
+		share = strconv.FormatFloat(100*float64(t.Requests)/float64(a.Requests), 'f', 1, 64) + "%"
+	}
+	if t.Requests == 0 {
+		return append(row, "0 req", share, "", "", "", "", Age(t.LastSeen, r.asOf))
+	}
+	r.starred = r.starred || t.Subscription
+	return append(row,
+		strconv.FormatInt(t.Requests, 10)+" req", share,
+		strconv.FormatInt(t.Errors, 10)+" err",
+		Tokens(t.PromptTokens)+" in", Tokens(t.CompletionTokens)+" out",
+		Money(t.Spend, t.Subscription), Age(t.LastSeen, r.asOf))
+}
+
+// modelTable is the served-model table. VIA (the aliases or groups that sent
+// the model traffic) is the one cell cut to fit the width, with …; MODEL is
+// the never-cut key.
+func (r *renderer) modelTable(models []modelapi.UsageModel) []string {
+	cols := []cli.PlainColumn{
+		{Head: "MODEL"}, {Head: "VIA"}, {Head: "REQ", Right: true}, {Head: "ERR", Right: true},
+		{Head: "IN", Right: true}, {Head: "OUT", Right: true}, {Head: "SPEND", Right: true}, {Head: "LAST", Right: true},
+	}
+	rows := make([][]string, len(models))
+	for i, m := range models {
+		via := make([]string, len(m.Via))
+		for j, v := range m.Via {
+			via[j] = cli.VisibleID(v)
+		}
+		rows[i] = []string{
+			cli.VisibleID(m.Model), strings.Join(via, ","),
+			strconv.FormatInt(m.Requests, 10), strconv.FormatInt(m.Errors, 10),
+			Tokens(m.PromptTokens), Tokens(m.CompletionTokens),
+			Money(m.Spend, m.Subscription), Age(m.LastSeen, r.asOf),
+		}
+		r.starred = r.starred || m.Subscription
+		r.sawNoGroup = r.sawNoGroup || m.Model == noGroup
+	}
+	if r.width > 0 {
+		cutVia(cols, rows, r.width)
+	}
+	return strings.Split(cli.RenderPlainTable(cols, rows, r.width), "\n")
+}
+
+// cutVia cuts the VIA cells (column 1) to what the width leaves beside the
+// full MODEL column and the rest, but never below viaFloor cells (or the
+// widest cell, when narrower): past that the long model ids move onto lines
+// of their own instead.
+func cutVia(cols []cli.PlainColumn, rows [][]string, width int) {
+	widest := 0
+	others := make([][]string, len(rows))
+	for i, row := range rows {
+		widest = max(widest, cells(row[1]))
+		others[i] = append(row[:1:1], row[2:]...)
+	}
+	key, rest := cli.PlainTableWidth(append(cols[:1:1], cols[2:]...), others)
+	budget := max(width-key-rest-2, min(widest, viaFloor), len(cols[1].Head))
+	for _, row := range rows {
+		row[1] = cut(row[1], budget)
+	}
+}
+
+// cut shortens s to at most n cells, ending it with … when anything went.
+func cut(s string, n int) string {
+	if cells(s) <= n {
+		return s
+	}
+	rs := []rune(s)
+	for k := len(rs) - 1; k > 0; k-- {
+		if t := string(rs[:k]) + "…"; cells(t) <= n {
+			return t
+		}
+	}
+	return "…"
+}
+
+// cells is s's width in terminal cells, measured the way the plain table
+// measures its cells.
+func cells(s string) int {
+	key, _ := cli.PlainTableWidth([]cli.PlainColumn{{}}, [][]string{{s}})
+	return key
+}
+
+// sinceText is the window in its largest whole unit: 2d, 6h, 90m, or
+// seconds when it is no whole minute.
+func sinceText(sec int64) string {
+	switch {
+	case sec > 0 && sec%86400 == 0:
+		return strconv.FormatInt(sec/86400, 10) + "d"
+	case sec > 0 && sec%3600 == 0:
+		return strconv.FormatInt(sec/3600, 10) + "h"
+	case sec > 0 && sec%60 == 0:
+		return strconv.FormatInt(sec/60, 10) + "m"
+	default:
+		return strconv.FormatInt(sec, 10) + "s"
+	}
+}

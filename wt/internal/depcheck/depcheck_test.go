@@ -58,6 +58,7 @@ var sessionLibraries = []string{
 	"internal/survey", "internal/tui", "internal/urlrule",
 	"internal/modelping", "internal/modelmode", "internal/editorkit",
 	"internal/modeview", "internal/sessioneditor", "internal/cli",
+	"internal/usageview",
 }
 
 // modeLeaves are the session-safe leaves cmd/wt-model will link through
