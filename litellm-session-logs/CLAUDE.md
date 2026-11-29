@@ -121,4 +121,4 @@ protobuf FileDescriptorProtos from the `agy` binary to decode Antigravity
   run tens to hundreds of MB) — prefer targeted `grep`/`jq`/line-range reads
   over loading a whole file when investigating a specific turn or thread.
 - Related guide: [docs/guides/07-usage-and-spend.md](../docs/guides/07-usage-and-spend.md)
-  covers the same `LiteLLM_SpendLogs` table via `wt stats`.
+  covers the same `LiteLLM_SpendLogs` table via `wt usage`.

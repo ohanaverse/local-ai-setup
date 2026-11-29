@@ -7,13 +7,12 @@ joins the registry's `[[aliases]]` with LiteLLM's spend log (the
 `"LiteLLM_SpendLogs"` table), so it answers "which model did `alias/x`
 actually reach, and how often did the chain fall through to a later target".
 
-There are two commands for one report, the way `wt stats` and the host's
-tools split elsewhere:
+There are two commands for one report, split the way session and host
+commands split elsewhere:
 
 - `wt usage` runs on a session machine and **asks the model server**
   (`GET /control/v1/usage`), so it needs no registry and no database there.
-  Unlike `wt stats`, which still prints launch counts with no server, `wt
-  usage` **needs a configured model server and exits 1 without one**
+  It **needs a configured model server and exits 1 without one**
   (`[model-server]` in `config.toml`, or `WT_MODEL_URL`; see
   [wt-session.md](wt-session.md)).
 - `wt-model usage` runs on the host that runs `wt-model serve`. It reads the
@@ -102,7 +101,7 @@ openrouter/other/extra-1    alias/open-flash       2    1    5.4k    310   $0.00
 
 | Flag | Meaning |
 |---|---|
-| `--since DUR` | The window, the time before now: a Go duration (`90m`, `6h`) or whole days (`2d`), from `1m` to `90d`. Default `1h`. The window is `(as_of - since, as_of]`: a request logged exactly at the start is left out, one at `as_of` is counted (the same rule as `wt stats`); the log's zone-less `startTime` column is read as UTC (the query sets `PGTZ=UTC` and writes the window's bounds as UTC `timestamp` literals). `0`, a negative value, `30s`, `91d`, `1.5d` and text are refused before anything is asked or queried, as `--since "…" is not a duration (use 90m, 6h or 2d)` or `--since "…" is outside 1m to 90d`. The wire carries whole seconds, and the server computes the window from its own clock, so a skewed session clock moves nothing. |
+| `--since DUR` | The window, the time before now: a Go duration (`90m`, `6h`) or whole days (`2d`), from `1m` to `90d`. Default `1h`. The window is `(as_of - since, as_of]`: a request logged exactly at the start is left out, one at `as_of` is counted (the spend log's own window rule, shared with the model server's `GET /control/v1/spend`); the log's zone-less `startTime` column is read as UTC (the query sets `PGTZ=UTC` and writes the window's bounds as UTC `timestamp` literals). `0`, a negative value, `30s`, `91d`, `1.5d` and text are refused before anything is asked or queried, as `--since "…" is not a duration (use 90m, 6h or 2d)` or `--since "…" is outside 1m to 90d`. The wire carries whole seconds, and the server computes the window from its own clock, so a skewed session clock moves nothing. |
 | `--json` | Print the report as one JSON document ([below](#--json)) instead of the text. |
 
 `wt` also accepts its global flags; none changes this command.
@@ -204,6 +203,8 @@ no restart, since it reads the registry and the spend log itself.
   two targets of one alias share a route string.
 
 Guide: [07-usage-and-spend.md](../../docs/guides/07-usage-and-spend.md).
-Related: [wt-stats.md](wt-stats.md) (launches and spend per model),
-[wt-model-server.md](wt-model-server.md) (the endpoint), [wt-model.md](wt-model.md#wt-model-alias)
+`wt stats`, which printed launches and spend per model, is retired (a hidden
+stub that exits 1 and points here); this report replaces its spend half, and
+the launch log `usage.jsonl` is not reported by any command.
+Related: [wt-model-server.md](wt-model-server.md) (the endpoint), [wt-model.md](wt-model.md#wt-model-alias)
 (the aliases).

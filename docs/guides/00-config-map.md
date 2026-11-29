@@ -26,11 +26,11 @@ None — this is a reference doc, not a procedure.
 | `~/.config/agent-wt/config.toml` | `wt`; the `wt config` Mode tab or `wt-model setup` (or you by hand) for `[model-server]` | `wt` (sessions and host commands), `wt-model serve` (the `[litellm]` fallback) | Agents, default tag, `[model-server]` (the model server a session uses: `mode`, `url`, `token_file`; plus `subscription` and `ca_file`, written by hand only), the `[litellm]` url/api_key, the read-only fallback for the proxy pair above (`enabled` is retired and ignored) and the legacy `[launch]` table (`exit_prompt`, tolerated and ignored). (NO providers/models — those live in registry.toml) |
 | `~/.config/agent-wt/themes.toml` | `wt` (`wt config theme set`) | `wt` | Active theme |
 | `~/.config/agent-wt/models.conf` | you by hand (pre-wt bash era) | `wt` first-run migration (read-only input) | Legacy bash rotation config |
-| `~/.config/agent-wt/usage.jsonl` | `wt` | `wt stats` | Launch log |
+| `~/.config/agent-wt/usage.jsonl` | `wt` | `wt` (the model picker's launch columns, `wt profile slots usage`) | Launch log ([06-wt-agents-and-models](06-wt-agents-and-models.md) §8) |
 | `~/.config/agent-wt/last-picked.state` | `wt` | `wt` | The row launched last, a model or a slot profile; the launcher's model picker takes its `> ` marker and starting cursor from it (the `wt smoke` and `wt start` pickers always open on their first row) |
 | `~/.config/agent-wt/slot-profiles.toml` | you by hand, or `wt profile slots add\|set\|rm` (backs up, validates) | `wt` | Slot profiles: named sets that map each of Claude Code's model slots to a registry model ([06-wt-agents-and-models](06-wt-agents-and-models.md) §10). Absent by default |
 | `~/.config/agent-wt/profiles.toml` | you by hand; `wt profile on\|off` sets its `enabled` line | `wt` | Local-model launch profiles ([06-wt-agents-and-models](06-wt-agents-and-models.md) §9). Absent by default; `profile-backups/` beside it holds wt's snapshots of the files a profile rewrites |
-| `~/.config/agent-wt/survey.jsonl` | `wt` (the post-session survey, which is switched off) | `wt stats`, the model picker | Recorded survey answers ([07-usage-and-spend](07-usage-and-spend.md)) |
+| `~/.config/agent-wt/survey.jsonl` | `wt` (the post-session survey, which is switched off) | nothing (`wt stats`, which reported it, is retired; old answers age out) | Recorded survey answers, a leftover |
 | `~/Library/LaunchAgents/local.litellm.proxy.plist` | you, or wt (created when absent; one key rotated on request) — `wt-model setup`, [14-litellm-install-and-configuration](14-litellm-install-and-configuration.md) | launchd | LiteLLM proxy on :4000 |
 | `~/Library/LaunchAgents/local.wt-model.serve.plist` | wt (`wt-model setup`, local mode; a plist without wt's `managed by wt` marker is yours and is never overwritten) | launchd | `wt-model serve` at login |
 | `~/Library/LaunchAgents/sh.brew.omlx.plist` | Homebrew (setup = `01-initial-setup.md`) — **optional**: wt's and llmbench's lifecycle backends run `omlx start` on demand; the 2026-09-30 rebuild omits it (`brew services start omlx` restores it) | launchd (when present) | oMLX server on :8000 |
@@ -142,7 +142,7 @@ llmbench opens any of them. `modelman.toml` holds an API key in its
 - **Consumers:** LiteLLM proxy (started by `~/Library/LaunchAgents/local.litellm.proxy.plist`, port 4000).
 - **Purpose:** `model_list` (one entry per routed model: Ollama, oMLX, OpenRouter) plus `general_settings` (`database_url` → local Postgres, `coordination_redis` → local Redis). wt only touches `model_list` (plus a few launcher-required `litellm_settings` keys, and, where a key is absent, `general_settings.cancel_on_disconnect: true`, `general_settings.store_model_in_db: true` and the three session-affinity `router_settings` keys — creating that block when missing; a value you wrote is kept); the rest of `general_settings`, other sections and comments are preserved (the first wt write normalizes list indentation and drops blank lines).
 - **Env override:** `WT_LITELLM_CONFIG` (legacy alias `MODELMAN_LITELLM_CONFIG`). The proxy restart command is `WT_LITELLM_RESTART_CMD` (legacy alias `MODELMAN_LITELLM_RESTART_CMD`). This path does **not** follow `WT_REGISTRY`, `MODELMAN_REGISTRY` or `XDG_CONFIG_HOME`: when any of them sends the registry somewhere else, wt refuses to write (or dry-run) routes until `WT_LITELLM_CONFIG` names the `config.yaml` that registry belongs to.
-- **Spend database:** `wt stats` reads spend from the database named by `WT_LITELLM_DATABASE_URL` (legacy alias `MODELMAN_LITELLM_DATABASE_URL`), else by `general_settings.database_url` in this file, else by `DATABASE_URL`. An `os.environ/NAME` value in this file, and `DATABASE_URL`, are read from wt's environment and then from the proxy's LaunchAgent plist, so the proxy's own setup is enough. It only reads. See [07-usage-and-spend](07-usage-and-spend.md).
+- **Spend database:** `wt usage` (through the model server) and `wt-model usage` (on the host) read spend, and the model server's `GET /control/v1/spend` serves older `wt` builds, from the database named by `WT_LITELLM_DATABASE_URL` (legacy alias `MODELMAN_LITELLM_DATABASE_URL`), else by `general_settings.database_url` in this file, else by `DATABASE_URL`. An `os.environ/NAME` value in this file, and `DATABASE_URL`, are read from wt's environment and then from the proxy's LaunchAgent plist, so the proxy's own setup is enough. It only reads. See [07-usage-and-spend](07-usage-and-spend.md).
 - OpenRouter entries contain real `api_key: sk-or-v1-…` values — redact before sharing this file.
 
 Example (illustrative — your ids will differ; the second row is the shape `wt start` writes for an oMLX model while it runs):
@@ -230,7 +230,7 @@ CODE_MODELS=(
 ### `~/.config/agent-wt/usage.jsonl`
 
 - **Owner:** `wt` (appends one line per launch).
-- **Consumers:** `wt stats` (launch counts per model).
+- **Consumers:** `wt` (the model picker's 1D/7D/30D launch columns, and `wt profile slots usage`). No report command prints it: `wt stats`, which did, is retired (a stub that exits 1; `wt usage` reports LiteLLM spend, not launches).
 - **Purpose:** launch log. A sibling `usage.jsonl.lock` is wt's empty lock file.
 
 Example (illustrative — your ids will differ):

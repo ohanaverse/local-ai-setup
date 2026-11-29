@@ -55,7 +55,7 @@ url = "http://127.0.0.1:8787"
 token_file = "~/.config/wt-model/server.token"
 ```
 
-Loopback needs the token all the same — the server never opens without one. Everything a session does (pickers, `-M`, start/stop jobs, `wt smoke`, spend in `wt stats`) is a call to that one address.
+Loopback needs the token all the same — the server never opens without one. Everything a session does (pickers, `-M`, start/stop jobs, `wt smoke`, `wt usage`) is a call to that one address.
 
 ### 3. Use case 2 — a VM sandbox and its host, one open connection
 
