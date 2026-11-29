@@ -240,9 +240,10 @@ type app struct {
 
 // hostConfig is the host's config: config.Load, read once and cached; only
 // protectedPaths and noRegistry (R10, the cleanup commands' protected-path
-// read) read it, best-effort, on a machine that may have no registry. A session path reads sessionCfg. The
-// returned config is never nil: an empty default stands in when the load
-// failed. The cache is unsynchronized: the main goroutine only.
+// read) read it, best-effort, on a machine that may have no registry. A
+// session path reads sessionCfg. The returned config is never nil: an empty
+// default stands in when the load failed. The cache is unsynchronized: the
+// main goroutine only.
 func (a *app) hostConfig() (*config.Config, error) {
 	a.loadHost()
 	return a.hostCfg, a.hostLoadErr

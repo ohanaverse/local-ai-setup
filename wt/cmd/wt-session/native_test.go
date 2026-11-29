@@ -630,8 +630,8 @@ func inlineTokenTable(mode string) string {
 // native ignores stray url/token values" for the inline token too: with
 // mode = "native" beside a url and a plaintext token, a launch runs
 // natively (nothing refused). One note says the token is ignored and should
-// be removed, without its value. Refusing there would block every native launch over a
-// value native never uses.
+// be removed, without its value. Refusing there would block every native
+// launch over a value native never uses.
 func TestStoredNativeIgnoresAStrayInlineToken(t *testing.T) {
 	r := newNativeRig(t)
 	r.appendConfig(inlineTokenTable("native"))
