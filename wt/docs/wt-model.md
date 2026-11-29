@@ -61,7 +61,10 @@ the identity catalog's answer for that row ([`wt-model identity`](#wt-model-iden
 both are `""` for a row the catalog does not list, and a row's own `family`
 keeps its registry meaning. The text listing prints one line on stderr saying
 how many rows have no identity and pointing at `wt-model identity suggest`
-(the `native` rows, and claude's `opusplan`, are not counted).
+(the `native` rows, and claude's `opusplan`, are not counted). A problem found
+while reading the identity catalog (a dropped overlay entry, an unreadable
+overlay) is one `identity: ...` line on stderr, with `--json` too; stdout
+stays the listing or the document.
 
 A row whose `fetch` or `draft` is malformed in the registry — the value is not
 a table, or its `repo` or `local_path` is not a string — is still listed, and
@@ -716,9 +719,10 @@ An empty catalog prints one line saying so.
 **`resolve`** looks up one row and prints its `identity_name` and
 `identity_family`, two spaces apart. The argument is split at the first slash
 only, so a model name with slashes works. Exit 0 when the row has an identity;
-exit 1 when it has none (one line on stderr). With `--json` the document
-(`provider_id`, `model_name`, `matched`, `identity_name`, `identity_family`) is
-printed either way, empty strings for a miss.
+exit 1 when it has none (one line on stderr). With `--json` a well-formed
+argument prints the document (`provider_id`, `model_name`, `matched`,
+`identity_name`, `identity_family`) either way, empty strings for a miss; a
+malformed argument is a usage error with no document.
 
 **`add`** records one claim in the overlay: this row is (a build of) the
 identity `NAME`. A `NAME` the catalog does not know becomes a new identity
@@ -735,7 +739,11 @@ takes the overlay's lock. `--dry-run` judges the claim the same way, prints what
 would change and writes nothing (no lock, no backup). With no config home there
 is no overlay to write and the command refuses. Exit 0 when the row was
 recorded or already was; exit 1 when it was refused, with nothing written. An
-overlay that has an unreadable entry is left as it is: fix it by hand first.
+overlay the parser reports any problem in (a dropped entry, an unknown key, a
+value of the wrong type) is left as it is, because a rewrite would delete what
+the parser skipped: fix it by hand first. `add` also refuses, writing nothing,
+when the new row would not resolve to `NAME` once the overlay is merged (an
+overlay identity the merge drops whole takes the row with it).
 
 **`suggest`** reads the registry and, for every row the catalog does not list,
 prints `<provider_id>/<model_name>  -> <identity_name>` when exactly one
@@ -748,19 +756,37 @@ a row against its model card, then record it with `add`. `--json` prints
 [`identity-suggest.sample.json`](../../docs/contracts/identity-suggest.sample.json).
 Exit 0 when the report was printed.
 
+A problem found while reading the catalog is one `identity: ...` line on
+stderr for `list`, `resolve`, `add` and `suggest`, and for `wt-model model list`
+(text and `--json` alike: stdout stays the listing or the document); the `list`
+and `suggest` documents also carry the lines in `notes[]`.
+
 ### What the overlay may do
 
 An overlay is a TOML file with `schema = 1` and `[[identity]]` entries (a
-`version` is optional there). It may **add** a new identity, or **add rows** to
-a shipped one. It cannot change a shipped identity's family: an entry whose
-`identity_family` disagrees is dropped, with a note. A row another identity
-already owns is dropped alone. The catalog never fails a caller: an unreadable
-overlay or a bad entry is one `identity: ...` line on stderr
-(a `notes` entry in `--json`), and the rest of the catalog is used.
+`version` is optional there); an empty or whitespace-only file is an empty
+overlay. It may **add** a new identity, or **add rows** to a shipped one. It
+cannot change a shipped identity's metadata: an entry for a shipped identity
+whose `identity_family` disagrees keeps the shipped family, with a note naming
+both, and its rows are still added; its own `supersedes` or `models_dev_key`
+is ignored the same way, one note each. When the overlay extends a known
+identity, a row another identity already owns is dropped alone; a new overlay
+identity with such a row is dropped whole. An unknown key (a typo, at file,
+entry or row level) is a note and is ignored; the entry stays. A value of the
+wrong type (`checked_on = 2026-11-29` unquoted is a TOML date, not a string)
+drops only its entry. The catalog never fails a caller: an unreadable overlay
+or a bad entry is one `identity: ...` line on stderr (and a `notes[]` entry in
+the `list` and `suggest` documents), and the rest of the catalog is used. An entry with no
+`identity_name` is named in a note by its position, `entry #N`. When `add`
+rewrites a symlinked overlay, the link is replaced by a regular file (mode
+0644); the file it pointed to is left as it was.
 
 Both names match `^[a-z0-9][a-z0-9.-]*$`. `identity_name`, `models_dev_key` and
-each `(provider_id, model_name)` pair are unique across the whole catalog. A
-row's `build` is optional printable text of at most 40 characters.
+each `(provider_id, model_name)` pair are unique across the whole catalog
+(`models_dev_key` ignoring case, as modeltiers compares keys; the spelling as
+written is kept). A row's `build` is optional printable text of at most 40
+characters; `provider_id`, `model_name`, `vendor` and `models_dev_key` may not
+hold a control character.
 
 ### The evidence rule
 
