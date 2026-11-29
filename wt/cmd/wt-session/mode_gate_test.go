@@ -333,9 +333,8 @@ func TestOneShotCommandsRefuseNamingWtConfigAndNeverOpenTheEditor(t *testing.T) 
 }
 
 // TestSoftOneShotCommandsNeverOpenTheEditor runs the commands that need no
-// model server (`profile slots rm|usage`, `stats`) with no mode, on and off a
-// terminal: they succeed (exit 0, stats reporting spend as not configured) and
-// the editor never opens. Why: they read wt's own files, so only a launch may
+// model server (`profile slots rm|usage`) with no mode, on and off a
+// terminal: they succeed (exit 0) and the editor never opens. Why: they read wt's own files, so only a launch may
 // ask for a mode; a gate wired into openModels would break them.
 func TestSoftOneShotCommandsNeverOpenTheEditor(t *testing.T) {
 	for _, tc := range []struct {
@@ -345,7 +344,6 @@ func TestSoftOneShotCommandsNeverOpenTheEditor(t *testing.T) {
 	}{
 		{"profile slots rm", []string{"profile", "slots", "rm", "base"}, ""},
 		{"profile slots usage", []string{"profile", "slots", "usage"}, ""},
-		{"stats", []string{"stats", "--json"}, `"` + spendNotConfigured + `"`},
 	} {
 		for _, tty := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/tty=%v", tc.name, tty), func(t *testing.T) {

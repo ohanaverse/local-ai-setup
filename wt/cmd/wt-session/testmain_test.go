@@ -66,7 +66,7 @@ func TestMain(m *testing.M) {
 	// No test may read the developer's process pidfiles or signal one of
 	// their servers (5a removes the last lifecycle use from this binary).
 	lifecycle.IsolateProcessesForTest()
-	// `wt stats` and `wt model list --server` seam: the width is pinned to
+	// `wt usage` and `wt model list --server` seam: the width is pinned to
 	// "not a terminal" so a table does not depend on where `go test` was
 	// started.
 	stdoutWidth = func() int { return 0 }
