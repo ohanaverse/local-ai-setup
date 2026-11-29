@@ -382,7 +382,7 @@ To give a second machine the groups of the first, in this order (the models must
 4. On each machine that launches the groups, add the slot profile (session side, `slot-profiles.toml`, a different file from the registry): the `wt profile slots add claude-fallback ...` command of the worked example above.
 5. Check with the commands already in this section: `wt-model alias list` (TARGETS, ROUTED) and `wt-model litellm list` (the alias rows appear under the alias id).
 
-Known gap: an alias's window is the smallest of its targets' windows and is unknown until every target has one, which on a fresh machine means until `tiers.toml` exists (`modeltiers run`, guide 12) or the models carry their own: `wt-model model edit <id> --context-window N`. An alias with an unknown window still routes, but a claude launch declares no window for it. Applying a file over groups that already have a known window asks once before it shrinks any (`--accept-smaller-window` answers yes).
+Known gap: an alias declares a window only when every target row has a registry `context_window` (the smallest of them); a target without one, a fallback added later included, withholds the alias's window until you set it with `wt-model model edit <id> --context-window N`. An alias with an unknown window still routes, but a claude launch declares no window for it. Applying a file over groups that already have a known window asks once before it shrinks any (`--accept-smaller-window` answers yes); once a fallback target without a window has made the window unknown, `wt-model alias set` has no known window to compare and does not ask before shrinking.
 
 ## Verification
 
