@@ -873,14 +873,17 @@ claude that no registry value set.
 
 **Upgrading a host.** From this version a window is the registry's
 `context_window` alone, so a cloud row that had its window only from the tiers
-file loses it when the server is updated: its catalog `context` disappears, and
-a client shows `-`, assumes claude's default window and prints a `wt: note:`.
-To avoid the gap, set `context_window` on each cloud row that has no registry
-window before installing (`wt-model model edit <id> --context-window N`); the
-update then changes nothing. After updating the server, a cloud row whose
-`context` has disappeared from `wt model list --server --json`, or an alias
-whose CONTEXT has turned to `-` in `wt-model alias list`, is an affected row:
-set it the same way.
+file loses it when the server is updated unless its window was imported first:
+its catalog `context` disappears, and a client shows `-`, assumes claude's
+default window and prints a `wt: note:`. Before installing, run the one-time
+import (Part A of `docs/superpowers/plans/2026-11-29-registry-context-windows.md`)
+or, for each cloud row with no registry window, set `context_window` to that
+row's `context` from `tiers.toml` **only when its `context_basis = "host"`** — a
+`largest_row` value is a model ceiling no host serves (#470) and must not be
+written — with `wt-model model edit <id> --context-window N`; the update then
+changes nothing. After updating the server, a cloud row whose `context` has
+disappeared from `wt model list --server --json`, or an alias whose CONTEXT has
+turned to `-` in `wt-model alias list`, is an affected row: set it the same way.
 
 The catalog's `pricing` object is present exactly when some model is priced
 from OpenRouter; its `updated` is the RFC 3339 time of the newest price stamp

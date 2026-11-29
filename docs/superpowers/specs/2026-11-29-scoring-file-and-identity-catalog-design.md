@@ -39,8 +39,8 @@ Anti-goals (a failure even if it "works")
 ## Constraints found in the code (verified in the recon)
 
 - One parser reads the file: `wt/internal/tiers/tiers.go`, 11 keys, `(provider_id, model_name)` join. Nothing in wt reads `canonical`, `votes`, `efforts` or `scores`. Nothing routes on a tier.
-- Server host reads the file on every `/catalog`, `/resolve`, `/candidates` request (no cache). Sessions get tier fields on the wire. Two exceptions read the file directly: standalone pickers (`wt start`, `wt smoke`, `internal/tui/modelrows.go`) and the alias commands (windows only; stage 2 removed that read, the alias commands read no tiers file now).
-- `windows.Model` takes a cloud model's window from the file only when `context_basis == "host"`. `cloudsync` has no context-window code. The file was the only source before stage 2.
+- Server host reads the file on every `/catalog`, `/resolve`, `/candidates` request (no cache). Sessions get tier fields on the wire. One exception reads the file directly: the standalone pickers (`wt start`, `wt smoke`, `internal/tui/modelrows.go`). Stage 2 removed the alias commands' read: `wt-model alias` reads no tiers file now.
+- `windows.Model` took a cloud model's window from the file only when `context_basis == "host"` and the registry `context_window` was absent (the registry won); `cloudsync` has no context-window code. Before stage 2 the file was the fallback for those cloud rows, not the only source; stage 2 makes the registry the only source (section 7).
 - `Entry.Rated()` is the M/D/S/Q gate used by the catalog wire, candidates, the slot line and the picker; alias rows pick a target by `QSDM` letter rank; `Cell` pads digits; `Notes` composes text from tier name, source count, confidence.
 - The picker sorts by the **rounded** score with registry-`family` tie-breaks and borrowing; the first non-blocked row is the default selection. `candidates` sorts by the raw float.
 - The registry's `family` is a free-form hand-typed string (74 rows) used by `-F`, the FAMILY column, tie-breaks, llmbench `--family`. It must keep its meaning. `family`, `name`, `alias`, `canonical`, `catalog` are all taken names in wt.

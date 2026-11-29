@@ -16,12 +16,11 @@ import (
 // the HostContext the model server reports), but the path is still pointed at
 // a file that does not exist (tiers.IsolateForTest) so no test can read the
 // developer's; a test that wants a window sets the model's HostContext
-// (windowModels). The
-// environment's own CLAUDE_CODE_MAX_CONTEXT_TOKENS is unset for the same
-// reason: declaredWindow (claude_window.go) always yields to the user's
-// value, so an ambient one from the developer's shell would silently drop the
-// declaration the settings goldens assert; a test that wants it present sets
-// it with t.Setenv.
+// (windowModels). To keep the developer's shell out of the tests, the
+// environment's own CLAUDE_CODE_MAX_CONTEXT_TOKENS is unset: declaredWindow
+// (claude_window.go) always yields to the user's value, so an ambient one
+// would silently drop the declaration the settings goldens assert; a test that
+// wants it present sets it with t.Setenv.
 func TestMain(m *testing.M) {
 	gitenv.IsolateForTest()
 	tiers.IsolateForTest()

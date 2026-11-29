@@ -35,10 +35,10 @@ import (
 // registry write's route sync reports that it was not stubbed, no terminal
 // opens and a removal's question fails unanswered, cloud-sync fetches no
 // page, runs no ollama and asks nothing, a stop probes nothing, stops
-// nothing and is declined when it asks, the alias commands read
-// no model server, and stdout is no terminal (width 0,
-// so a table does not depend on where `go test` was started). A test replaces the fields it exercises; each test owns its
-// host, so nothing is shared between parallel tests.
+// nothing and is declined when it asks, the alias commands read no model
+// server, and stdout is no terminal (width 0, so a table does not depend on
+// where `go test` was started). A test replaces the fields it exercises; each
+// test owns its host, so nothing is shared between parallel tests.
 func testHost() *host {
 	h := newHost()
 	h.probeInventory = localmodels.OnDiskSnapshotForTest
