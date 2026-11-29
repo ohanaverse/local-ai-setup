@@ -1,0 +1,4 @@
+# Shipped identity catalog: which registry model rows are the same model.
+# Entries are added with evidence; wt-model never edits this file.
+schema = 1
+version = "2026-11-29.0"

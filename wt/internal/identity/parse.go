@@ -48,38 +48,50 @@ func parse(data []byte, source string, needVersion bool) (Catalog, []Problem, er
 		return Catalog{}, nil, fmt.Errorf("identity catalog: version is empty")
 	}
 
-	c := Catalog{
-		Version: f.Version,
-		byName:  map[string]int{},
-		byRow:   map[rowKey]int{},
-	}
-	keys := map[string]bool{} // models_dev_key values already kept
+	c := newCatalog(f.Version)
 	var problems []Problem
 	for _, e := range f.Identity {
 		e.Source = source
-		if msg := c.check(e, keys); msg != "" {
+		if msg := c.add(e); msg != "" {
 			problems = append(problems, Problem{Entry: e.Name, Msg: msg})
-			continue
-		}
-		i := len(c.entries)
-		c.entries = append(c.entries, e)
-		c.byName[e.Name] = i
-		for _, s := range e.Supersedes {
-			c.byName[s] = i
-		}
-		if e.ModelsDevKey != "" {
-			keys[e.ModelsDevKey] = true
-		}
-		for _, r := range e.Rows {
-			c.byRow[rowKey{r.ProviderID, r.ModelName}] = i
 		}
 	}
 	return c, problems, nil
 }
 
+func newCatalog(version string) Catalog {
+	return Catalog{
+		Version: version,
+		byName:  map[string]int{},
+		byRow:   map[rowKey]int{},
+		keys:    map[string]bool{},
+	}
+}
+
+// add appends e when it passes check and returns "", else returns why not.
+func (c *Catalog) add(e Entry) string {
+	if msg := c.check(e); msg != "" {
+		return msg
+	}
+	e.Rows = append([]Row(nil), e.Rows...)
+	i := len(c.entries)
+	c.entries = append(c.entries, e)
+	c.byName[e.Name] = i
+	for _, s := range e.Supersedes {
+		c.byName[s] = i
+	}
+	if e.ModelsDevKey != "" {
+		c.keys[e.ModelsDevKey] = true
+	}
+	for _, r := range e.Rows {
+		c.byRow[rowKey{r.ProviderID, r.ModelName}] = i
+	}
+	return ""
+}
+
 // check returns why e cannot join c, or "" when it can. It reports the first
 // problem only, so a broken entry yields one Problem.
-func (c *Catalog) check(e Entry, keys map[string]bool) string {
+func (c *Catalog) check(e Entry) string {
 	if !namePattern.MatchString(e.Name) {
 		return fmt.Sprintf("identity_name %q must match %s", e.Name, namePattern)
 	}
@@ -112,7 +124,7 @@ func (c *Catalog) check(e Entry, keys map[string]bool) string {
 		}
 		claimed[s] = true
 	}
-	if e.ModelsDevKey != "" && keys[e.ModelsDevKey] {
+	if e.ModelsDevKey != "" && c.keys[e.ModelsDevKey] {
 		return fmt.Sprintf("models_dev_key %q is already claimed by an earlier entry", e.ModelsDevKey)
 	}
 
@@ -131,6 +143,61 @@ func (c *Catalog) check(e Entry, keys map[string]bool) string {
 		seen[k] = true
 	}
 	return ""
+}
+
+// Merge unions overlay into shipped and returns a new catalog; neither
+// argument changes. Entries keep file order: shipped first, then overlay-only
+// ones. An overlay entry that names a shipped identity may only add rows (it
+// is dropped when its family disagrees, and a row another identity owns is
+// dropped alone); a new name is checked like a parsed entry and is dropped
+// whole on a collision. Merging the same rows twice leaves one copy of each,
+// so a catalog that already holds the overlay can be merged with it again.
+func Merge(shipped, overlay Catalog) (Catalog, []Problem) {
+	out := newCatalog(shipped.Version)
+	var problems []Problem
+	for _, e := range shipped.entries {
+		if msg := out.add(e); msg != "" {
+			problems = append(problems, Problem{Entry: e.Name, Msg: msg})
+		}
+	}
+	for _, o := range overlay.entries {
+		i, known := out.byName[o.Name]
+		if !known {
+			if o.Source == "" {
+				o.Source = "overlay"
+			}
+			if msg := out.add(o); msg != "" {
+				problems = append(problems, Problem{Entry: o.Name, Msg: msg})
+			}
+			continue
+		}
+		e := &out.entries[i]
+		if e.Name != o.Name {
+			problems = append(problems, Problem{Entry: o.Name, Msg: fmt.Sprintf("identity_name %q is already claimed by an earlier entry (superseded by %q)", o.Name, e.Name)})
+			continue
+		}
+		if o.Family != e.Family {
+			problems = append(problems, Problem{Entry: o.Name, Msg: fmt.Sprintf("identity_family %q disagrees with %q; the earlier entry's family is kept and this entry is ignored", o.Family, e.Family)})
+			continue
+		}
+		added := false
+		for _, r := range o.Rows {
+			k := rowKey{r.ProviderID, r.ModelName}
+			if j, taken := out.byRow[k]; taken {
+				if j != i {
+					problems = append(problems, Problem{Entry: o.Name, Msg: fmt.Sprintf("row %s/%s is already claimed by %q", r.ProviderID, r.ModelName, out.entries[j].Name)})
+				}
+				continue
+			}
+			e.Rows = append(e.Rows, r)
+			out.byRow[k] = i
+			added = true
+		}
+		if added && e.Source == "shipped" {
+			e.Source = "shipped+overlay"
+		}
+	}
+	return out, problems
 }
 
 func validBuild(b string) bool {

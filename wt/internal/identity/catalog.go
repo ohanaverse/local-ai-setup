@@ -50,6 +50,7 @@ type Catalog struct {
 	entries []Entry
 	byName  map[string]int // identity_name and every superseded name -> index
 	byRow   map[rowKey]int
+	keys    map[string]bool // models_dev_key values already kept
 }
 
 // Entries returns every entry in file order.
