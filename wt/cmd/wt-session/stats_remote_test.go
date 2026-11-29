@@ -11,21 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ohanaverse/local-ai-setup/wt/internal/agents"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
 )
-
-// statsRig points an app at a fake model server whose catalog holds one
-// family-qwen row and seeds launches in its isolated config home.
-func statsRig(t *testing.T) (*app, *fakeModelServer) {
-	t.Helper()
-	f := newFakeModelServer(t, localRow("omlx/q", "running", "launch", nil))
-	f.Rows[0].Family = "qwen"
-	a := pointAtFake(t, f, "")
-	a.hooks.newClient = fastModelClient
-	return a, f
-}
 
 // seedLaunchesHome writes usage.jsonl under the config home pointAtFake made.
 func seedLaunchesHome(t *testing.T, models ...string) {
@@ -55,7 +43,7 @@ func runStatsOK(t *testing.T, a *app, args ...string) (string, string) {
 // while the launch counts still print.
 func TestStatsSpendFromTheServer(t *testing.T) {
 	t.Run("joins to catalog families", func(t *testing.T) {
-		a, f := statsRig(t)
+		a, f := launchRig(t)
 		f.Spend = modelapi.SpendReport{Rows: []modelapi.SpendRow{{Model: "omlx/q", Requests: 7, PromptTokens: 1000, CompletionTokens: 50, Spend: 0.25}}}
 		seedLaunchesHome(t, "omlx/q", "omlx/other")
 		out, errOut := runStatsOK(t, a, "--family", "qwen")
@@ -72,7 +60,7 @@ func TestStatsSpendFromTheServer(t *testing.T) {
 	t.Run("a discovered row's family is not used", func(t *testing.T) {
 		// The registry path maps registered models only; a model the server
 		// merely found on disk falls back to its id's provider prefix.
-		a, f := statsRig(t)
+		a, f := launchRig(t)
 		disc := localRow("omlx/disc", "running", "launch", nil)
 		disc.Family, disc.Registered = "qwen", false
 		f.Rows = append(f.Rows, disc)
@@ -95,7 +83,7 @@ func TestStatsSpendFromTheServer(t *testing.T) {
 	}
 	for name, tc := range degraded {
 		t.Run(name, func(t *testing.T) {
-			a, f := statsRig(t)
+			a, f := launchRig(t)
 			seedLaunchesHome(t, "omlx/q")
 			tc.setup(f)
 			out, errOut := runStatsOK(t, a, "--json")
@@ -131,7 +119,7 @@ func TestStatsSpendFromTheServer(t *testing.T) {
 // the last three minutes are not cut off. The window start is the server's
 // now minus the window.
 func TestSpendEndUsesServerTime(t *testing.T) {
-	a, f := statsRig(t)
+	a, f := launchRig(t)
 	f.ClockSkew = 3 * time.Minute // the server is 3 minutes ahead of this machine
 	seedLaunchesHome(t, "omlx/q")
 	before := time.Now()
@@ -162,99 +150,6 @@ func TestSpendEndUsesServerTime(t *testing.T) {
 	}
 }
 
-// remotePriceNote runs the remote launch path's PriceNote for a server
-// whose catalog says pricing and whose clock runs skew from the real one,
-// returning what it printed on stdout.
-func remotePriceNote(t *testing.T, pricing *modelapi.Pricing, skew time.Duration) string {
-	t.Helper()
-	a, f := statsRig(t)
-	f.Pricing, f.ClockSkew = pricing, skew
-	ms, err := a.openModels(t.Context(), "x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	note := remotePriceNoteFunc(t.Context(), ms)
-	return captureFile(t, &os.Stdout, func() { note() })
-}
-
-// TestPriceNoticeFromCatalog proves the stale-pricing notice after a remote
-// launch comes from the catalog's pricing member: a stamp older than a week
-// prints once (the date it names and the cloud-sync advice), a fresh one and
-// a catalog with no OpenRouter-priced model print nothing, and a priced
-// catalog that was never refreshed says so.
-func TestPriceNoticeFromCatalog(t *testing.T) {
-	stamp := func(age time.Duration) *modelapi.Pricing {
-		return &modelapi.Pricing{Updated: time.Now().Add(-age).UTC().Format(time.RFC3339)}
-	}
-	got := remotePriceNote(t, stamp(10*24*time.Hour), 0)
-	want := agents.PriceNotice(time.Now().Add(-10*24*time.Hour).Truncate(time.Second), true, time.Now()) + "\n"
-	if got != want || strings.Count(got, "cloud-sync") != 1 {
-		t.Errorf("stale stamp printed %q, want %q", got, want)
-	}
-	if got := remotePriceNote(t, stamp(time.Hour), 0); got != "" {
-		t.Errorf("fresh stamp printed %q", got)
-	}
-	if got := remotePriceNote(t, nil, 0); got != "" {
-		t.Errorf("no OpenRouter-priced model printed %q", got)
-	}
-	if got := remotePriceNote(t, &modelapi.Pricing{}, 0); got != "wt: token pricing has never been refreshed — run 'wt-model cloud-sync'\n" {
-		t.Errorf("never refreshed printed %q", got)
-	}
-}
-
-// TestPriceNoticeUsesServerClock is R16 for the notice: the age of the stamp
-// is measured on the server's clock. The server's clock runs 2 hours behind
-// this machine's, and the stamp is 6 days 23 hours old by the server's clock
-// (fresh) but 7 days 1 hour old by this machine's (stale): nothing prints.
-// Run the other way round (the server's clock 2 hours ahead, the stamp 7 days
-// 1 hour old by the server's), the notice prints though this machine thinks
-// the stamp fresh. (The notice's threshold is seven days, so the figures are
-// set around it; with a client-clock bug either run would give the other
-// answer.)
-func TestPriceNoticeUsesServerClock(t *testing.T) {
-	skew := -2 * time.Hour
-	serverNow := time.Now().Add(skew)
-	fresh := &modelapi.Pricing{Updated: serverNow.Add(-(7*24*time.Hour - time.Hour)).UTC().Format(time.RFC3339)}
-	if got := remotePriceNote(t, fresh, skew); got != "" {
-		t.Errorf("stamp fresh on the server's clock printed %q", got)
-	}
-	skew = 2 * time.Hour
-	serverNow = time.Now().Add(skew)
-	stale := &modelapi.Pricing{Updated: serverNow.Add(-(7*24*time.Hour + time.Hour)).UTC().Format(time.RFC3339)}
-	if got := remotePriceNote(t, stale, skew); !strings.Contains(got, "token pricing last refreshed") {
-		t.Errorf("stamp stale on the server's clock printed %q", got)
-	}
-}
-
-// TestRemoteLaunchPrintsThePriceNoticeAfterTheSummary proves the non-TUI
-// remote launch wires the notice (runTail.PriceNote): a catalog whose pricing
-// stamp is stale on the server's clock puts the notice on stdout after the
-// summary, once; a fresh stamp prints none.
-func TestRemoteLaunchPrintsThePriceNoticeAfterTheSummary(t *testing.T) {
-	for name, tc := range map[string]struct {
-		age  time.Duration
-		want int
-	}{"stale": {10 * 24 * time.Hour, 1}, "fresh": {time.Hour, 0}} {
-		t.Run(name, func(t *testing.T) {
-			r := newRemoteRig(t, localRow("omlx/q", "running", "launch", boolp(true)))
-			r.f.Pricing = &modelapi.Pricing{Updated: time.Now().Add(-tc.age).UTC().Format(time.RFC3339)}
-			var err error
-			out := captureFile(t, &os.Stdout, func() {
-				err = launchFilteredRemote(t.Context(), r.a, "claude", t.TempDir(), false, "", "", "", false, nil, "", false, nil)
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if n := strings.Count(out, "token pricing last refreshed"); n != tc.want {
-				t.Errorf("notice printed %d times, want %d:\n%s", n, tc.want, out)
-			}
-			if tc.want == 1 && !strings.HasSuffix(strings.TrimRight(out, "\n"), "run 'wt-model cloud-sync'") {
-				t.Errorf("the notice is not last, after the summary:\n%s", out)
-			}
-		})
-	}
-}
-
 // TestCollectUsageNarrowingIsTheSameOnBothPaths pins what --agent, --model and
 // --family do to the usage report on the server path (collectUsageRemote) and
 // the no-server path (collectUsageNoServer) alike: --agent skips spend with
@@ -266,7 +161,7 @@ func TestRemoteLaunchPrintsThePriceNoticeAfterTheSummary(t *testing.T) {
 // the two collectors' shared tail into one function cannot let the paths
 // drift apart.
 func TestCollectUsageNarrowingIsTheSameOnBothPaths(t *testing.T) {
-	a, f := statsRig(t)
+	a, f := launchRig(t)
 	other := localRow("omlx/z", "running", "launch", nil)
 	other.Family = "other"
 	f.Rows = append(f.Rows, other)

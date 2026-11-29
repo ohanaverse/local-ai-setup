@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
@@ -233,11 +232,6 @@ func registryNote(loadErr error) string {
 	}
 	return fmt.Sprintf("wt's configuration did not load (%s), so --family matched each id's provider prefix", what)
 }
-
-// stdoutWidth is the terminal's width in columns, or 0 when stdout is not
-// a terminal (a pipe or a file has no width to fit). A seam so tests do not
-// depend on where `go test` was run.
-var stdoutWidth = cli.StdoutWidth
 
 // collectUsageRemote builds the usage report for one window ending at asOf,
 // (asOf-window, asOf], on the model server: the spend comes
