@@ -29,6 +29,9 @@ const (
 
 	// indent leads every target line under its alias header.
 	indent = "  "
+	// keyFloor is the narrowest key column the alias table keeps a column
+	// for: room for "#1 " and a short name.
+	keyFloor = 8
 	// viaFloor is the narrowest a cut VIA cell gets before the MODEL column
 	// gives way instead (its long keys move onto lines of their own).
 	viaFloor = 16
@@ -132,19 +135,17 @@ type renderer struct {
 // so the columns line up across blocks, then splits it back into blocks
 // under their headers. The table has no heading line (each number carries
 // its unit), and its key is the order and name, which the table never cuts:
-// a key too long for the width moves onto a line of its own. When the lines
-// do not fit, the provider leaves the provider and location column first (the
-// target id already starts with its provider), then the column goes.
+// a key too long for the width moves onto a line of its own. Columns 1 and
+// 2 (provider, location) are the ones a narrow width drops, whole and in that
+// order (dropColumns).
 func (r *renderer) aliasBlocks(aliases []modelapi.UsageAlias, since string) []string {
 	var rows [][]string
-	var locs []string
 	for _, a := range aliases {
 		for _, t := range a.Targets {
 			rows = append(rows, r.targetRow(a, t))
-			locs = append(locs, cli.VisibleID(t.Location))
 		}
 	}
-	cols := []cli.PlainColumn{{}, {}}
+	cols := []cli.PlainColumn{{}, {}, {}}
 	if r.ok {
 		cols = append(cols, cli.PlainColumn{Right: true}, cli.PlainColumn{Right: true},
 			cli.PlainColumn{Right: true}, cli.PlainColumn{Right: true}, cli.PlainColumn{Right: true},
@@ -154,20 +155,8 @@ func (r *renderer) aliasBlocks(aliases []modelapi.UsageAlias, since string) []st
 	if r.width > 0 {
 		inner = max(r.width-len(indent), 1)
 	}
-	fits := func() bool {
-		key, rest := cli.PlainTableWidth(cols, rows)
-		return key+rest <= inner
-	}
-	if inner > 0 && len(rows) > 0 && !fits() {
-		for i := range rows {
-			rows[i][1] = locs[i]
-		}
-		if !fits() {
-			cols = append(cols[:1:1], cols[2:]...)
-			for i, row := range rows {
-				rows[i] = append(row[:1:1], row[2:]...)
-			}
-		}
+	if inner > 0 && len(rows) > 0 {
+		cols, rows = dropColumns(cols, rows, inner)
 	}
 	// The heading line is blank (no column has a head); a row's first line
 	// starts with its key, never a space, so a line that starts with a space
@@ -210,7 +199,7 @@ func (r *renderer) aliasBlocks(aliases []modelapi.UsageAlias, since string) []st
 
 // targetRow is one target's cells: key (`#<order> <name>`, ? for a row not
 // in the chain, with (ambiguous) or (not in chain) after the name), provider
-// and location, then the counts. A target with no requests prints its count
+// and location (each its own column), then the counts. A target with no requests prints its count
 // and share but blanks the rest; an alias with no requests prints - for each
 // share. Without usage data only the key, provider and location remain.
 func (r *renderer) targetRow(a modelapi.UsageAlias, t modelapi.UsageTarget) []string {
@@ -232,13 +221,7 @@ func (r *renderer) targetRow(a modelapi.UsageAlias, t modelapi.UsageTarget) []st
 	case !t.InChain:
 		key += " (not in chain)"
 	}
-	var where []string
-	for _, s := range []string{t.ProviderID, t.Location} {
-		if s != "" {
-			where = append(where, cli.VisibleID(s))
-		}
-	}
-	row := []string{key, strings.Join(where, " ")}
+	row := []string{key, cli.VisibleID(t.ProviderID), cli.VisibleID(t.Location)}
 	if !r.ok {
 		return row
 	}
@@ -255,6 +238,37 @@ func (r *renderer) targetRow(a modelapi.UsageAlias, t modelapi.UsageTarget) []st
 		strconv.FormatInt(t.Errors, 10)+" err",
 		Tokens(t.PromptTokens)+" in", Tokens(t.CompletionTokens)+" out",
 		Money(t.Spend, t.Subscription), Age(t.LastSeen, r.asOf))
+}
+
+// dropColumns fits the alias table to inner cells by dropping whole
+// columns: first the provider (the target id already starts with it), then
+// the location; no other column drops, and no cell is shortened. The fullest
+// layout whose every key fits on its row wins; failing that, the fullest whose
+// columns fit beside a key column of keyFloor cells (the plain table narrows
+// the key column and moves a longer key onto a line of its own); failing that,
+// both go. A dropped fact is in --json.
+func dropColumns(cols []cli.PlainColumn, rows [][]string, inner int) ([]cli.PlainColumn, [][]string) {
+	without := func(n int) ([]cli.PlainColumn, [][]string) {
+		c := append(cols[:1:1], cols[1+n:]...)
+		rs := make([][]string, len(rows))
+		for i, row := range rows {
+			rs[i] = append(row[:1:1], row[1+n:]...)
+		}
+		return c, rs
+	}
+	for _, wrapKeys := range []bool{false, true} {
+		for n := 0; n <= 2; n++ {
+			c, rs := without(n)
+			key, rest := cli.PlainTableWidth(c, rs)
+			if wrapKeys {
+				key = keyFloor
+			}
+			if key+rest <= inner {
+				return c, rs
+			}
+		}
+	}
+	return without(2)
 }
 
 // modelTable is the served-model table. VIA (the aliases or groups that sent

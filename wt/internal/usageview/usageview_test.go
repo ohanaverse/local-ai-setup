@@ -134,12 +134,30 @@ func TestRenderNarrow(t *testing.T) {
 			t.Errorf("model %q is not printed whole", m.Model)
 		}
 	}
+	located := 0
 	for _, a := range rep.Aliases {
 		for _, tg := range a.Targets {
 			if tg.ID != "" && !strings.Contains(got, tg.ID) {
 				t.Errorf("target %q is not printed whole", tg.ID)
 			}
+			if tg.Location != "" {
+				located++
+			}
 		}
+	}
+	// The location column fits at 80 beside a narrowed key column, so it
+	// stays: one cloud or local cell per target that has one.
+	if n := strings.Count(got, " cloud ") + strings.Count(got, " local "); n != located {
+		t.Errorf("%d location cells at 80 columns, want %d:\n%s", n, located, got)
+	}
+}
+
+// TestRenderWideKeepsProvider checks the provider column, the first to drop
+// at a narrow width, prints when nothing limits the width.
+func TestRenderWideKeepsProvider(t *testing.T) {
+	l := lineWith(t, Render(fixtureReport(t), 0), "#1 claude-subscription/claude-sonnet")
+	if !strings.Contains(l, " claude-subscription  cloud ") {
+		t.Errorf("provider and location at width 0: %q", l)
 	}
 }
 
