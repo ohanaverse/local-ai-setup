@@ -478,7 +478,7 @@ func TestCatalogDecodesTheFixture(t *testing.T) {
 	if sp, err := c.Spend(ctx(), time.Now(), time.Now()); err != nil || len(sp.Rows) != 1 || sp.Unattributed != 2 {
 		t.Fatalf("spend: %+v %v", sp, err)
 	}
-	if u, err := c.Usage(ctx(), time.Hour); err != nil || u.UsageStatus != "ok" || u.SinceSeconds != 3600 || len(u.Aliases) != 4 || u.Aliases[0].Targets[0].Served != "anthropic/claude-sonnet" || len(u.Models) == 0 {
+	if u, err := c.Usage(ctx(), time.Hour); err != nil || u.UsageStatus != "ok" || u.SinceSeconds != 3600 || len(u.Aliases) != 4 || u.Aliases[0].Targets[0].Served != "anthropic/claude-sonnet-5-5" || len(u.Models) == 0 {
 		t.Fatalf("usage: %+v %v", u, err)
 	}
 	if row, err := c.Resolve(ctx(), "omlx/qwen3.8-35b"); err != nil || row.ID != "omlx/qwen3.8-35b" {
