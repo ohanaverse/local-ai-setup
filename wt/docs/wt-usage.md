@@ -205,6 +205,8 @@ no restart, since it reads the registry and the spend log itself.
 Guide: [07-usage-and-spend.md](../../docs/guides/07-usage-and-spend.md).
 `wt stats`, which printed launches and spend per model, is retired (a hidden
 stub that exits 1 and points here); this report replaces its spend half, and
-the launch log `usage.jsonl` is not reported by any command.
+no command reports launches per model any more. The launch log
+`usage.jsonl` is still written on every launch and read only by the model
+picker's 1D/7D/30D launch columns and `wt profile slots usage`.
 Related: [wt-model-server.md](wt-model-server.md) (the endpoint), [wt-model.md](wt-model.md#wt-model-alias)
 (the aliases).
