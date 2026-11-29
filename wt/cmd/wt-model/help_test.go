@@ -30,10 +30,10 @@ func TestHelpNamesSushiWhereItListsProviders(t *testing.T) {
 	}
 }
 
-// wtModelCommandFloor is the commands (the root included) wt-model has after
-// phase 4 stage 2 plus `alias list|set|rm` (#596); lower it only when a
-// command leaves on purpose.
-const wtModelCommandFloor = 25
+// wtModelCommandFloor is the commands (the root included) the walk sees in
+// wt-model's tree today, the five `identity` commands among them; lower it
+// only when a command leaves on purpose.
+const wtModelCommandFloor = 34
 
 // staleNameRE matches an admin command written under its old wt name, and
 // `wt alias`, which never existed: the alias commands are wt-model's alone

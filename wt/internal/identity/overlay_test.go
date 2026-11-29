@@ -225,3 +225,24 @@ func TestAddRowKeepsAnOverlayItCannotReadWhole(t *testing.T) {
 		t.Errorf("the overlay changed:\n%s", got)
 	}
 }
+
+// TestAddRowDryRunReportsAndWritesNothing pins that a dry run judges the claim
+// like a real call (Changed and Created set, a refusal still an error) while
+// leaving the directory untouched: no overlay, no lock file, no backup.
+func TestAddRowDryRunReportsAndWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "home", "identity.toml")
+	in := AddInput{Name: "clef", Evidence: "card", Now: addDay, DryRun: true, Row: Row{ProviderID: "ollama", ModelName: "clef:7b"}}
+	res, err := AddRow(path, currentCatalog(t), in)
+	if err != nil || !res.Changed || !res.Created || res.Backup != "" {
+		t.Fatalf("dry run = %+v, %v; want Changed and Created", res, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("dry run left %v behind", entries)
+	}
+
+	in.Name, in.Row = "glm-5", Row{ProviderID: "omlx", ModelName: "Qwen3.8-27B-8bit"}
+	if _, err := AddRow(path, currentCatalog(t), in); err == nil || !strings.Contains(err.Error(), "already belongs") {
+		t.Errorf("dry run of a pair another identity owns = %v, want the refusal", err)
+	}
+}

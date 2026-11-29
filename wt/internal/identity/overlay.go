@@ -25,13 +25,17 @@ type AddInput struct {
 	Evidence string // why the row is this model; the date is appended
 	Row      Row
 	Now      time.Time // the date stamped into checked_on and the evidence
+	// DryRun judges the claim exactly as a real call would and reports it in
+	// the result (Changed, Created), but takes no lock and writes neither the
+	// overlay nor a backup.
+	DryRun bool
 }
 
 // AddResult says what AddRow did.
 type AddResult struct {
 	Path    string // the overlay file
 	Backup  string // the copy of the file that was replaced, "" when none existed
-	Changed bool   // false: the row was already in this identity, nothing was written
+	Changed bool   // false: the row was already in this identity, nothing was written (DryRun: nothing would be)
 	Created bool   // a new identity, not just a new row
 }
 
@@ -52,7 +56,7 @@ type overlayFile struct {
 // catalog (or the overlay) holds is added to an overlay entry that carries
 // that identity's family and nothing else of its metadata. The previous
 // overlay, when there was one, is copied to the wt-model home's backups
-// first. Nothing is written for any error.
+// first. Nothing is written for any error, or with in.DryRun.
 func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error) {
 	res := AddResult{Path: overlayPath}
 	if overlayPath == "" {
@@ -75,7 +79,12 @@ func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error
 		return res, fmt.Errorf("identity: %s", msg)
 	}
 
-	err := config.WithFileLock(overlayPath+".lock", func() error {
+	withLock := config.WithFileLock
+	if in.DryRun {
+		// Reading only: no lock file, so a dry run leaves the directory as it was.
+		withLock = func(_ string, fn func() error) error { return fn() }
+	}
+	err := withLock(overlayPath+".lock", func() error {
 		var existing []Entry
 		data, readErr := os.ReadFile(overlayPath)
 		haveFile := readErr == nil
@@ -152,6 +161,10 @@ func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error
 			return fmt.Errorf("identity: the new overlay is not valid (nothing was written): %s: %s", problems[0].Entry, problems[0].Msg)
 		}
 
+		if in.DryRun {
+			res.Changed = true
+			return nil
+		}
 		if haveFile {
 			backup, err := config.BackupHomeFile(overlayPath, in.Now)
 			if err != nil {
