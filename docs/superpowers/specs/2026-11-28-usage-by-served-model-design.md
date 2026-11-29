@@ -214,8 +214,13 @@ claude-sonnet-5-5        alias/claude-sonnet   1450    1  277.9M    1.1M   $58.5
   code; delete `wt/docs/wt-stats.md`; rewrite `docs/guides/07-usage-and-spend.md`
   around `wt usage`; update `docs/guides/00-config-map.md`, `wt/CLAUDE.md`, root
   `CLAUDE.md` and `wt/docs/wt-session.md` references.
-- **Keep** the survey code (the model picker still reads `survey.jsonl`), the
-  `usage.jsonl` writer, `GET /control/v1/spend` and `spend.Query`.
+- Also retire the `usage.jsonl` launch log (owner's decision, 2026-11-28, after
+  approval): stop writing it and delete code that only served it, once an
+  inventory confirms `wt stats` was its only reader. Anything else the
+  retirement leaves dead ("etc.") goes too, but only after the inventory shows
+  it has no other consumer.
+- **Keep** the survey code if the model picker still reads `survey.jsonl`,
+  `GET /control/v1/spend` and `spend.Query` (older clients' `wt stats` call it).
 
 ## Decisions taken in the conversation
 
@@ -223,7 +228,8 @@ claude-sonnet-5-5        alias/claude-sonnet   1450    1  277.9M    1.1M   $58.5
   first among the aliases.
 - Variable windows; "within the past hour" is the motivating case.
 - Reachable from the host (`wt-model`) and from clients (`wt`).
-- Approach B, then C. Launch counts are a non-goal.
+- Approach B, then C. Launch counts are a non-goal. PR 2 also retires the
+  `usage.jsonl` launch log and whatever else the inventory shows dead.
 
 ## Calls made by the designer (to be checked)
 
@@ -236,8 +242,6 @@ claude-sonnet-5-5        alias/claude-sonnet   1450    1  277.9M    1.1M   $58.5
   the same builder in process.
 - Exit 1 with the chains still printed when usage data is unreadable (the
   endpoint answers 200 with `usage_status`; the command maps it to the exit).
-- PR 2 leaves the `usage.jsonl` writer in place even though `wt stats` was its
-  only reader; stopping the writes is a separate decision.
 - "Slot aliases" = the four `alias/claude-*` ids, a fixed list in the renderer
   or derived from slot-profile usage: builder's choice, as long as the four
   come first.
@@ -260,4 +264,4 @@ claude-sonnet-5-5        alias/claude-sonnet   1450    1  277.9M    1.1M   $58.5
 
 ## Open for the owner
 
-- Whether to stop writing `usage.jsonl` once `wt stats` is gone (deferred).
+Nothing. (Whether to stop writing `usage.jsonl` was decided: yes, in PR 2.)
