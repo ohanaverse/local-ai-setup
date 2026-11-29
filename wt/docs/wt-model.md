@@ -723,8 +723,12 @@ printed either way, empty strings for a miss.
 **`add`** records one claim in the overlay: this row is (a build of) the
 identity `NAME`. A `NAME` the catalog does not know becomes a new identity
 whose family is `--family`, else the name; a known one gains the row and keeps
-its shipped family. Today's date is stamped as `checked_on` and added to the
-evidence. A row already listed under `NAME` changes nothing (the line says
+its shipped family; a `--family` that differs from the known identity's family
+is refused (exit 1), and so is a `NAME` that a shipped identity has superseded
+(the message names the identity to add the row to). Today's date is stamped as
+`checked_on` and added to the evidence; when the identity already has an entry
+in your overlay, the new evidence is appended to that entry's as
+`; <evidence> (added YYYY-MM-DD)` and `checked_on` becomes that date. A row already listed under `NAME` changes nothing (the line says
 `already`); a row another identity owns is refused, naming it. The overlay is
 copied to the home's `backups/` directory before it is replaced, and the write
 takes the overlay's lock. `--dry-run` judges the claim the same way, prints what
@@ -736,7 +740,8 @@ overlay that has an unreadable entry is left as it is: fix it by hand first.
 **`suggest`** reads the registry and, for every row the catalog does not list,
 prints `<provider_id>/<model_name>  -> <identity_name>` when exactly one
 catalog identity has the same name once serving words (`mlx`, `4bit`, `cloud`,
-...) and punctuation are set aside, or `no proposal`. It applies nothing: check
+...) and punctuation are set aside, or `no proposal`. A row that never has an identity, every `native` row and
+claude's `opusplan`, is left out. It applies nothing: check
 a row against its model card, then record it with `add`. `--json` prints
 `{schema, suggestions[], notes[]}` (`provider_id`, `model_name`, and
 `identity_name`, empty for no proposal), pinned by
@@ -750,7 +755,7 @@ An overlay is a TOML file with `schema = 1` and `[[identity]]` entries (a
 a shipped one. It cannot change a shipped identity's family: an entry whose
 `identity_family` disagrees is dropped, with a note. A row another identity
 already owns is dropped alone. The catalog never fails a caller: an unreadable
-overlay, a bad entry or a missing home is one `identity: ...` line on stderr
+overlay or a bad entry is one `identity: ...` line on stderr
 (a `notes` entry in `--json`), and the rest of the catalog is used.
 
 Both names match `^[a-z0-9][a-z0-9.-]*$`. `identity_name`, `models_dev_key` and
@@ -776,7 +781,7 @@ Illustrative example (the identities are made up; your catalog differs, and
 ```text
 $ wt-model identity resolve omlx/Qwen3.8-27B-8bit
 qwen3.8-27b  qwen3.8
-$ wt-model identity add ollama/qwen3.8:27b --name qwen3.8-27b --evidence "same weights as the omlx row" --dry-run
+$ wt-model identity add ollama/qwen3.8:27b --name qwen3.8-27b --evidence "publisher model card lists the Q4 build as example-org/Qwen3.8-27B-GGUF, read 2026-11-29" --dry-run
 would add row ollama/qwen3.8:27b to identity qwen3.8-27b in /Users/user_name/.config/wt-model/identity.toml
 ```
 
