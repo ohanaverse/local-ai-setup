@@ -33,9 +33,13 @@ const (
 	// keyFloor is the narrowest key column the alias table keeps a column
 	// for: room for "#1 " and a short name.
 	keyFloor = 8
-	// viaFloor is the narrowest a cut VIA cell gets before the MODEL column
-	// gives way instead (its long keys move onto lines of their own).
+	// viaFloor is the narrowest a cut VIA cell gets, however narrow the
+	// terminal (viaBudget).
 	viaFloor = 16
+	// modelKeyFloor is the key column the model table keeps, when its long
+	// keys move onto lines of their own, before VIA takes the rest: room for
+	// "(no model group)" and a short id.
+	modelKeyFloor = 16
 )
 
 // Tokens is a token count in a few cells: plain below a thousand, else one
@@ -293,22 +297,29 @@ func dropColumns(cols []cli.PlainColumn, rows [][]string, inner int) ([]cli.Plai
 	return without(2)
 }
 
-// modelTable is the served-model table. VIA (the aliases or groups that sent
-// the model traffic) is the one cell cut to fit the width, with …; MODEL is
-// the never-cut key.
+// modelTable is the served-model table. MODEL is the never-cut key: the
+// registry id when the row has one (the name the alias blocks use), else the
+// logged route string. VIA (the model groups that sent the model traffic:
+// aliases, model ids requested directly, any other logged group) is the one
+// cell shortened to fit the width, whole entries first (joinVia).
 func (r *renderer) modelTable(models []modelapi.UsageModel) []string {
 	cols := []cli.PlainColumn{
 		{Head: "MODEL"}, {Head: "VIA"}, {Head: "REQ", Right: true}, {Head: "ERR", Right: true},
 		{Head: "IN", Right: true}, {Head: "OUT", Right: true}, {Head: "SPEND", Right: true}, {Head: "LAST", Right: true},
 	}
 	rows := make([][]string, len(models))
+	vias := make([][]string, len(models))
 	for i, m := range models {
-		via := make([]string, len(m.Via))
+		vias[i] = make([]string, len(m.Via))
 		for j, v := range m.Via {
-			via[j] = cli.VisibleID(v)
+			vias[i][j] = cli.VisibleID(v)
+		}
+		name := m.ID
+		if name == "" {
+			name = m.Model
 		}
 		rows[i] = []string{
-			cli.VisibleID(m.Model), strings.Join(via, ","),
+			cli.VisibleID(name), "",
 			strconv.FormatInt(m.Requests, 10), strconv.FormatInt(m.Errors, 10),
 			Tokens(m.PromptTokens), Tokens(m.CompletionTokens),
 			Money(m.Spend, m.Subscription), Age(m.LastSeen, r.asOf),
@@ -316,28 +327,83 @@ func (r *renderer) modelTable(models []modelapi.UsageModel) []string {
 		r.starred = r.starred || m.Subscription
 		r.sawNoGroup = r.sawNoGroup || m.Model == noGroup
 	}
+	budget := 0
 	if r.width > 0 {
-		cutVia(cols, rows, r.width)
+		budget = viaBudget(cols, rows, vias, r.width)
+	}
+	for i := range rows {
+		rows[i][1] = joinVia(vias[i], budget)
 	}
 	return strings.Split(cli.RenderPlainTable(cols, rows, r.width), "\n")
 }
 
-// cutVia cuts the VIA cells (column 1) to what the width leaves beside the
-// full MODEL column and the rest, but never below viaFloor cells (or the
-// widest cell, when narrower): past that the long model ids move onto lines
-// of their own instead.
-func cutVia(cols []cli.PlainColumn, rows [][]string, width int) {
-	widest := 0
+// viaBudget is the most cells a VIA cell may take at width. The MODEL and VIA
+// columns share what the other columns leave. When the full key column and
+// every VIA cell whole fit, nothing is cut. Else, when the full key column
+// fits beside VIA cells shortened to their first entry and a count
+// (shortestVia), VIA gets everything the full key column leaves, so every key
+// stays on its row. Else the long keys move onto lines of their own anyway (the
+// plain table narrows the key column), so the budget is measured from that
+// narrowed column: VIA gets all but modelKeyFloor cells, and never less than
+// its shortest form, as long as the MODEL heading still fits beside it.
+func viaBudget(cols []cli.PlainColumn, rows [][]string, vias [][]string, width int) int {
 	others := make([][]string, len(rows))
 	for i, row := range rows {
-		widest = max(widest, cells(row[1]))
 		others[i] = append(row[:1:1], row[2:]...)
 	}
 	key, rest := cli.PlainTableWidth(append(cols[:1:1], cols[2:]...), others)
-	budget := max(width-key-rest-2, min(widest, viaFloor), len(cols[1].Head))
-	for _, row := range rows {
-		row[1] = cut(row[1], budget)
+	// What MODEL and VIA share: the width less the other columns and the gap
+	// before VIA.
+	avail := width - rest - 2
+	widest, need := cells(cols[1].Head), cells(cols[1].Head)
+	for _, v := range vias {
+		widest = max(widest, cells(joinVia(v, 0)))
+		need = max(need, cells(shortestVia(v)))
 	}
+	switch {
+	case key+widest <= avail:
+		return widest
+	case key+need <= avail:
+		return avail - key
+	default:
+		return max(avail-modelKeyFloor, min(need, avail-cells(cols[0].Head)), min(widest, viaFloor))
+	}
+}
+
+// shortestVia is the narrowest form joinVia gives entries without cutting a
+// name: the one entry, or the first with the count of the rest.
+func shortestVia(entries []string) string {
+	if len(entries) <= 1 {
+		return strings.Join(entries, ",")
+	}
+	return entries[0] + viaMore(len(entries)-1)
+}
+
+// viaMore is the tail that stands for n entries left out of a VIA cell.
+func viaMore(n int) string { return ",+" + strconv.Itoa(n) }
+
+// joinVia is the entries joined with commas in at most n cells (0: no
+// limit): whole when they fit, else as many leading entries as fit followed by
+// ,+N for the N left out (every entry is in --json). An entry is cut with …
+// only when even the first alone, with its count, does not fit.
+func joinVia(entries []string, n int) string {
+	all := strings.Join(entries, ",")
+	if n <= 0 || cells(all) <= n {
+		return all
+	}
+	for k := len(entries) - 1; k >= 1; k-- {
+		if s := strings.Join(entries[:k], ",") + viaMore(len(entries)-k); cells(s) <= n {
+			return s
+		}
+	}
+	if len(entries) == 1 {
+		return cut(entries[0], n)
+	}
+	more := viaMore(len(entries) - 1)
+	if n > cells(more) {
+		return cut(entries[0], n-cells(more)) + more
+	}
+	return cut(all, n)
 }
 
 // cut shortens s to at most n cells, ending it with … when anything went.

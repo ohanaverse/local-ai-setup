@@ -57,6 +57,37 @@ func TestUsageUnavailableFixture(t *testing.T) {
 	checkUsageFixture(t, usageUnavailableSample, out)
 }
 
+// TestUsageWireMemberIsTheCLIFixture pins the usage member of
+// docs/contracts/model-api.sample.json (GET /control/v1/usage's answer) to the
+// same report as usage-report.sample.json, which a real build over this
+// package's scratch registry prints: the wire and the CLI document are one
+// type, so their samples must not drift into a report the builder cannot
+// produce (the renderer goldens and the doc examples derive from the member).
+func TestUsageWireMemberIsTheCLIFixture(t *testing.T) {
+	var wire struct {
+		Usage json.RawMessage `json:"usage"`
+	}
+	if err := json.Unmarshal([]byte(mustRead(t, "../../../docs/contracts/model-api.sample.json")), &wire); err != nil {
+		t.Fatal(err)
+	}
+	canon := func(name string, raw []byte) string {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		var rep modelapi.UsageReport
+		if err := dec.Decode(&rep); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var buf bytes.Buffer
+		if err := writeIndentedJSON(&buf, rep); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	if got, want := canon("usage member", wire.Usage), canon(usageSample, []byte(mustRead(t, usageSample))); got != want {
+		t.Errorf("the usage member of model-api.sample.json differs from %s:\n%s", usageSample, got)
+	}
+}
+
 // TestUsageFixturesDecodeStrictly pins both fixtures against the wire type:
 // every key is one modelapi.UsageReport knows (DisallowUnknownFields), the
 // lists are present, and the unavailable one carries a reason.

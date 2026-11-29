@@ -11,10 +11,11 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 )
 
-// fixtureReport is the usage member of docs/contracts/model-api.sample.json:
-// a slot alias with a subscription target, a redirect alias with traffic, an
-// alias with two ambiguous targets and an ambiguous extra row, an alias with
-// an out-of-chain row, and a model table with a (no model group) row.
+// fixtureReport is the usage member of docs/contracts/model-api.sample.json
+// (the same report as usage-report.sample.json, which a real build prints): a
+// slot alias with a subscription target, an alias with an out-of-chain row, an
+// alias with two ambiguous targets and an ambiguous extra row, a redirect
+// alias with traffic, and a model table with a (no model group) row.
 func fixtureReport(t *testing.T) modelapi.UsageReport {
 	t.Helper()
 	raw, err := os.ReadFile("../../../docs/contracts/model-api.sample.json")
@@ -130,8 +131,12 @@ func TestRenderNarrow(t *testing.T) {
 		}
 	}
 	for _, m := range rep.Models {
-		if !strings.Contains(got, m.Model) {
-			t.Errorf("model %q is not printed whole", m.Model)
+		name := m.ID
+		if name == "" {
+			name = m.Model
+		}
+		if !strings.Contains(got, name) {
+			t.Errorf("model %q is not printed whole", name)
 		}
 	}
 	located := 0
@@ -155,7 +160,7 @@ func TestRenderNarrow(t *testing.T) {
 // TestRenderWideKeepsProvider checks the provider column, the first to drop
 // at a narrow width, prints when nothing limits the width.
 func TestRenderWideKeepsProvider(t *testing.T) {
-	l := lineWith(t, Render(fixtureReport(t), 0), "#1 claude-subscription/claude-sonnet")
+	l := lineWith(t, Render(fixtureReport(t), 0), "#1 claude-sonnet-5-5")
 	if !strings.Contains(l, " claude-subscription  cloud ") {
 		t.Errorf("provider and location at width 0: %q", l)
 	}
@@ -206,7 +211,7 @@ func TestRenderUnavailableShowsChainsOnly(t *testing.T) {
 			t.Errorf("unavailable report prints %q:\n%s", bad, got)
 		}
 	}
-	if !strings.Contains(lineWith(t, got, "claude-subscription/claude-sonnet"), "#1") {
+	if !strings.Contains(lineWith(t, got, "claude-sonnet-5-5"), "#1") {
 		t.Errorf("chain order missing:\n%s", got)
 	}
 }
@@ -261,7 +266,7 @@ func TestRenderAmbiguousAndNotInChainRows(t *testing.T) {
 	if !strings.Contains(l, "? openai/mini (ambiguous)") || strings.Contains(l, "not in chain") {
 		t.Errorf("ambiguous extra row: %q", l)
 	}
-	if l := lineWith(t, got, "? openrouter/minimax/minimax-m2.5"); !strings.Contains(l, "(not in chain)") {
+	if l := lineWith(t, got, "? openrouter/other/extra-1"); !strings.Contains(l, "(not in chain)") {
 		t.Errorf("out-of-chain row: %q", l)
 	}
 }
@@ -322,6 +327,124 @@ func TestRenderEmptyServedNamesNone(t *testing.T) {
 	}
 	if l := lineWith(t, Render(rep, 0), "1 req"); !strings.Contains(l, "? (none) (not in chain)") {
 		t.Errorf("empty served row: %q", l)
+	}
+}
+
+// TestJoinVia pins how a VIA cell is shortened: whole when it fits (or with
+// no limit), else whole leading entries and ,+N for the N left out, and an
+// entry is cut mid-name only when even the first with its count does not fit.
+// VIA is the only text trace of a deleted alias or a mistyped group, so an
+// entry must not vanish into an ellipsis while there is room for its name.
+func TestJoinVia(t *testing.T) {
+	three := []string{"alias/claude-haiku", "alias/open-flash", "ollama/mimo-v2.6-flash:cloud"}
+	for _, c := range []struct {
+		entries []string
+		n       int
+		want    string
+	}{
+		{three, 0, "alias/claude-haiku,alias/open-flash,ollama/mimo-v2.6-flash:cloud"},
+		{three, 64, "alias/claude-haiku,alias/open-flash,ollama/mimo-v2.6-flash:cloud"},
+		{three, 63, "alias/claude-haiku,alias/open-flash,+1"},
+		{three, 38, "alias/claude-haiku,alias/open-flash,+1"},
+		{three, 37, "alias/claude-haiku,+2"},
+		{three, 21, "alias/claude-haiku,+2"},
+		{three, 20, "alias/claude-hai…,+2"},
+		{[]string{"openrouter/qwen--qwen3.8-flash"}, 30, "openrouter/qwen--qwen3.8-flash"},
+		{[]string{"openrouter/qwen--qwen3.8-flash"}, 28, "openrouter/qwen--qwen3.8-fl…"},
+		{[]string{}, 5, ""},
+		{three, 3, "al…"},
+	} {
+		if got := joinVia(c.entries, c.n); got != c.want {
+			t.Errorf("joinVia(%d entries, %d) = %q, want %q", len(c.entries), c.n, got, c.want)
+		}
+	}
+}
+
+// realShapedReport is a model table shaped like a real day's (illustrative,
+// 2026-11-28): registry ids up to 32 cells, a model reached through two slot
+// and pool aliases and by its own id, and a long direct-request group.
+func realShapedReport() modelapi.UsageReport {
+	m := func(model, id string, req int64, via ...string) modelapi.UsageModel {
+		return modelapi.UsageModel{Model: model, ID: id, Via: via, Requests: req, PromptTokens: 553_300_000,
+			CompletionTokens: 306_800, Spend: 111.76, LastSeen: "2026-11-28T11:58:00Z"}
+	}
+	rep := modelapi.UsageReport{
+		AsOf: "2026-11-28T12:00:00Z", SinceSeconds: 86400, UsageStatus: modelapi.UsageStatusOK,
+		Aliases: []modelapi.UsageAlias{},
+		Models: []modelapi.UsageModel{
+			m("anthropic/claude-sonnet-5-5", "claude-sonnet-5-5", 2625, "alias/claude-sonnet"),
+			m("ollama_chat/mimo-v2.6-flash:cloud", "ollama/mimo-v2.6-flash:cloud", 321,
+				"alias/claude-haiku", "alias/open-flash", "ollama/mimo-v2.6-flash:cloud"),
+			m("ollama_chat/deepseek-v4.1-flash:cloud", "ollama/deepseek-v4.1-flash:cloud", 59,
+				"alias/claude-haiku", "alias/open-flash", "ollama/deepseek-v4.1-flash:cloud"),
+			m("openrouter/qwen/qwen3.8-flash", "openrouter/qwen--qwen3.8-flash", 33, "openrouter/qwen--qwen3.8-flash"),
+			m("ollama_chat/glm-5.3-flash:cloud", "ollama/glm-5.3-flash:cloud", 26, "alias/claude-haiku", "alias/open-flash"),
+		},
+	}
+	rep.Models[0].Subscription = true
+	return rep
+}
+
+// TestRenderViaKeepsWholeEntries pins the VIA cell on a real-shaped table at
+// 120 and 80 columns: no line is wider than the terminal, every model id
+// prints whole, the cell keeps whole entries and counts the rest (,+N), and at
+// 120 a three-entry cell keeps two of its entries. Before, VIA's budget was
+// measured as if the full key column stayed on the row, so at 80 the cell was
+// cut to 16 cells mid-name although the keys had moved onto lines of their own.
+func TestRenderViaKeepsWholeEntries(t *testing.T) {
+	rep := realShapedReport()
+	for _, c := range []struct {
+		width     int
+		want, not []string
+	}{
+		{120, []string{"alias/claude-haiku,alias/open-flash,+1", "alias/claude-haiku,alias/open-flash  ", "openrouter/qwen--qwen3.8-flash  "},
+			[]string{"…"}},
+		// The one entry cut mid-name: a lone group wider than the budget.
+		{80, []string{"alias/claude-haiku,+2", "alias/claude-haiku,+1", "alias/claude-sonnet  ", "openrouter/qwen--qwen3.8-fl…"},
+			[]string{"alias/claude-h…", "alias/claude-so…"}},
+	} {
+		got := Render(rep, c.width)
+		for _, line := range strings.Split(got, "\n") {
+			if n := utf8.RuneCountInString(line); n > c.width {
+				t.Errorf("width %d: line of %d cells: %q", c.width, n, line)
+			}
+		}
+		for _, m := range rep.Models {
+			if !strings.Contains(got, m.ID+"\n") && !strings.Contains(got, m.ID+" ") {
+				t.Errorf("width %d: model id %q is not printed whole:\n%s", c.width, m.ID, got)
+			}
+		}
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("width %d: no %q in:\n%s", c.width, w, got)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(got, w) {
+				t.Errorf("width %d: %q printed:\n%s", c.width, w, got)
+			}
+		}
+	}
+}
+
+// TestRenderModelNamesTheRegistryID pins the MODEL cell: the registry id when
+// the row has one, the name the alias blocks print for the same model, and
+// the logged route string otherwise (it stays in --json either way).
+func TestRenderModelNamesTheRegistryID(t *testing.T) {
+	rep := modelapi.UsageReport{
+		AsOf: "2026-11-28T12:00:00Z", SinceSeconds: 3600, UsageStatus: modelapi.UsageStatusOK,
+		Aliases: []modelapi.UsageAlias{},
+		Models: []modelapi.UsageModel{
+			{Model: "ollama_chat/glm-5.3-flash:cloud", ID: "ollama/glm-5.3-flash:cloud", Via: []string{"alias/a"}, Requests: 2},
+			{Model: "openai/mini", Via: []string{"alias/fast"}, Requests: 1},
+		},
+	}
+	got := Render(rep, 0)
+	if !strings.HasPrefix(lineWith(t, got, "alias/a"), "ollama/glm-5.3-flash:cloud ") || strings.Contains(got, "ollama_chat/") {
+		t.Errorf("a row with an id prints its route string:\n%s", got)
+	}
+	if !strings.HasPrefix(lineWith(t, got, "alias/fast"), "openai/mini ") {
+		t.Errorf("a row with no id does not print its logged string:\n%s", got)
 	}
 }
 
