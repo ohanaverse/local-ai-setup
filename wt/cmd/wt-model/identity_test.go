@@ -386,6 +386,63 @@ func TestIdentitySuggestListsUnmatchedRowsWithAProposal(t *testing.T) {
 	}
 }
 
+// brokenOverlayHost is identityCatalogHost's shipped catalog under the real
+// loader with an overlay holding one valid and one broken entry, so the
+// catalog loads with exactly one note; the overlay's valid row is
+// ollama/mine:7b.
+func brokenOverlayHost(t *testing.T) (*host, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "identity.toml")
+	body := "schema = 1\n\n[[identity]]\nidentity_name = \"mine\"\nidentity_family = \"mine\"\nchecked_on = \"2026-11-29\"\nevidence = \"card 2026-11-29\"\n\n" +
+		"[[identity.rows]]\nprovider_id = \"ollama\"\nmodel_name = \"mine:7b\"\n\n" +
+		"[[identity]]\nidentity_name = \"Bad Name\"\nidentity_family = \"x\"\nchecked_on = \"2026-11-29\"\nevidence = \"card 2026-11-29\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := testHost()
+	h.identityLoad = func() identity.Loaded { return identity.Load(path) }
+	return h, path
+}
+
+// TestIdentityResolveAndAddPrintCatalogNotesOnStderr pins ruling R8 for the
+// two row commands: a note the catalog loaded with (here a broken overlay
+// entry) is a stderr line on resolve, in text and --json (stdout stays the
+// document alone), and on add, even when the add itself is then refused.
+func TestIdentityResolveAndAddPrintCatalogNotesOnStderr(t *testing.T) {
+	h, _ := brokenOverlayHost(t)
+	wantNote := `entry "Bad Name"`
+
+	out, errOut, err := execWTModel(t, h, "identity", "resolve", "ollama/mine:7b")
+	if err != nil || out != "mine  mine\n" || strings.Count(errOut, "\n") != 1 || !strings.Contains(errOut, wantNote) {
+		t.Errorf("resolve: out %q, stderr %q, err %v; want the hit and one note", out, errOut, err)
+	}
+	out, errOut, err = execWTModel(t, h, "identity", "resolve", "--json", "ollama/mine:7b")
+	var doc map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &doc) != nil || !strings.Contains(errOut, wantNote) {
+		t.Errorf("resolve --json: out %q, stderr %q, err %v; want the document on stdout and the note on stderr", out, errOut, err)
+	}
+
+	// The overlay has a dropped entry, so add refuses (R7) — and still says why
+	// the catalog looks as it does.
+	_, errOut, err = execWTModel(t, h, "identity", "add", "ollama/other:1b", "--name", "mine", "--evidence", "card")
+	if err == nil || !strings.Contains(errOut, wantNote) {
+		t.Errorf("add: stderr %q, err %v; want the refusal and the note", errOut, err)
+	}
+
+	// A successful add prints the notes too, on stderr, and one line on stdout.
+	ok := identityCatalogHost(t, filepath.Join(t.TempDir(), "identity.toml"))
+	load := ok.identityLoad
+	ok.identityLoad = func() identity.Loaded {
+		l := load()
+		l.Notes = []string{"identity: a note"}
+		return l
+	}
+	out, errOut, err = execWTModel(t, ok, "identity", "add", "ollama/new:1b", "--name", "brand-new", "--evidence", "card")
+	if err != nil || strings.Count(out, "\n") != 1 || errOut != "identity: a note\n" {
+		t.Errorf("add: out %q, stderr %q, err %v; want one stdout line and the note on stderr", out, errOut, err)
+	}
+}
+
 // TestIdentityGroupPrintsHelp pins that bare `identity` is a help page, not an
 // error, like `alias`.
 func TestIdentityGroupPrintsHelp(t *testing.T) {

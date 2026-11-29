@@ -49,11 +49,7 @@ func loadFrom(shippedBytes []byte, overlayPath string) Loaded {
 	}
 	noteProblems := func(where string, ps []Problem) {
 		for _, p := range ps {
-			if p.Entry == "" {
-				note(where, errors.New(p.Msg))
-			} else {
-				note(where, fmt.Errorf("entry %q: %s", p.Entry, p.Msg))
-			}
+			note(where, errors.New(describeProblem(p)))
 		}
 	}
 

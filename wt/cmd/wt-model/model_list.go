@@ -42,7 +42,8 @@ func modelListCmd(h *host) *cobra.Command {
 			"always has them (size_bytes, path).\n\n" +
 			"--json also gives each row identity_name and identity_family from the identity\n" +
 			"catalog (`wt-model identity`), both \"\" for a row the catalog does not list;\n" +
-			"the text listing says how many rows have none.\n\n" +
+			"the text listing says how many rows have none. A problem found while\n" +
+			"reading the catalog is one line on stderr, with --json too.\n\n" +
 			"A model whose fetch or draft is malformed in the registry (not a table, or a\n" +
 			"repo or local_path that is not a string) is still listed, with that value\n" +
 			"read as absent; a line on stderr names the row and the problem, and --json\n" +
@@ -60,8 +61,11 @@ func modelListCmd(h *host) *cobra.Command {
 			if loadErr != nil {
 				return config.ConfigError(loadErr)
 			}
-			// One catalog read per run, not per row.
-			ids := identityLookup(h.identityLoad())
+			// One catalog read per run, not per row. Its notes go to stderr
+			// in both modes, so --json's stdout stays the document alone.
+			loaded := h.identityLoad()
+			printIdentityNotes(cmd.ErrOrStderr(), loaded.Notes)
+			ids := identityLookup(loaded)
 			return runModelListWith(cmd.OutOrStdout(), cmd.ErrOrStderr(), h.probeInventory, cfg, asJSON, h.stdoutWidth(), ids)
 		},
 	}
@@ -122,7 +126,8 @@ func identityLookup(l identity.Loaded) func(providerID, modelName string) (name,
 }
 
 // runModelList is runModelListWith with no identity catalog: both identity
-// keys are "" and no note about rows without one is printed.
+// keys are "" and no note about rows without one is printed. Only tests call
+// it; the command goes through runModelListWith with the host's catalog.
 func runModelList(out, errOut io.Writer, probe func(*config.Config) localmodels.Snapshot, cfg *config.Config, asJSON bool, width int) error {
 	return runModelListWith(out, errOut, probe, cfg, asJSON, width, nil)
 }

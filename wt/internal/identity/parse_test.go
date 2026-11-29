@@ -101,6 +101,10 @@ func TestParseDropsEachInvalidEntryWithOneProblem(t *testing.T) {
 		{"build too long", strings.Replace(validEntry, `"8bit"`, `"`+strings.Repeat("x", 41)+`"`, 1), "qwen3.8-27b"},
 		{"empty provider_id", strings.Replace(validEntry, `provider_id = "omlx"`, `provider_id = ""`, 1), "qwen3.8-27b"},
 		{"empty model_name", strings.Replace(validEntry, `model_name = "Qwen3.8-27B-8bit"`, `model_name = ""`, 1), "qwen3.8-27b"},
+		{"provider_id with a control character", strings.Replace(validEntry, `provider_id = "omlx"`, `provider_id = "om\u0007lx"`, 1), "qwen3.8-27b"},
+		{"model_name with a control character", strings.Replace(validEntry, `model_name = "Qwen3.8-27B-8bit"`, `model_name = "Qwen3.8\n27B"`, 1), "qwen3.8-27b"},
+		{"vendor with a control character", strings.Replace(validEntry, `models_dev_key =`, "vendor = \"ali\\u001bbaba\"\nmodels_dev_key =", 1), "qwen3.8-27b"},
+		{"models_dev_key with a control character", strings.Replace(validEntry, `"alibaba/qwen3.8-27b"`, `"alibaba/qwen3.8\t27b"`, 1), "qwen3.8-27b"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -204,6 +208,136 @@ func TestResolveIsExact(t *testing.T) {
 		if e, ok := c.Resolve(pair[0], pair[1]); ok {
 			t.Errorf("Resolve(%q, %q) = %+v, want no match", pair[0], pair[1], e)
 		}
+	}
+}
+
+// TestParseKeepsTheOtherEntriesWhenOneHasATypeError pins that a TOML type
+// error (here an unquoted date, which TOML reads as a date, not a string)
+// costs only the entry it is in: the other entry still loads, and the one
+// problem names the bad entry and says how to write checked_on.
+func TestParseKeepsTheOtherEntriesWhenOneHasATypeError(t *testing.T) {
+	bad := strings.Replace(entryNamed("bad-date", ""), `checked_on = "2026-11-29"`, `checked_on = 2026-11-29`, 1)
+	c, problems, err := ParseOverlay([]byte("schema = 1\n" + entryNamed("good", rowBlock("p", "m")) + bad))
+	if err != nil {
+		t.Fatalf("ParseOverlay: %v", err)
+	}
+	if len(problems) != 1 {
+		t.Fatalf("problems = %v, want exactly one", problems)
+	}
+	if problems[0].Entry != "bad-date" || !strings.Contains(problems[0].Msg, `quoted "YYYY-MM-DD"`) {
+		t.Errorf("problem = %+v, want it to name bad-date and the quoted form", problems[0])
+	}
+	if e, ok := c.Resolve("p", "m"); !ok || e.Name != "good" {
+		t.Errorf("the valid entry was lost: %+v, %v", e, ok)
+	}
+	if _, ok := c.ByName("bad-date"); ok {
+		t.Error("the entry with the type error was kept")
+	}
+
+	// A type error in identity_name itself leaves no name to report: the
+	// entry is named by its position.
+	c, problems, err = ParseOverlay([]byte("schema = 1\n" + entryNamed("good", "") + strings.Replace(entryNamed("x", ""), `identity_name = "x"`, `identity_name = 3`, 1)))
+	if err != nil || len(problems) != 1 || problems[0].Entry != "entry #2" {
+		t.Fatalf("err = %v, problems = %v, want one problem for entry #2", err, problems)
+	}
+	if _, ok := c.ByName("good"); !ok {
+		t.Error("the valid entry was lost")
+	}
+}
+
+// TestParseNamesAnUnnamedEntryByItsPosition pins that an entry with no
+// identity_name is reported as `entry #N`, never as "", which is what a
+// problem of the file itself carries.
+func TestParseNamesAnUnnamedEntryByItsPosition(t *testing.T) {
+	unnamed := strings.Replace(entryNamed("x", ""), "identity_name = \"x\"\n", "", 1)
+	_, problems, err := ParseOverlay([]byte("schema = 1\n" + entryNamed("good", "") + unnamed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || problems[0].Entry != "entry #2" {
+		t.Fatalf("problems = %v, want one for entry #2", problems)
+	}
+}
+
+// TestParseNotesUnknownKeysWithoutDroppingTheEntry pins that a key the
+// format does not have (a typo, or a key from a newer build) is one problem
+// each, at file, entry and row level, and the entry still loads: the user
+// is told, and nothing they meant is lost from the catalog.
+func TestParseNotesUnknownKeysWithoutDroppingTheEntry(t *testing.T) {
+	body := "schema = 1\nbogus = 1\n" + entryNamed("good", "typo = \"x\"\n"+rowBlock("p", "m")+"bild = \"4bit\"\n")
+	c, problems, err := ParseOverlay([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[Problem]bool{}
+	for _, p := range problems {
+		got[p] = true
+	}
+	for _, w := range []Problem{
+		{Entry: "", Msg: `unknown key "bogus" (ignored)`},
+		{Entry: "good", Msg: `unknown key "typo" (ignored)`},
+		{Entry: "good", Msg: `unknown key "rows.bild" (ignored)`},
+	} {
+		if !got[w] {
+			t.Errorf("problems lack %+v: %v", w, problems)
+		}
+	}
+	if len(problems) != 3 {
+		t.Errorf("problems = %v, want three", problems)
+	}
+	if e, ok := c.Resolve("p", "m"); !ok || e.Name != "good" {
+		t.Errorf("the entry with an unknown key was dropped: %+v, %v", e, ok)
+	}
+}
+
+// TestParseRefusesModelsDevKeysThatDifferOnlyByCase pins ruling R6:
+// modeltiers compares keys in lower case, so two entries whose keys differ
+// only by case would be one model to it; the second is dropped and the
+// first keeps its stored spelling.
+func TestParseRefusesModelsDevKeysThatDifferOnlyByCase(t *testing.T) {
+	c, problems, err := ParseShipped([]byte(header +
+		entryNamed("alpha", "models_dev_key = \"minimax/MiniMax-M3\"\n") +
+		entryNamed("beta", "models_dev_key = \"minimax/minimax-m3\"\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || problems[0].Entry != "beta" {
+		t.Fatalf("problems = %v, want one for beta", problems)
+	}
+	if e, ok := c.ByName("alpha"); !ok || e.ModelsDevKey != "minimax/MiniMax-M3" {
+		t.Errorf("alpha = %+v, %v; want its key as written", e, ok)
+	}
+
+	// Merge applies the same rule to a new overlay identity.
+	overlay, problems, err := ParseOverlay([]byte("schema = 1\n" + entryNamed("gamma", "models_dev_key = \"MINIMAX/minimax-m3\"\n")))
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("overlay: %v %v", err, problems)
+	}
+	merged, problems := Merge(c, overlay)
+	if len(problems) != 1 || problems[0].Entry != "gamma" {
+		t.Errorf("merge problems = %v, want one for gamma", problems)
+	}
+	if _, ok := merged.ByName("gamma"); ok {
+		t.Error("gamma was kept with a key alpha holds in another case")
+	}
+}
+
+// TestParseOverlayReadsAnEmptyFileAsEmpty pins that a zero-byte or
+// whitespace-only overlay (an editor's fresh file, a truncated one) is an
+// empty overlay with no problem, while a file with any content still needs
+// its schema.
+func TestParseOverlayReadsAnEmptyFileAsEmpty(t *testing.T) {
+	for _, body := range []string{"", " \n\t\n"} {
+		c, problems, err := ParseOverlay([]byte(body))
+		if err != nil || len(problems) != 0 || len(c.Entries()) != 0 {
+			t.Errorf("ParseOverlay(%q) = %d entries, %v, %v; want empty and no problem", body, len(c.Entries()), problems, err)
+		}
+	}
+	if _, _, err := ParseOverlay([]byte("# just a comment\n")); err == nil {
+		t.Error("a file with content but no schema: want an error")
+	}
+	if _, _, err := ParseShipped([]byte("")); err == nil {
+		t.Error("an empty shipped catalog: want an error")
 	}
 }
 

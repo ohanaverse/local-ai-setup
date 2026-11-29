@@ -98,7 +98,9 @@ func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error
 				return fmt.Errorf("%s is not readable, so it is left as it is: %w", overlayPath, err)
 			}
 			if len(problems) != 0 {
-				return fmt.Errorf("%s has an entry that cannot be read (%s: %s), so it is left as it is; fix it by hand first", overlayPath, problems[0].Entry, problems[0].Msg)
+				// A rewrite re-encodes the file: whatever the parser skipped
+				// (a dropped entry, an unknown key) would be lost.
+				return fmt.Errorf("%s has a problem the parser skips (%s), so it is left as it is; fix it by hand first", overlayPath, describeProblem(problems[0]))
 			}
 			existing = overlay.Entries()
 		case errors.Is(readErr, fs.ErrNotExist):
@@ -155,10 +157,25 @@ func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error
 			return err
 		}
 		// Refuse to write what the loader would not accept whole.
-		if _, problems, err := ParseOverlay(buf.Bytes()); err != nil {
+		next, problems, err := ParseOverlay(buf.Bytes())
+		if err != nil {
 			return fmt.Errorf("identity: the new overlay does not parse (nothing was written): %w", err)
 		} else if len(problems) != 0 {
-			return fmt.Errorf("identity: the new overlay is not valid (nothing was written): %s: %s", problems[0].Entry, problems[0].Msg)
+			return fmt.Errorf("identity: the new overlay is not valid (nothing was written): %s", describeProblem(problems[0]))
+		}
+		// And what the next load would not resolve: the merge can still drop
+		// an overlay entry whole (a new identity one of whose rows another
+		// identity owns), and the new row with it.
+		after, mergeProblems := Merge(*current, next)
+		if got, ok := after.Resolve(in.Row.ProviderID, in.Row.ModelName); !ok || got.Name != in.Name {
+			why := "the merge does not keep it"
+			for _, p := range mergeProblems {
+				if p.Entry == in.Name {
+					why = p.Msg
+					break
+				}
+			}
+			return fmt.Errorf("identity: %s/%s would not resolve to %q after this change (%s), so nothing was written; fix %s by hand first", in.Row.ProviderID, in.Row.ModelName, in.Name, why, overlayPath)
 		}
 
 		if in.DryRun {
@@ -182,6 +199,19 @@ func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error
 		return AddResult{Path: overlayPath}, err
 	}
 	return res, nil
+}
+
+// describeProblem is p as one phrase: `entry "x": msg`, `entry #N: msg`, or
+// the bare message for the file itself.
+func describeProblem(p Problem) string {
+	switch {
+	case p.Entry == "":
+		return p.Msg
+	case strings.HasPrefix(p.Entry, "entry #"):
+		return p.Entry + ": " + p.Msg
+	default:
+		return fmt.Sprintf("entry %q: %s", p.Entry, p.Msg)
+	}
 }
 
 // familyOr is the family used to validate in before the catalog is known: the

@@ -71,9 +71,10 @@ func TestLoadAddsAnOverlayOnlyIdentity(t *testing.T) {
 }
 
 // TestLoadKeepsShippedWhenTheOverlayDisagrees covers the three collisions:
-// another family for a shipped name (entry dropped), a row a different
-// shipped identity owns (row dropped, entry kept), and a models_dev_key a
-// shipped entry holds. Shipped must be untouched each time.
+// another family for a shipped name (shipped family kept, one note, the
+// rows still added), a row a different shipped identity owns (row dropped,
+// entry kept), and a models_dev_key a shipped entry holds. Shipped metadata
+// must be untouched each time.
 func TestLoadKeepsShippedWhenTheOverlayDisagrees(t *testing.T) {
 	other := strings.Replace(entryNamed("glm-5", ""), `identity_family = "fam"`, `identity_family = "other"`, 1)
 	p := writeOverlay(t, "schema = 1\n"+
@@ -94,11 +95,11 @@ func TestLoadKeepsShippedWhenTheOverlayDisagrees(t *testing.T) {
 	if !strings.Contains(l.Notes[0], `"other"`) || !strings.Contains(l.Notes[0], `"fam"`) {
 		t.Errorf("family note should name both: %q", l.Notes[0])
 	}
-	if e, _ := l.Catalog.ByName("glm-5"); e.Family != "fam" || len(e.Rows) != 1 {
-		t.Errorf("shipped glm-5 changed: %+v", e)
+	if e, _ := l.Catalog.ByName("glm-5"); e.Family != "fam" || len(e.Rows) != 2 || e.Source != "shipped+overlay" {
+		t.Errorf("glm-5 = %+v, want the shipped family and both rows", e)
 	}
-	if _, ok := l.Catalog.Resolve("omlx", "glm-5-extra"); ok {
-		t.Error("row of the dropped entry resolves")
+	if e, ok := l.Catalog.Resolve("omlx", "glm-5-extra"); !ok || e.Name != "glm-5" || e.Family != "fam" {
+		t.Errorf("the row of the family-disagreeing entry = %+v, %v; want glm-5 under fam", e, ok)
 	}
 	if e, _ := l.Catalog.Resolve("ollama", "glm-5"); e.Name != "glm-5" {
 		t.Errorf("stolen row now resolves to %q", e.Name)
@@ -108,6 +109,77 @@ func TestLoadKeepsShippedWhenTheOverlayDisagrees(t *testing.T) {
 	}
 	if _, ok := l.Catalog.ByName("third"); ok {
 		t.Error("entry with a taken models_dev_key was kept")
+	}
+}
+
+// TestMergeKeepsTheShippedFamilyAndStillAddsTheRows pins the spec's rule for
+// an overlay entry that names a shipped identity under another family (what
+// `identity add --name NEW` writes when a later shipped catalog adds NEW
+// under a curated family): one note naming both families, the shipped family
+// kept, and the overlay's row resolving to the shipped identity, so nothing
+// the user recorded is lost.
+func TestMergeKeepsTheShippedFamilyAndStillAddsTheRows(t *testing.T) {
+	entry := strings.Replace(entryNamed("qwen3.8-27b", ""), `identity_family = "fam"`, `identity_family = "qwen3.8-27b"`, 1)
+	l := loadFrom(shippedFixture, writeOverlay(t, "schema = 1\n"+entry+rowBlock("ollama", "qwen3.8:27b")))
+	if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], `"qwen3.8-27b"`) || !strings.Contains(l.Notes[0], `"fam"`) {
+		t.Fatalf("notes = %v, want one naming both families", l.Notes)
+	}
+	e, ok := l.Catalog.Resolve("ollama", "qwen3.8:27b")
+	if !ok || e.Name != "qwen3.8-27b" || e.Family != "fam" {
+		t.Errorf("Resolve = %+v, %v; want the shipped identity and family", e, ok)
+	}
+}
+
+// TestMergeIgnoresOverlaySupersedesAndKeyOfAShippedEntry pins that an overlay
+// entry extending a shipped identity cannot change its supersedes or
+// models_dev_key: one note per ignored field, the shipped values stay, and
+// the rows are still added.
+func TestMergeIgnoresOverlaySupersedesAndKeyOfAShippedEntry(t *testing.T) {
+	extra := "supersedes = [\"old-q\"]\nmodels_dev_key = \"x/other\"\n"
+	l := loadFrom(shippedFixture, writeOverlay(t, "schema = 1\n"+entryNamed("qwen3.8-27b", extra)+rowBlock("ollama", "qwen3.8:27b")))
+	if len(l.Notes) != 2 {
+		t.Fatalf("notes = %v, want two", l.Notes)
+	}
+	all := strings.Join(l.Notes, "\n")
+	for _, w := range []string{`overlay supersedes for "qwen3.8-27b" is ignored: the shipped entry decides`, `overlay models_dev_key for "qwen3.8-27b" is ignored: the shipped entry decides`} {
+		if !strings.Contains(all, w) {
+			t.Errorf("notes lack %q:\n%s", w, all)
+		}
+	}
+	if _, ok := l.Catalog.ByName("old-q"); ok {
+		t.Error("the overlay's supersedes took effect")
+	}
+	e, ok := l.Catalog.Resolve("ollama", "qwen3.8:27b")
+	if !ok || e.Name != "qwen3.8-27b" || e.ModelsDevKey != "" || e.Supersedes != nil {
+		t.Errorf("Resolve = %+v, %v; want the shipped entry unchanged but for the row", e, ok)
+	}
+
+	// The same key in another case is the same key (R6): no note.
+	shipped := []byte(strings.Replace(string(shippedFixture), entryNamed("glm-5", ""), entryNamed("glm-5", "models_dev_key = \"x/GLM-5\"\n"), 1))
+	l = loadFrom(shipped, writeOverlay(t, "schema = 1\n"+entryNamed("glm-5", "models_dev_key = \"x/glm-5\"\n")))
+	if len(l.Notes) != 0 {
+		t.Errorf("notes = %v, want none for the same key in another case", l.Notes)
+	}
+}
+
+// TestLoadReadsAnEmptyOverlayAsNoOverlay pins that a zero-byte or
+// whitespace-only overlay file gives no note: an empty file is not broken.
+func TestLoadReadsAnEmptyOverlayAsNoOverlay(t *testing.T) {
+	for _, body := range []string{"", "\n  \n"} {
+		l := loadFrom(shippedFixture, writeOverlay(t, body))
+		if len(l.Notes) != 0 || len(l.Catalog.Entries()) != 2 {
+			t.Errorf("overlay %q: notes = %v, entries = %d", body, l.Notes, len(l.Catalog.Entries()))
+		}
+	}
+}
+
+// TestLoadNoteNamesAnUnnamedEntryByPosition pins the note's wording for an
+// entry with no name: `entry #N`, not `entry ""`.
+func TestLoadNoteNamesAnUnnamedEntryByPosition(t *testing.T) {
+	unnamed := strings.Replace(entryNamed("x", ""), "identity_name = \"x\"\n", "", 1)
+	l := loadFrom(shippedFixture, writeOverlay(t, "schema = 1\n"+unnamed))
+	if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], ": entry #1: ") || strings.Contains(l.Notes[0], `entry ""`) {
+		t.Errorf("notes = %v, want one naming entry #1", l.Notes)
 	}
 }
 

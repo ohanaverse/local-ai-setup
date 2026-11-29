@@ -33,10 +33,13 @@ type Entry struct {
 	Source string `toml:"-"`
 }
 
-// Problem is one thing wrong with a catalog file; the entry it names was
-// dropped, or (Entry "") the problem is the file's own.
+// Problem is one thing wrong with a catalog file. Most drop the entry they
+// name; an unknown key, and an overlay entry's own family, supersedes or
+// models_dev_key for a shipped identity, are warnings and the entry stays.
 type Problem struct {
-	Entry string // the identity_name, "" for the file
+	// Entry is the identity_name; `entry #N` (its 1-based position in the
+	// file) for an entry with no usable name; "" for the file itself.
+	Entry string
 	Msg   string
 }
 
@@ -50,7 +53,7 @@ type Catalog struct {
 	entries []Entry
 	byName  map[string]int // identity_name and every superseded name -> index
 	byRow   map[rowKey]int
-	keys    map[string]bool // models_dev_key values already kept
+	keys    map[string]bool // models_dev_key values already kept, in lower case
 }
 
 // Entries returns every entry in file order.

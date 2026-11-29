@@ -226,6 +226,94 @@ func TestAddRowKeepsAnOverlayItCannotReadWhole(t *testing.T) {
 	}
 }
 
+// TestAddRowRefusesAnOverlayWithAnyParseProblem pins ruling R7: a rewrite
+// re-encodes the file, so it would delete whatever the parser skipped. An
+// unknown key or a type error (not only a dropped entry) refuses the add,
+// names the first problem and leaves the file byte for byte as it was.
+func TestAddRowRefusesAnOverlayWithAnyParseProblem(t *testing.T) {
+	cases := map[string]string{
+		"unknown entry key": "schema = 1\n" + entryNamed("mine", "") + rowBlock("omlx", "m") + "bild = \"4bit\"\n",
+		"unknown file key":  "schema = 1\nversoin = \"x\"\n" + entryNamed("mine", ""),
+		"type error":        "schema = 1\n" + strings.Replace(entryNamed("mine", ""), `checked_on = "2026-11-29"`, `checked_on = 2026-11-29`, 1),
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := writeOverlay(t, body)
+			for _, dry := range []bool{true, false} {
+				_, err := AddRow(path, currentCatalog(t), AddInput{
+					Name: "clef", Evidence: "card", Now: addDay, DryRun: dry,
+					Row: Row{ProviderID: "ollama", ModelName: "clef:7b"},
+				})
+				if err == nil || !strings.Contains(err.Error(), "fix it by hand first") {
+					t.Errorf("dry run %v: err = %v, want a refusal naming the problem", dry, err)
+				}
+			}
+			if got, _ := os.ReadFile(path); string(got) != body {
+				t.Errorf("the overlay changed:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestAddRowRefusesWhenTheRowWouldNotResolve pins that AddRow checks the
+// result, not only the file: an overlay identity the merge drops whole (one
+// of its rows is a shipped identity's) would take the new row down with it,
+// so the add is refused, in a dry run too, and nothing is written. Before
+// this check the command printed "added" and the row never resolved.
+func TestAddRowRefusesWhenTheRowWouldNotResolve(t *testing.T) {
+	body := "schema = 1\n" + entryNamed("mine", "") + rowBlock("omlx", "Qwen3.8-27B-8bit")
+	path := writeOverlay(t, body)
+	for _, dry := range []bool{true, false} {
+		_, err := AddRow(path, currentCatalog(t), AddInput{
+			Name: "mine", Evidence: "card", Now: addDay, DryRun: dry,
+			Row: Row{ProviderID: "ollama", ModelName: "mine:7b"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "would not resolve") || !strings.Contains(err.Error(), "Qwen3.8-27B-8bit") {
+			t.Errorf("dry run %v: err = %v, want a refusal naming why", dry, err)
+		}
+	}
+	if got, _ := os.ReadFile(path); string(got) != body {
+		t.Errorf("the overlay changed:\n%s", got)
+	}
+}
+
+// TestAddRowExtendsAnOverlayEntryWhoseFamilyDisagrees pins the other half of
+// the I2 fix: an overlay identity the shipped catalog later defines under
+// another family keeps its rows, so a further add to it succeeds and the new
+// row resolves to the shipped identity.
+func TestAddRowExtendsAnOverlayEntryWhoseFamilyDisagrees(t *testing.T) {
+	entry := strings.Replace(entryNamed("qwen3.8-27b", ""), `identity_family = "fam"`, `identity_family = "qwen3.8-27b"`, 1)
+	path := writeOverlay(t, "schema = 1\n"+entry+rowBlock("ollama", "qwen3.8:27b"))
+	l := loadFrom(shippedFixture, path)
+	res, err := AddRow(path, &l.Catalog, AddInput{
+		Name: "qwen3.8-27b", Evidence: "card", Now: addDay,
+		Row: Row{ProviderID: "ollama", ModelName: "qwen3.8:27b-q8"},
+	})
+	if err != nil || !res.Changed {
+		t.Fatalf("AddRow = %+v, %v", res, err)
+	}
+	after := loadFrom(shippedFixture, path)
+	if e, ok := after.Catalog.Resolve("ollama", "qwen3.8:27b-q8"); !ok || e.Name != "qwen3.8-27b" || e.Family != "fam" {
+		t.Errorf("the new row = %+v, %v; want the shipped identity", e, ok)
+	}
+}
+
+// TestAddRowWritesOverAnEmptyOverlay pins that a zero-byte overlay is an
+// empty one: the add goes ahead (the empty file is backed up like any other).
+func TestAddRowWritesOverAnEmptyOverlay(t *testing.T) {
+	path := writeOverlay(t, "")
+	res, err := AddRow(path, currentCatalog(t), AddInput{
+		Name: "clef", Evidence: "card", Now: addDay,
+		Row: Row{ProviderID: "ollama", ModelName: "clef:7b"},
+	})
+	if err != nil || !res.Changed || !res.Created {
+		t.Fatalf("AddRow = %+v, %v", res, err)
+	}
+	if _, ok := readOverlay(t, path).Resolve("ollama", "clef:7b"); !ok {
+		t.Error("the row was not written")
+	}
+}
+
 // TestAddRowDryRunReportsAndWritesNothing pins that a dry run judges the claim
 // like a real call (Changed and Created set, a refusal still an error) while
 // leaving the directory untouched: no overlay, no lock file, no backup.

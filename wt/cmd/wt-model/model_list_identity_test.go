@@ -189,3 +189,48 @@ model_name = "Qwen3.8-27B-Instruct-MLX-6bit"
 		t.Errorf("text listing: err = %v, stderr = %q, stdout = %q", err, errOut, text)
 	}
 }
+
+// TestModelListCommandPrintsTheCatalogNotes pins ruling R8 and the positive
+// wiring of the no-identity line through the real command: a catalog that
+// lists none of the registry's rows makes the text listing say how many
+// have none, and a note the catalog loaded with (a broken overlay entry,
+// from the real loader) is a stderr line in text and --json alike, with
+// stdout still the document alone.
+func TestModelListCommandPrintsTheCatalogNotes(t *testing.T) {
+	modelHome(t, `
+[[providers]]
+id = "omlx"
+location = "local"
+[providers.auth]
+type = "none"
+
+[[models]]
+id = "omlx/unlisted-a"
+family = "x"
+provider_id = "omlx"
+model_name = "unlisted-a"
+
+[[models]]
+id = "omlx/unlisted-b"
+family = "x"
+provider_id = "omlx"
+model_name = "unlisted-b"
+`)
+	h, _ := brokenOverlayHost(t)
+	h.probeInventory = probeOf(localmodels.Snapshot{})
+	wantNote := `entry "Bad Name"`
+
+	_, errOut, err := execWTModel(t, h, "model", "list")
+	if err != nil || !strings.Contains(errOut, "2 models have no identity (wt-model identity suggest lists them)\n") || !strings.Contains(errOut, wantNote) {
+		t.Errorf("text: err = %v, stderr = %q; want the no-identity line and the note", err, errOut)
+	}
+
+	out, errOut, err := execWTModel(t, h, "model", "list", "--json")
+	if err != nil || !strings.Contains(errOut, wantNote) {
+		t.Errorf("--json: err = %v, stderr = %q; want the note", err, errOut)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Errorf("--json stdout is not one document: %v\n%s", err, out)
+	}
+}

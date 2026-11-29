@@ -18,6 +18,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// identityListSchema and identitySuggestSchema are the schema numbers of the
+// two JSON documents (identity-list.sample.json, identity-suggest.sample.json),
+// which change apart from the catalog file's own identity.Schema.
+const (
+	identityListSchema    = 1
+	identitySuggestSchema = 1
+)
+
 // identityListJSON is `wt-model identity list --json`'s one document
 // (docs/contracts/identity-list.sample.json). Every key is always written: a
 // string is "" and an array is [] when there is nothing to say.
@@ -133,7 +141,7 @@ func identityListCmd(h *host) *cobra.Command {
 			out := cmd.OutOrStdout()
 			if asJSON {
 				doc := identityListJSON{
-					Schema: identity.Schema, CatalogVersion: loaded.Catalog.Version, Overlay: loaded.OverlayPath,
+					Schema: identityListSchema, CatalogVersion: loaded.Catalog.Version, Overlay: loaded.OverlayPath,
 					Identities: []identityJSON{}, Notes: append([]string{}, loaded.Notes...),
 				}
 				for _, e := range entries {
@@ -177,8 +185,10 @@ func identityResolveCmd(h *host) *cobra.Command {
 			"slash only, so a model name that holds slashes (openrouter/anthropic/claude)\n" +
 			"works. Matching is exact.\n\n" +
 			"Exit 0 means the row has an identity. Exit 1 means it has none (one line\n" +
-			"on stderr). With --json the document is printed either way, with matched\n" +
-			"false and empty identity strings for a miss.",
+			"on stderr). With --json a well-formed argument prints the document either\n" +
+			"way, with matched false and empty identity strings for a miss; a malformed\n" +
+			"argument is a usage error and prints no document. A problem found while\n" +
+			"reading the catalog is one line on stderr, with --json too.",
 		Example:      "  wt-model identity resolve omlx/Qwen3.8-27B-8bit\n  wt-model identity resolve openrouter/anthropic/claude-sonnet-5.5 --json",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
@@ -188,6 +198,7 @@ func identityResolveCmd(h *host) *cobra.Command {
 				return err
 			}
 			loaded := h.identityLoad()
+			printIdentityNotes(cmd.ErrOrStderr(), loaded.Notes)
 			e, ok := loaded.Catalog.Resolve(providerID, modelName)
 			out := cmd.OutOrStdout()
 			if asJSON {
@@ -225,11 +236,13 @@ func identityAddCmd(h *host) *cobra.Command {
 			"neither is the registry.\n\n" +
 			"--dry-run judges the claim the same way and prints what would change, taking\n" +
 			"no lock and writing nothing. With no config home there is no overlay to\n" +
-			"write, and the command refuses.\n\n" +
+			"write, and the command refuses. An overlay the parser reports a problem in\n" +
+			"(a dropped entry, an unknown key) is left as it is: fix it by hand first.\n" +
+			"A problem found while reading the catalog is one line on stderr.\n\n" +
 			"Exit 0 means the row was recorded, or already was. Exit 1 means it was\n" +
 			"refused; nothing was written.",
-		Example: "  wt-model identity add ollama/qwen3.8:27b --name qwen3.8-27b --evidence \"same weights as the omlx row\"\n" +
-			"  wt-model identity add ollama/clef:7b --name clef --family clef --evidence \"model card\" --dry-run",
+		Example: "  wt-model identity add ollama/qwen3.8:27b --name qwen3.8-27b --evidence \"publisher model card lists the Q4 build as example-org/Qwen3.8-27B-GGUF, read 2026-11-29\"\n" +
+			"  wt-model identity add ollama/example-coder:14b --name example-coder-14b --family example-coder --evidence \"vendor release page names the 14B weights, read 2026-11-29\" --dry-run",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -238,6 +251,7 @@ func identityAddCmd(h *host) *cobra.Command {
 				return err
 			}
 			loaded := h.identityLoad()
+			printIdentityNotes(cmd.ErrOrStderr(), loaded.Notes)
 			res, err := identity.AddRow(loaded.OverlayPath, &loaded.Catalog, identity.AddInput{
 				Name: name, Family: family, Evidence: evidence, Now: h.identityNow(), DryRun: dryRun,
 				Row: identity.Row{ProviderID: providerID, ModelName: modelName},
@@ -323,7 +337,7 @@ func identitySuggestCmd(h *host) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				doc := identitySuggestJSON{Schema: identity.Schema, Suggestions: []identitySuggestionJSON{}, Notes: append([]string{}, loaded.Notes...)}
+				doc := identitySuggestJSON{Schema: identitySuggestSchema, Suggestions: []identitySuggestionJSON{}, Notes: append([]string{}, loaded.Notes...)}
 				for _, r := range unmatched {
 					doc.Suggestions = append(doc.Suggestions, identitySuggestionJSON{ProviderID: r.ProviderID, ModelName: r.ModelName, IdentityName: proposed[r]})
 				}
