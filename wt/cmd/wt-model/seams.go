@@ -156,8 +156,8 @@ type seams struct {
 	usageNow func() time.Time
 
 	// The `wt-model identity` seams (identity.go). testHost loads an empty
-	// catalog and an empty clock, so no test reads the shipped catalog's
-	// overlay on the developer's machine.
+	// catalog and fixes the clock (2026-11-29 09:30 UTC), so no test reads
+	// the overlay on the developer's machine.
 
 	// identityLoad is the identity catalog: the shipped one merged with the
 	// overlay in the wt-model home (identity.Load over DefaultOverlayPath).

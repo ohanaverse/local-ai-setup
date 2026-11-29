@@ -57,11 +57,14 @@ type identityResolveJSON struct {
 	IdentityFamily string `json:"identity_family"`
 }
 
-// identitySuggestJSON is `identity suggest --json`'s document: one entry per
-// unmatched row, identity_name "" when there is no proposal.
+// identitySuggestJSON is `identity suggest --json`'s document
+// (docs/contracts/identity-suggest.sample.json): one entry per unmatched row,
+// identity_name "" when there is no proposal, and the catalog's notes. Both
+// arrays are always written.
 type identitySuggestJSON struct {
 	Schema      int                      `json:"schema"`
 	Suggestions []identitySuggestionJSON `json:"suggestions"`
+	Notes       []string                 `json:"notes"`
 }
 
 type identitySuggestionJSON struct {
@@ -291,8 +294,9 @@ func identitySuggestCmd(h *host) *cobra.Command {
 			"left out.\n\n" +
 			"A proposal is a hint, not a claim: nothing is applied. Check a row against\n" +
 			"its model card, then record it with `wt-model identity add`.\n\n" +
-			"--json prints one document: a suggestion per unmatched row, identity_name\n" +
-			"empty for no proposal. Exit 0 means the report was printed.",
+			"--json prints one document (docs/contracts/identity-suggest.sample.json): a\n" +
+			"suggestion per unmatched row, identity_name empty for no proposal, and the\n" +
+			"catalog's notes. Exit 0 means the report was printed.",
 		Example:      "  wt-model identity suggest\n  wt-model identity suggest --json",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -319,7 +323,7 @@ func identitySuggestCmd(h *host) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				doc := identitySuggestJSON{Schema: identity.Schema, Suggestions: []identitySuggestionJSON{}}
+				doc := identitySuggestJSON{Schema: identity.Schema, Suggestions: []identitySuggestionJSON{}, Notes: append([]string{}, loaded.Notes...)}
 				for _, r := range unmatched {
 					doc.Suggestions = append(doc.Suggestions, identitySuggestionJSON{ProviderID: r.ProviderID, ModelName: r.ModelName, IdentityName: proposed[r]})
 				}

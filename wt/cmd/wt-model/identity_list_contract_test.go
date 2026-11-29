@@ -115,3 +115,38 @@ func TestIdentityListJSONMatchesFixture(t *testing.T) {
 		t.Errorf("fixture sources = %v, want one shipped and one shipped+overlay", sources)
 	}
 }
+
+// identitySuggestFixture is `wt-model identity suggest --json`'s contract
+// fixture: a suggestion with a proposal, one without (identity_name "") and
+// one note.
+const identitySuggestFixture = "../../../docs/contracts/identity-suggest.sample.json"
+
+// TestIdentitySuggestJSONMatchesFixture pins `wt-model identity suggest
+// --json` to its fixture byte for byte (schema, suggestions always an array,
+// notes always an array, two-space indent) and the fixture to the keys the Go
+// type writes, so a renamed key fails until the fixture changes with it.
+func TestIdentitySuggestJSONMatchesFixture(t *testing.T) {
+	modelHome(t, identitySuggestRegistry)
+	h := identityCatalogHost(t, "/Users/user_name/.config/wt-model/identity.toml")
+	load := h.identityLoad
+	h.identityLoad = func() identity.Loaded {
+		l := load()
+		l.Notes = []string{`identity: overlay /Users/user_name/.config/wt-model/identity.toml: entry "clef": evidence needs a date`}
+		return l
+	}
+	out, errOut, err := execWTModel(t, h, "identity", "suggest", "--json")
+	if err != nil || errOut != "" {
+		t.Fatalf("err %v stderr %q", err, errOut)
+	}
+	want, err := os.ReadFile(identitySuggestFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != string(want) {
+		t.Fatalf("identity suggest --json =\n%s\nwant the fixture\n%s", out, want)
+	}
+	checkJSONShape(t, "identity-suggest", want, reflect.TypeFor[identitySuggestJSON]())
+	if keys := jsonKeySet(t, want); !reflect.DeepEqual(keys, []string{"notes", "schema", "suggestions"}) {
+		t.Errorf("top-level keys %v", keys)
+	}
+}
