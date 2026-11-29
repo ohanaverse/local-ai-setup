@@ -70,7 +70,17 @@ type Deps struct {
 	// model for the window (start, end] (the usage endpoint). nil answers
 	// "not configured"; the database address stays inside the real function.
 	Served func(ctx context.Context, start, end time.Time) ([]spend.ServedRow, error)
+	// UsageTimeout bounds the Served call of one usage request; zero is
+	// defaultUsageTimeout. A test shortens it.
+	UsageTimeout time.Duration
 }
+
+// defaultUsageTimeout bounds the usage endpoint's spend query. It is shorter
+// than a client's per-call timeout (modelping.DefaultTimeout, 10 s, which is
+// also spend's own psql deadline), so a database that hangs past connect is
+// answered as usage_status unavailable with a reason, chains included, before
+// the client gives up on the connection.
+const defaultUsageTimeout = 8 * time.Second
 
 // routePollEvery is how often the default Routed asks the gateway.
 const routePollEvery = 500 * time.Millisecond

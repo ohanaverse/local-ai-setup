@@ -184,6 +184,46 @@ func TestUsageDatabaseStates(t *testing.T) {
 	}
 }
 
+// TestUsageQueryTimeoutAnswersUnavailable pins the bound on the spend query:
+// a database that hangs past connect is answered within Deps.UsageTimeout as
+// a 200 with usage_status unavailable, a reason naming the bound, and the
+// chains, because the client's own per-call timeout (and spend's psql
+// deadline) is 10 s and must not fire first: a client that times out reports
+// a connection error and never sees the chains. The default bound is under
+// the client's.
+func TestUsageQueryTimeoutAnswersUnavailable(t *testing.T) {
+	if defaultUsageTimeout >= 10*time.Second {
+		t.Errorf("defaultUsageTimeout = %s, want it under the client's 10 s per-call timeout", defaultUsageTimeout)
+	}
+	cfg := usageCfg()
+	_, ts := newSupportTS(t, func(d *Deps) {
+		d.Config = func() *config.Config { return cfg }
+		d.UsageTimeout = 50 * time.Millisecond
+		d.Served = func(ctx context.Context, _, _ time.Time) ([]spend.ServedRow, error) {
+			<-ctx.Done()
+			return nil, fmt.Errorf("%w: cancelled before psql answered", spend.ErrQuery)
+		}
+	})
+	began := time.Now()
+	st, b := call(t, ts, "GET", "/control/v1/usage?since=3600", "")
+	if st != 200 {
+		t.Fatalf("status %d: %s", st, b)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("answered after %s, want about the 50ms bound", took)
+	}
+	var rep modelapi.UsageReport
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.UsageStatus != modelapi.UsageUnavailable || rep.UsageReason != "cannot reach the LiteLLM database: no answer within 50ms" {
+		t.Errorf("status %q reason %q, want unavailable naming the bound", rep.UsageStatus, rep.UsageReason)
+	}
+	if len(rep.Aliases) == 0 || rep.Models == nil || len(rep.Models) != 0 {
+		t.Errorf("aliases %d models %v, want the chains and an empty models list", len(rep.Aliases), rep.Models)
+	}
+}
+
 // TestUsageJSONMatchesFixture pins the keys the server marshals across a
 // registry and rows that exercise every optional key against the usage member
 // of docs/contracts/model-api.sample.json: neither a key the fixture misses

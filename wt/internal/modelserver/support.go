@@ -1,6 +1,7 @@
 package modelserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -136,7 +137,8 @@ func (s *Server) spend(w http.ResponseWriter, r *http.Request) {
 // read from the server's own clock. since is required, whole seconds, between
 // modelapi.MinUsageSince and MaxUsageSince; anything else is a 400. The
 // database's state is the report's usage_status, never an HTTP error: a
-// missing Served seam reads as not_configured, and the chains list either way.
+// missing Served seam reads as not_configured, a query still running after
+// Deps.UsageTimeout as unavailable, and the chains list either way.
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	minSec, maxSec := int64(modelapi.MinUsageSince/time.Second), int64(modelapi.MaxUsageSince/time.Second)
 	v := r.URL.Query().Get("since")
@@ -152,7 +154,18 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	if s.d.Served == nil {
 		in.Err = spend.ErrNoConnectionString
 	} else {
-		in.Rows, in.Err = s.d.Served(r.Context(), asOf.Add(-since), asOf)
+		timeout := s.d.UsageTimeout
+		if timeout <= 0 {
+			timeout = defaultUsageTimeout
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		in.Rows, in.Err = s.d.Served(ctx, asOf.Add(-since), asOf)
+		// Our own bound fired, not the client's hang-up: say so, rather than
+		// the query's "cancelled" wording, which reads as the caller's doing.
+		if in.Err != nil && r.Context().Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			in.Err = fmt.Errorf("%w: no answer within %s", spend.ErrUnreachable, timeout)
+		}
+		cancel()
 	}
 	writeJSON(w, http.StatusOK, usagereport.Build(in))
 }
