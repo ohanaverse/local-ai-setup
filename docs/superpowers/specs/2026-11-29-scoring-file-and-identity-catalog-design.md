@@ -85,7 +85,7 @@ identity_family = "qwen3.8"
 vendor          = "alibaba"             # optional attribute
 models_dev_key  = "alibaba/qwen3.8-27b" # optional bridge for modeltiers; a hint, not evidence
 supersedes      = []                    # earlier identity_names that now map here
-checked_on      = 2026-11-29
+checked_on      = "2026-11-29"          # a quoted YYYY-MM-DD string, not a TOML date
 evidence        = "ollama tag qwen3.8:27b-mlx is the same base as ...; read 2026-11-29"
 
   [[identity.rows]]
@@ -100,7 +100,7 @@ Rules
 - `models_dev_key` is unique across the catalog. An identity with no `models_dev_key` (a `-preview`, a `-fast` serving tier, a fine-tune with no models.dev key of its own) is **unscored by modeltiers** and shows `-`; two identities never share a key to borrow a score.
 - Overlay may add entries and add rows to a shipped entry. It may not redefine a shipped entry's family (warning, shipped wins). Validation runs at load; an invalid overlay entry is dropped with one note, never fatal.
 - A row the catalog does not know is **unmatched**: it has no score, no error, and shows only in `wt-model model list` as a note, as malformed rows do today. Pseudo-rows (`native`, `claude/opusplan`, `alias/<name>`, slot-profile rows) have no identity and no note.
-- `wt-model identity list [--json]`, `identity resolve <provider_id>/<model_name>`, `identity add <provider_id>/<model_name> --name N [--family F] --evidence "…"` (writes the overlay with a dated backup), and `identity suggest` (lists unmatched registry rows with a proposal from modeltiers' token normalization; applies nothing). These are host commands; under `wt` they print a pointer, as the other admin commands do. `wt-model model list --json` rows gain `identity_name` and `identity_family` (empty when unmatched).
+- `wt-model identity list [--json]`, `identity resolve <provider_id>/<model_name>`, `identity add <provider_id>/<model_name> --name N [--family F] --evidence "…"` (writes the overlay with a dated backup), and `identity suggest` (lists unmatched registry rows with a proposal from modeltiers' token normalization; applies nothing). These are `wt-model` commands only; no `wt` pointer stub is registered, because the commands are new and nothing moved. `wt-model model list --json` rows gain `identity_name` and `identity_family` (empty when unmatched).
 - Seeded from modeltiers' current resolutions (`aliases.toml` inventory pairs, host rows, reviewed normalizations) and a draft family/name pass over today's models. Seeding is a one-off script, not shipped. **Acceptance bar for stage 1:** a coverage check (a test over a captured `model list --json` and `tiers.toml` pair, and a command the builder can rerun on the live files) shows every registry row that has a score today resolves to an identity whose `models_dev_key` reproduces the same models.dev key modeltiers resolved it to; no scored row may become `-`. Families are seeded from the draft and reviewed as part of the stage-1 PR (the catalog diff is the review surface); a wrong family is a warning, not a lost score, so it is not a separate gate before stage 3.
 - depcheck: the catalog package is admin-side. Sessions never read it; they receive identity over the wire.
 
