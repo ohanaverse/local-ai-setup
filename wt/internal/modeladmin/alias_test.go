@@ -405,6 +405,22 @@ func TestAliasWindowChange(t *testing.T) {
 	}
 }
 
+// TestShrinkGuardIsSilentWhenTheOldWindowIsZero documents the limit of the
+// shrink guard: an alias whose existing target has no registry window has an
+// old window of 0, which is unknown, so moving it to a target with a window
+// reports no shrink and asks nothing (the guard compares known windows only).
+func TestShrinkGuardIsSilentWhenTheOldWindowIsZero(t *testing.T) {
+	scratchRegistry(t, aliasRegistry)
+	if _, err := SetAlias(AliasRequest{ID: "alias/x", Targets: targets("openrouter/unknown", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := loadCfg(t)
+	wc := AliasWindowChange(cfg, tiers.Index{}, AliasRequest{ID: "alias/x", Targets: targets("openrouter/small", 1)})
+	if wc.Shrinks || !wc.Had || wc.Old != 0 || wc.New != 131072 {
+		t.Errorf("%+v, want no shrink, had, old 0, new 131072", wc)
+	}
+}
+
 // TestSetAliasGuardRunsInsideTheWrite pins #689: Guard is handed the
 // document's rows with each model's window (RefConfig), and its error refuses
 // the write with the file unchanged.
