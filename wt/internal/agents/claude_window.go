@@ -40,10 +40,10 @@ func claudeWindow(models ...config.Model) (int, bool) {
 // the default slot's (claudeActiveModels, strict as claudeWindow is), lowered
 // to the smallest window of any other slot that has one, since /model can move
 // the session onto any slot and the variable is one value per session. A slot
-// with no window of its own (a local build, a native model, a host window the
-// server does not know) is ignored, not a veto: requiring all four would withdraw the
-// declaration from every profile with one local slot and return it to Claude
-// Code's assumed 200K. Such a slot can still run past a smaller declared value;
+// with no window of its own (a model with no registry window, a native model)
+// is ignored, not a veto: requiring all four would withdraw the declaration
+// from every profile with one local slot and return it to Claude Code's
+// assumed 200K. Such a slot can still run past a smaller declared value;
 // the profile's own env is the escape hatch. A profile's explicit `context`
 // (#689) replaces the derivation altogether.
 func claudeSlotWindow(in profiles.SlotBuildInput) (int, bool) {

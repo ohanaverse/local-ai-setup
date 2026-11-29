@@ -131,7 +131,9 @@ func TestCatalogIncludesDiscoveredLocalModels(t *testing.T) {
 // TestCatalogContextIsTheRegistryWindowOnly pins that a row's context is the
 // registry's context_window and nothing else: a host-basis tiers entry with no
 // registry window puts no context on the wire, a registry window is carried
-// whatever tiers says, and a largest_row tiers entry changes nothing (#470).
+// whatever tiers says, a largest_row tiers entry changes nothing (#470), and a
+// malformed registry value (config.MalformedContextTokens) puts no context, and
+// no negative number, on the wire.
 // Tier fields still come from tiers.toml.
 func TestCatalogContextIsTheRegistryWindowOnly(t *testing.T) {
 	ix, err := tiers.Parse([]byte(`
@@ -165,6 +167,16 @@ confidence = "high"
 aligned_score = 61.0
 context = 1000000
 context_basis = "largest_row"
+
+[[models]]
+provider_id = "openrouter"
+model_name = "garbled"
+tier = "standard"
+code = "S"
+confidence = "high"
+aligned_score = 61.0
+context = 200000
+context_basis = "host"
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +185,7 @@ context_basis = "largest_row"
 		config.Model{ID: "openrouter/host", Family: "f", ProviderID: "openrouter", ModelName: "host"},
 		config.Model{ID: "openrouter/big", Family: "f", ProviderID: "openrouter", ModelName: "big", ContextWindow: 64000},
 		config.Model{ID: "openrouter/bigless", Family: "f", ProviderID: "openrouter", ModelName: "bigless"},
+		config.Model{ID: "openrouter/garbled", Family: "f", ProviderID: "openrouter", ModelName: "garbled", ContextWindow: config.MalformedContextTokens},
 		config.Model{ID: "openrouter/none", Family: "f", ProviderID: "openrouter", ModelName: "none"},
 	)
 	c := BuildCatalog(cfg, localmodels.Snapshot{}, ix, testSessions(), nil, testNow, CatalogOptions{})
@@ -185,6 +198,15 @@ context_basis = "largest_row"
 	}
 	if got := rowByID(t, c, "openrouter/bigless").Context; got != 0 {
 		t.Errorf("a largest_row tiers entry gave context %d, want 0", got)
+	}
+	// A malformed registry value reads as unknown on the wire too: no negative
+	// context, and none borrowed from the host-basis tiers window beside it.
+	g := rowByID(t, c, "openrouter/garbled")
+	if g.Context != 0 || g.Tier != "standard" {
+		t.Errorf("malformed-window row = %+v, want Context 0 (never -1, never the tiers 200000) and the tier kept", g)
+	}
+	if raw, err := json.Marshal(g); err != nil || strings.Contains(string(raw), `"context"`) {
+		t.Errorf("malformed-window row on the wire = %s (err %v), want no context key", raw, err)
 	}
 	if n.Tier != "" || n.Aligned != nil || n.Context != 0 {
 		t.Errorf("unrated row = %+v, want no tier fields", n)

@@ -513,10 +513,6 @@ func TestAliasShrinkGuardRefusesWhenNothingWasApproved(t *testing.T) {
 	if _, _, err := execAlias(t, h, "alias", "set", "alias/x", "--target", "openrouter/small"); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
 	req := modeladmin.AliasRequest{ID: "alias/x", Targets: []config.AliasTarget{{Model: "openrouter/big", Order: 1}}}
 	// Between the check (131072 -> 262144, no shrink) and the write, big loses
 	// its window.
@@ -525,7 +521,6 @@ func TestAliasShrinkGuardRefusesWhenNothingWasApproved(t *testing.T) {
 	if err := os.WriteFile(path, []byte(b), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_ = cfg
 	if _, err := modeladmin.SetAlias(req); err == nil || !strings.Contains(err.Error(), "from 131072 to - tokens (nothing was approved)") {
 		t.Fatalf("err = %v, want a refusal that nothing was approved", err)
 	}

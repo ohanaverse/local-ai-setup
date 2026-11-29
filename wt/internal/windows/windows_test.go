@@ -101,6 +101,10 @@ func TestAliasWindowWithheldWhenACloudTargetHasNoRegistryWindow(t *testing.T) {
 	}
 }
 
+// TestShort pins the picker's CTX cell: unknown (zero or negative) is "-",
+// values under 1000 stay whole, thousands round to "k" and millions to "M"
+// with the rounding boundary at 999500, so the narrow column never shows
+// "1000k".
 func TestShort(t *testing.T) {
 	for n, want := range map[int]string{-1: "-", 0: "-", 512: "512", 999: "999", 1000: "1k", 8192: "8k", 131072: "131k", 200000: "200k",
 		262144: "262k", 999499: "999k", 999500: "1M", 1000000: "1M", 1048576: "1M", 1500000: "1.5M", 2097152: "2.1M"} {
@@ -110,6 +114,9 @@ func TestShort(t *testing.T) {
 	}
 }
 
+// TestMin pins the minimum used for a profile row and an alias: one unknown
+// value (0) makes the whole answer unknown (0), because a window declared for
+// some of the models says nothing about the others, which may be smaller.
 func TestMin(t *testing.T) {
 	if Min() != 0 || Min(5, 0) != 0 || Min(0, 5) != 0 || Min(7, 3, 9) != 3 {
 		t.Error("Min must be 0 for none or any unknown, else the smallest")

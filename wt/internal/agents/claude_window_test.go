@@ -13,7 +13,7 @@ import (
 
 // windowModels returns a constructor for "provider/model_name" ids whose
 // models carry the HostContext the model server reports, from windows (0 or
-// absent: none, as a local build has). It clears the user's own variable
+// absent: none, as a model with no registry window has). It clears the user's own variable
 // unless a test sets it. The server decides the window (the registry's
 // context_window only, #470, internal/modelserver's
 // TestCatalogContextIsTheRegistryWindowOnly); the driver reads only
@@ -32,7 +32,7 @@ func windowModels(t *testing.T, windows map[string]int) func(id string) config.M
 // catalog carries, the registry's context_window) is set gets
 // CLAUDE_CODE_MAX_CONTEXT_TOKENS, so Claude Code stops assuming 200K and
 // printing its "isn't recognized" notice. A model with no entry, an entry
-// with no context (a local build) and a native model get nothing: wt has no
+// with no context (a model with no registry window) and a native model get nothing: wt has no
 // number to give, and the notice is Claude's own message.
 func TestClaudeBuildDeclaresTheHostWindow(t *testing.T) {
 	model := windowModels(t, map[string]int{"ollama/glm-5.3:cloud": 1048576})
@@ -42,7 +42,7 @@ func TestClaudeBuildDeclaresTheHostWindow(t *testing.T) {
 		want []string
 	}{
 		{"cloud with a window", model("ollama/glm-5.3:cloud"), []string{"1048576"}},
-		{"local build, no window", model("ollama/qwen3.8:27b-mlx"), nil},
+		{"no registry window", model("ollama/qwen3.8:27b-mlx"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lc := claudeDriver{}.Build(tc.m, false, litellmRoute(tc.m))
@@ -86,7 +86,7 @@ func TestClaudeWindowYieldsToTheUsersOwnValue(t *testing.T) {
 // rule (#471): the variable is one value per session and /model can move the
 // session onto any slot, so it carries the smallest window among the slots
 // that have one, provided the default slot has one. A slot with no window (a
-// local build) is ignored and does not veto; a default slot with none
+// model with no registry window) is ignored and does not veto; a default slot with none
 // declares nothing even when another slot has one; and a profile's own env or
 // config_content.env value for it wins.
 func TestClaudeBuildSlotsDeclaresTheSmallestSlotWindow(t *testing.T) {
@@ -114,7 +114,7 @@ func TestClaudeBuildSlotsDeclaresTheSmallestSlotWindow(t *testing.T) {
 		t.Errorf("every slot with a window has 1M, one local slot beside them: %s = %v, want 1000000 (the local slot does not veto)", claudeContextVar, got)
 	}
 	if _, set := build(t, func(in *profiles.SlotBuildInput) { in.Default = "haiku" })[claudeContextVar]; set {
-		t.Error("default haiku (a local build, no window) declared a window from another slot")
+		t.Error("default haiku (a model with no registry window) declared a window from another slot")
 	}
 	if got := build(t, func(in *profiles.SlotBuildInput) { in.Env[claudeContextVar] = "4242" })[claudeContextVar]; got != "4242" {
 		t.Errorf("profile env value lost: %v", got)
