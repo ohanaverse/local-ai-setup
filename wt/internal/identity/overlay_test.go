@@ -103,6 +103,23 @@ func TestAddRowExtendsAnIdentityTheCatalogKnows(t *testing.T) {
 	}
 }
 
+// TestAddRowKeepsTheOverlayVersion pins that a rewrite keeps a `version` a
+// hand-written overlay carries: the parser knows the key, so a write that
+// dropped it would silently lose what the user wrote.
+func TestAddRowKeepsTheOverlayVersion(t *testing.T) {
+	path := writeOverlay(t, "schema = 1\nversion = \"2026-11-29.0\"\n"+entryNamed("mine", ""))
+	if _, err := AddRow(path, currentCatalog(t), AddInput{
+		Name: "clef", Evidence: "card", Now: addDay,
+		Row: Row{ProviderID: "ollama", ModelName: "clef:7b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "version = \"2026-11-29.0\"") {
+		t.Errorf("the rewrite dropped the overlay's version:\n%s", data)
+	}
+}
+
 // TestAddRowIsIdempotentAndBacksUpOnChange pins the lock-time recheck: the
 // same input twice writes once (the second reads the first's overlay through
 // the merge without duplicating the row), and a later real change copies the

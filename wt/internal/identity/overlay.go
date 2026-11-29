@@ -39,10 +39,11 @@ type AddResult struct {
 	Created bool   // a new identity, not just a new row
 }
 
-// overlayFile is the TOML shape AddRow writes: no version key (an overlay's
-// is optional).
+// overlayFile is the TOML shape AddRow writes: the schema, the version the
+// file already carried (an overlay's is optional) and its entries.
 type overlayFile struct {
 	Schema   int     `toml:"schema"`
+	Version  string  `toml:"version,omitempty"`
 	Identity []Entry `toml:"identity"`
 }
 
@@ -153,7 +154,7 @@ func AddRow(overlayPath string, current *Catalog, in AddInput) (AddResult, error
 
 		var buf bytes.Buffer
 		buf.WriteString(overlayHeader)
-		if err := toml.NewEncoder(&buf).Encode(overlayFile{Schema: Schema, Identity: existing}); err != nil {
+		if err := toml.NewEncoder(&buf).Encode(overlayFile{Schema: Schema, Version: overlay.Version, Identity: existing}); err != nil {
 			return err
 		}
 		// Refuse to write what the loader would not accept whole.

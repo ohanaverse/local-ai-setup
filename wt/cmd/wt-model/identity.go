@@ -127,7 +127,8 @@ func identityListCmd(h *host) *cobra.Command {
 			"          shipped identity)\n\n" +
 			"A problem found while reading the catalog (an overlay entry that was\n" +
 			"dropped, an unreadable overlay) is one line on stderr and never stops the\n" +
-			"listing. With no config home there is no overlay and the shipped catalog\n" +
+			"listing; with --json the lines ride in the document's notes[] instead. With\n" +
+			"no config home there is no overlay and the shipped catalog\n" +
 			"is listed alone.\n\n" +
 			"--json prints one document (docs/contracts/identity-list.sample.json) with\n" +
 			"every row, the evidence and the notes.\n\n" +

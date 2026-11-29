@@ -748,8 +748,9 @@ overlay identity the merge drops whole takes the row with it).
 **`suggest`** reads the registry and, for every row the catalog does not list,
 prints `<provider_id>/<model_name>  -> <identity_name>` when exactly one
 catalog identity has the same name once serving words (`mlx`, `4bit`, `cloud`,
-...) and punctuation are set aside, or `no proposal`. A row that never has an identity, every `native` row and
-claude's `opusplan`, is left out. It applies nothing: check
+...) and punctuation are set aside, or `no proposal`. A row that by design
+never has an identity — every `native` row and claude's `opusplan` — is left
+out. It applies nothing: check
 a row against its model card, then record it with `add`. `--json` prints
 `{schema, suggestions[], notes[]}` (`provider_id`, `model_name`, and
 `identity_name`, empty for no proposal), pinned by
@@ -757,9 +758,10 @@ a row against its model card, then record it with `add`. `--json` prints
 Exit 0 when the report was printed.
 
 A problem found while reading the catalog is one `identity: ...` line on
-stderr for `list`, `resolve`, `add` and `suggest`, and for `wt-model model list`
-(text and `--json` alike: stdout stays the listing or the document); the `list`
-and `suggest` documents also carry the lines in `notes[]`.
+stderr for `resolve`, `add` and `wt-model model list` (text and `--json`
+alike: stdout stays the listing or the document). `list` and `suggest` print
+it on stderr in their text output, and under `--json` carry the lines in the
+document's `notes[]` instead.
 
 ### What the overlay may do
 
@@ -775,8 +777,9 @@ identity with such a row is dropped whole. An unknown key (a typo, at file,
 entry or row level) is a note and is ignored; the entry stays. A value of the
 wrong type (`checked_on = 2026-11-29` unquoted is a TOML date, not a string)
 drops only its entry. The catalog never fails a caller: an unreadable overlay
-or a bad entry is one `identity: ...` line on stderr (and a `notes[]` entry in
-the `list` and `suggest` documents), and the rest of the catalog is used. An entry with no
+or a bad entry is one `identity: ...` line on stderr (under `--json`, a
+`notes[]` entry in the `list` and `suggest` documents instead), and the rest
+of the catalog is used. An entry with no
 `identity_name` is named in a note by its position, `entry #N`. When `add`
 rewrites a symlinked overlay, the link is replaced by a regular file (mode
 0644); the file it pointed to is left as it was.
