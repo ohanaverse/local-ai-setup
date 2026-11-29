@@ -72,6 +72,63 @@
     "rows": [{"model": "omlx/qwen3.8-35b", "requests": 12, "prompt_tokens": 40210, "completion_tokens": 9876, "spend": 0}],
     "unattributed": 2
   },
+  "usage": {
+    "version": 1,
+    "as_of": "2026-11-28T12:00:00Z",
+    "since_seconds": 3600,
+    "usage_status": "ok",
+    "aliases": [
+      {
+        "id": "alias/coder",
+        "slot": true,
+        "requests": 21,
+        "errors": 2,
+        "targets": [
+          {"id": "claude-subscription/claude-sonnet", "served": "anthropic/claude-sonnet", "order": 1, "provider_id": "claude-subscription", "location": "cloud", "in_chain": true, "subscription": true, "requests": 21, "errors": 2, "prompt_tokens": 180400, "completion_tokens": 21350, "spend": 0, "last_seen": "2026-11-28T11:52:10Z"},
+          {"id": "omlx/qwen3.8-35b", "order": 2, "provider_id": "omlx", "location": "local", "in_chain": true, "requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0, "spend": 0}
+        ]
+      },
+      {
+        "id": "alias/old-coder",
+        "slot": false,
+        "redirect_to": "alias/coder",
+        "requests": 4,
+        "errors": 0,
+        "targets": [
+          {"id": "openrouter/minimax-m2.5", "served": "openrouter/minimax/minimax-m2.5", "order": 1, "provider_id": "openrouter", "location": "cloud", "in_chain": true, "requests": 4, "errors": 0, "prompt_tokens": 31200, "completion_tokens": 4100, "spend": 0.0123, "last_seen": "2026-11-28T11:20:45Z"},
+          {"id": "omlx/qwen3.8-35b", "order": 2, "provider_id": "omlx", "location": "local", "in_chain": true, "requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0, "spend": 0}
+        ]
+      },
+      {
+        "id": "alias/fast",
+        "slot": false,
+        "requests": 5,
+        "errors": 0,
+        "targets": [
+          {"id": "omlx/mini", "served": "openai/mini", "order": 1, "provider_id": "omlx", "location": "local", "in_chain": true, "ambiguous": true, "requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0, "spend": 0},
+          {"id": "mtplx/mini", "served": "openai/mini", "order": 2, "provider_id": "mtplx", "location": "local", "in_chain": true, "ambiguous": true, "requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0, "spend": 0},
+          {"served": "openai/mini", "order": 0, "in_chain": false, "ambiguous": true, "requests": 5, "errors": 0, "prompt_tokens": 2210, "completion_tokens": 640, "spend": 0, "last_seen": "2026-11-28T11:41:03Z"}
+        ]
+      },
+      {
+        "id": "alias/review",
+        "slot": false,
+        "requests": 10,
+        "errors": 1,
+        "targets": [
+          {"id": "omlx/qwen3.8-35b", "served": "openai/qwen3.8-35b", "order": 1, "provider_id": "omlx", "location": "local", "in_chain": true, "requests": 7, "errors": 0, "prompt_tokens": 40210, "completion_tokens": 9876, "spend": 0, "last_seen": "2026-11-28T11:58:30Z"},
+          {"served": "openrouter/minimax/minimax-m2.5", "order": 0, "in_chain": false, "requests": 2, "errors": 1, "prompt_tokens": 5400, "completion_tokens": 310, "spend": 0.0041, "last_seen": "2026-11-28T10:30:12Z"}
+        ]
+      }
+    ],
+    "models": [
+      {"model": "anthropic/claude-sonnet", "id": "claude-subscription/claude-sonnet", "via": ["alias/coder"], "subscription": true, "requests": 21, "errors": 2, "prompt_tokens": 180400, "completion_tokens": 21350, "spend": 0, "last_seen": "2026-11-28T11:52:10Z"},
+      {"model": "openai/qwen3.8-35b", "id": "omlx/qwen3.8-35b", "via": ["alias/review"], "requests": 7, "errors": 0, "prompt_tokens": 40210, "completion_tokens": 9876, "spend": 0, "last_seen": "2026-11-28T11:58:30Z"},
+      {"model": "openrouter/minimax/minimax-m2.5", "id": "openrouter/minimax-m2.5", "via": ["alias/old-coder", "alias/review"], "requests": 6, "errors": 1, "prompt_tokens": 36600, "completion_tokens": 4410, "spend": 0.0164, "last_seen": "2026-11-28T11:20:45Z"},
+      {"model": "openai/mini", "via": ["alias/fast"], "requests": 5, "errors": 0, "prompt_tokens": 2210, "completion_tokens": 640, "spend": 0, "last_seen": "2026-11-28T11:41:03Z"},
+      {"model": "(no model group)", "via": ["alias/review"], "requests": 1, "errors": 1, "prompt_tokens": 0, "completion_tokens": 0, "spend": 0, "last_seen": "2026-11-28T09:15:00Z"}
+    ]
+  },
   "error_spend_not_configured": {"error": {"message": "spend is not configured on the model server", "code": "spend_not_configured"}},
   "error_spend_unavailable": {"error": {"message": "spend unavailable: psql is not installed", "code": "spend_unavailable"}},
   "error_unauthorized": {"error": {"message": "missing or wrong bearer token", "code": "unauthorized"}},

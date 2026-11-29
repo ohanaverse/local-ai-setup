@@ -404,6 +404,7 @@ func TestCatalogDecodesTheFixture(t *testing.T) {
 	serve("/control/v1/jobs", "jobs")
 	serve("/control/v1/candidates", "candidates")
 	serve("/control/v1/spend", "spend")
+	serve("/control/v1/usage", "usage")
 	f.mux.HandleFunc("GET /control/v1/resolve", func(w http.ResponseWriter, _ *http.Request) {
 		var c modelapi.Catalog
 		_ = json.Unmarshal(doc["catalog"], &c)

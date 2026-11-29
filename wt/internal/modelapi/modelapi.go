@@ -9,6 +9,8 @@
 // unknown response fields.
 package modelapi
 
+import "time"
+
 const (
 	// APIMajor is the wire API's major version; a client refuses a server
 	// whose Ping reports a different one.
@@ -264,6 +266,90 @@ type SpendRow struct {
 type SpendReport struct {
 	Rows         []SpendRow `json:"rows"`
 	Unattributed int64      `json:"unattributed"`
+}
+
+// Usage report values. UsageVersion is the report's own format version (it is
+// not SchemaVersion, which stays put so an old pair keeps working); the
+// durations bound the since window a request may ask for.
+const (
+	UsageStatusOK      = "ok"
+	UsageNotConfigured = "not_configured"
+	UsageUnavailable   = "unavailable"
+
+	UsageVersion = 1
+
+	// MaxUsageSince is the longest window the server answers; MinUsageSince
+	// the shortest.
+	MaxUsageSince = 90 * 24 * time.Hour
+	MinUsageSince = time.Minute
+)
+
+// UsageReport is the answer of GET /control/v1/usage: the traffic of every
+// alias and the models that served it over the window (AsOf - SinceSeconds,
+// AsOf], with AsOf an RFC 3339 UTC time read from the server's own clock.
+// UsageStatus is "ok", "not_configured" or "unavailable"; when it is not "ok"
+// the aliases still list their chains with zero counts and UsageReason says
+// why. Aliases and Models are always present, as [] when empty.
+type UsageReport struct {
+	Version      int          `json:"version"`
+	AsOf         string       `json:"as_of"`
+	SinceSeconds int64        `json:"since_seconds"`
+	UsageStatus  string       `json:"usage_status"`
+	UsageReason  string       `json:"usage_reason,omitempty"`
+	Aliases      []UsageAlias `json:"aliases"`
+	Models       []UsageModel `json:"models"`
+}
+
+// UsageAlias is one gateway alias: its chain and what each target served.
+// Requests and Errors total every logged row of the alias, matched to a
+// target or not. Slot marks an alias a slot profile names; RedirectTo is set
+// on a renamed alias that now points at another. Targets is always present.
+type UsageAlias struct {
+	ID         string        `json:"id"`
+	Slot       bool          `json:"slot"`
+	RedirectTo string        `json:"redirect_to,omitempty"`
+	Requests   int64         `json:"requests"`
+	Errors     int64         `json:"errors"`
+	Targets    []UsageTarget `json:"targets"`
+}
+
+// UsageTarget is one target of an alias chain, or an extra row for traffic
+// the chain does not explain. Served is the route string the proxy logged;
+// InChain is false for a row whose model is no longer a target; Ambiguous is
+// true when two targets share one route string, so the traffic is not split
+// between them. Last seen is an RFC 3339 UTC time, absent with no traffic.
+type UsageTarget struct {
+	ID               string  `json:"id,omitempty"`
+	Served           string  `json:"served,omitempty"`
+	Order            int     `json:"order"`
+	ProviderID       string  `json:"provider_id,omitempty"`
+	Location         string  `json:"location,omitempty"`
+	InChain          bool    `json:"in_chain"`
+	Ambiguous        bool    `json:"ambiguous,omitempty"`
+	Subscription     bool    `json:"subscription,omitempty"`
+	Requests         int64   `json:"requests"`
+	Errors           int64   `json:"errors"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	Spend            float64 `json:"spend"`
+	LastSeen         string  `json:"last_seen,omitempty"`
+}
+
+// UsageModel is one served model's totals across every alias. Model is the
+// route string the proxy logged ("(no model group)" when it logged none), ID
+// the registry model it matches when exactly one does, and Via the aliases
+// that sent it traffic (always present).
+type UsageModel struct {
+	Model            string   `json:"model"`
+	ID               string   `json:"id,omitempty"`
+	Via              []string `json:"via"`
+	Subscription     bool     `json:"subscription,omitempty"`
+	Requests         int64    `json:"requests"`
+	Errors           int64    `json:"errors"`
+	PromptTokens     int64    `json:"prompt_tokens"`
+	CompletionTokens int64    `json:"completion_tokens"`
+	Spend            float64  `json:"spend"`
+	LastSeen         string   `json:"last_seen,omitempty"`
 }
 
 // Problem codes.
