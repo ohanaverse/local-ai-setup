@@ -6,7 +6,7 @@ import (
 )
 
 // TestStatsWorkedPctZeroWhenNoAnswered verifies WorkedPct reports ok=false
-// on a zero-value Stats, so callers (the picker segment) know to
+// on a zero-value Stats, so callers (the after-survey window segment) know to
 // omit a percentage rather than divide by zero or show a misleading 0%.
 func TestStatsWorkedPctZeroWhenNoAnswered(t *testing.T) {
 	var s Stats
@@ -101,7 +101,7 @@ func TestModelStatsWindowExcludesOldEvents(t *testing.T) {
 }
 
 // TestAgentModelStatsFiltersByAgent verifies AgentModelStats only
-// aggregates events for the requested agent — the picker's agent-scoped
+// aggregates events for the requested agent — the after-survey combo row's
 // stats must not leak another agent's verdicts for the same model.
 func TestAgentModelStatsFiltersByAgent(t *testing.T) {
 	asOf := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)

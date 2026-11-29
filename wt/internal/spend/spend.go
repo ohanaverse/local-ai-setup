@@ -42,14 +42,14 @@ var (
 )
 
 // Row is one model's totals in the window: an alias of the wire type, so the
-// server and its clients share one definition.
+// server and older clients share one definition.
 type Row = modelapi.SpendRow
 
 // Result is the answer to one Query. Rows never holds a row with an empty
 // Model: requests the proxy logged without a model group are counted in
 // Unattributed instead. Rows comes in the order the database returned it —
 // its collation, which is not Go's byte order — so a caller that needs an
-// order sorts. It is an alias of the wire type, so the server and its
+// order sorts. It is an alias of the wire type, so the server and older
 // clients share one definition.
 type Result = modelapi.SpendReport
 
@@ -88,10 +88,10 @@ const timestampLayout = "2006-01-02 15:04:05.000000"
 //
 // It is the rule usage.AllActivity buckets launches by, measured from the
 // same end: a launch exactly one window old is outside the bucket and one
-// dated exactly at the instant is inside it. A report that puts launch counts
-// beside spend counts needs both to cut the window at the same instants
-// (#298); the launch side owns the rule, because the picker's 1d/7d/30d
-// columns share it.
+// dated exactly at the instant is inside it. Every window wt cuts follows it,
+// so a launch and a request dated the same instant are counted or left out
+// together (#298); the launch side owns the rule, because the picker's
+// 1d/7d/30d columns share it.
 //
 // Query itself does not call InWindow — Postgres applies the window. The
 // function is the rule in Go, for whatever stands in for the database (the

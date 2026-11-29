@@ -75,8 +75,8 @@ var (
 // TestQueryParsesTheAggregate verifies the JSON document psql prints is
 // decoded into rows: json_agg spreads the array over several lines, token
 // sums exceed 32 bits, and the group with an empty model becomes the
-// Unattributed count instead of a row. These are the numbers in `wt
-// stats`'s REQUESTS, PROMPT, COMPLETION and SPEND columns.
+// Unattributed count instead of a row. These are the numbers GET
+// /control/v1/spend hands older clients unconverted.
 func TestQueryParsesTheAggregate(t *testing.T) {
 	stubPsql(t, `[{"model":"","requests":3,"prompt_tokens":0,"completion_tokens":0,"spend":0}, 
  {"model":"ollama/gemma4:9b","requests":4,"prompt_tokens":152,"completion_tokens":630,"spend":0}, 
@@ -688,7 +688,7 @@ func TestSeamsFailClosedByDefault(t *testing.T) {
 }
 
 // TestSpendTypesAreTheWireTypes pins spend.Row and spend.Result as aliases
-// of modelapi.SpendRow and SpendReport: the clients read the wire types, the
+// of modelapi.SpendRow and SpendReport: older clients read the wire types, the
 // server hands Query's result on unconverted, and a field added to one side
 // only would otherwise drift silently.
 func TestSpendTypesAreTheWireTypes(t *testing.T) {

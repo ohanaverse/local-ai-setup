@@ -449,9 +449,9 @@ func TestAllActivityMissingFileIsEmptyMaps(t *testing.T) {
 // (asOf - window, asOf] to the nanosecond: a launch dated exactly one window
 // before the instant is outside that bucket, one a nanosecond younger is
 // inside it, and one dated exactly at the instant is inside every bucket.
-// This is the rule the spend query follows (spend.InWindow, #298); if the
-// two disagree at an edge, a model shows a request with no launch there,
-// which the usage guide tells the reader is traffic wt did not send.
+// This is the rule the spend query follows (spend.InWindow, #298): both cut
+// a window at the same two instants, so a launch and a request dated the
+// same instant are counted or left out together.
 func TestAllActivityWindowIsOpenAtItsStartAndClosedAtItsEnd(t *testing.T) {
 	store := NewStoreAt(t.TempDir())
 	asOf := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
@@ -490,8 +490,8 @@ func TestAllActivityWindowIsOpenAtItsStartAndClosedAtItsEnd(t *testing.T) {
 // TestAllActivitySkipsALineWithNoModelID verifies a parseable line with a
 // recent timestamp and no model id (or an empty one) is not counted under
 // the key "". wt never writes such a line, but usage.jsonl is a plain file
-// people edit; counted, it becomes a report row with a blank MODEL cell
-// that no --model value can name.
+// people edit; counted, it becomes an entry under a blank model id that no
+// model row can name.
 func TestAllActivitySkipsALineWithNoModelID(t *testing.T) {
 	store := NewStoreAt(t.TempDir())
 	fixed := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
@@ -554,9 +554,9 @@ func TestAllActivityAgentFilterAndFutureDatedLines(t *testing.T) {
 // measured from the caller's instant and from nothing else: with the
 // package clock set years away in either direction, the same file and the
 // same instant give the same counts, and moving the instant moves the
-// buckets. A caller passes the instant its spend query ends at; if
-// AllActivity consulted its own clock, the launch counts would cover a
-// different window from the spend columns beside them (#287).
+// buckets. The instant is the caller's to choose: if AllActivity consulted
+// its own clock, a caller that reads several inputs as of one instant would
+// get launch counts for a different window from the rest (#287).
 func TestAllActivityMeasuresAgainstTheInstantItIsGiven(t *testing.T) {
 	store := NewStoreAt(t.TempDir())
 	asOf := time.Date(2026, 10, 7, 0, 0, 5, 0, time.UTC)

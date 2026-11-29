@@ -83,7 +83,8 @@ func inWindow(ev Event, window time.Duration, asOf time.Time) bool {
 }
 
 // ModelStats aggregates events across all agents, keyed by model id, for
-// events within window of asOf. Used by the picker's own-model row.
+// events within window of asOf. Used by the after-survey model row
+// (FormatAfterSurvey).
 func ModelStats(events []Event, window time.Duration, asOf time.Time) map[string]Stats {
 	out := map[string]Stats{}
 	for _, ev := range events {

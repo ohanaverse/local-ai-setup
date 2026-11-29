@@ -57,7 +57,7 @@ After the launched subprocess exits, the TUI and non-TUI paths run the same fixe
 - **Store:** `~/.config/agent-wt/survey.jsonl`, wt-owned, 30-day retention, pruned on every write (mirrors `internal/usage`).
 - **Worked%** = `worked / (worked + failed)` over *answered* surveys; skips are recorded but excluded from the denominator. The picker's SURVEY column is gone and `wt stats`, the one reader, is retired: nothing reports it now.
 - **Model ids:** surveys and usage key on a free-form id and never require a registry entry. Unregistered on-disk models use `config.DiscoveredModelID(family, artifact)` (the probe family — `omlx` for an `omlx-6bit` row); a registry match keeps its registry id.
-- Reporting: none. `wt stats` (the stub that replaced it, retired 2026-11-28, exits 1) printed the survey table; `wt usage` reports LiteLLM spend, not survey answers.
+- Reporting: none. `wt stats` printed the survey table until it was retired on 2026-11-28 (it is now a hidden stub that exits 1); `wt usage` reports LiteLLM spend, not survey answers.
 
 ## Profiles (`internal/profiles`)
 
