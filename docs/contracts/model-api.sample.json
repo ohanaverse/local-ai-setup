@@ -113,20 +113,20 @@
       {
         "id": "alias/review",
         "slot": false,
-        "requests": 10,
+        "requests": 9,
         "errors": 1,
         "targets": [
           {"id": "omlx/qwen3.8-35b", "served": "openai/qwen3.8-35b", "order": 1, "provider_id": "omlx", "location": "local", "in_chain": true, "requests": 7, "errors": 0, "prompt_tokens": 40210, "completion_tokens": 9876, "spend": 0, "last_seen": "2026-11-28T11:58:30Z"},
-          {"served": "openrouter/minimax/minimax-m2.5", "order": 0, "in_chain": false, "requests": 2, "errors": 1, "prompt_tokens": 5400, "completion_tokens": 310, "spend": 0.0041, "last_seen": "2026-11-28T10:30:12Z"}
+          {"served": "openrouter/minimax/minimax-m2.5", "order": 0, "in_chain": false, "requests": 2, "errors": 1, "prompt_tokens": 5400, "completion_tokens": 310, "spend": 0.0041, "last_seen": "2026-11-28T11:30:12Z"}
         ]
       }
     ],
     "models": [
       {"model": "anthropic/claude-sonnet", "id": "claude-subscription/claude-sonnet", "via": ["alias/coder"], "subscription": true, "requests": 21, "errors": 2, "prompt_tokens": 180400, "completion_tokens": 21350, "spend": 0, "last_seen": "2026-11-28T11:52:10Z"},
       {"model": "openai/qwen3.8-35b", "id": "omlx/qwen3.8-35b", "via": ["alias/review"], "requests": 7, "errors": 0, "prompt_tokens": 40210, "completion_tokens": 9876, "spend": 0, "last_seen": "2026-11-28T11:58:30Z"},
-      {"model": "openrouter/minimax/minimax-m2.5", "id": "openrouter/minimax-m2.5", "via": ["alias/old-coder", "alias/review"], "requests": 6, "errors": 1, "prompt_tokens": 36600, "completion_tokens": 4410, "spend": 0.0164, "last_seen": "2026-11-28T11:20:45Z"},
+      {"model": "openrouter/minimax/minimax-m2.5", "id": "openrouter/minimax-m2.5", "via": ["alias/old-coder", "alias/review"], "requests": 6, "errors": 1, "prompt_tokens": 36600, "completion_tokens": 4410, "spend": 0.0164, "last_seen": "2026-11-28T11:30:12Z"},
       {"model": "openai/mini", "via": ["alias/fast"], "requests": 5, "errors": 0, "prompt_tokens": 2210, "completion_tokens": 640, "spend": 0, "last_seen": "2026-11-28T11:41:03Z"},
-      {"model": "(no model group)", "via": ["alias/review"], "requests": 1, "errors": 1, "prompt_tokens": 0, "completion_tokens": 0, "spend": 0, "last_seen": "2026-11-28T09:15:00Z"}
+      {"model": "(no model group)", "via": [], "requests": 1, "errors": 1, "prompt_tokens": 0, "completion_tokens": 0, "spend": 0, "last_seen": "2026-11-28T11:15:00Z"}
     ]
   },
   "error_spend_not_configured": {"error": {"message": "spend is not configured on the model server", "code": "spend_not_configured"}},
