@@ -7,6 +7,7 @@
 package usageview
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -87,6 +88,27 @@ func Money(v float64, subscription bool) string {
 		s += "*"
 	}
 	return s
+}
+
+// Problem is the one error line a report whose usage was not read ends with,
+// or nil for an answered report. Both usage commands end through it, so their
+// wording cannot drift. A not_configured report carries no reason, so the
+// caller words that case's detail: `wt-model usage` passes its own query
+// error (it names the file it read and the fix), `wt usage` where to look.
+// An empty detail reads "no LiteLLM database is named". Every text goes
+// through cli.VisibleID.
+func Problem(rep modelapi.UsageReport, notConfigured string) error {
+	switch rep.UsageStatus {
+	case modelapi.UsageStatusOK:
+		return nil
+	case modelapi.UsageNotConfigured:
+		if notConfigured == "" {
+			notConfigured = "no LiteLLM database is named"
+		}
+		return errors.New("usage not configured: " + cli.VisibleID(notConfigured))
+	default:
+		return errors.New("usage unavailable: " + cli.VisibleID(rep.UsageReason))
+	}
 }
 
 // Render is the report as text at width cells (0: no limit), every line

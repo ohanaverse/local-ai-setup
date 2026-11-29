@@ -72,7 +72,7 @@ func usageCmd(a *app) *cobra.Command {
 			} else {
 				fmt.Fprint(out, usageview.Render(rep, stdoutWidth()))
 			}
-			problem := usageProblem(rep)
+			problem := usageview.Problem(rep, usageNotConfiguredRemote)
 			if problem == nil {
 				return nil
 			}
@@ -84,15 +84,7 @@ func usageCmd(a *app) *cobra.Command {
 	return cmd
 }
 
-// usageProblem is the one-line error a report whose usage was not read ends
-// with, or nil for an answered report. Its wording is `wt-model usage`'s.
-func usageProblem(rep modelapi.UsageReport) error {
-	switch rep.UsageStatus {
-	case modelapi.UsageStatusOK:
-		return nil
-	case modelapi.UsageNotConfigured:
-		return errors.New("usage not configured: no LiteLLM database is named — run 'wt-model litellm set --url URL --api-key KEY'")
-	default:
-		return fmt.Errorf("usage unavailable: %s", cli.VisibleID(rep.UsageReason))
-	}
-}
+// usageNotConfiguredRemote is the detail of a not_configured report on a
+// session machine: the report carries no reason (the host's own text can name
+// its paths), and only `wt-model usage` on the host has the query error.
+const usageNotConfiguredRemote = "the model server names no LiteLLM database — run 'wt-model usage' on the model server's host to see why"

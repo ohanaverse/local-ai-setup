@@ -69,9 +69,13 @@ func TestUsagePrintsLikeTheHost(t *testing.T) {
 	}
 }
 
-// TestUsageTextMatchesTheHost pins that the plain report is what the host
-// prints: `wt-model usage` renders usageview.Render(report, width) and so does
-// `wt usage`, so for the same report at width 0 the stdout is identical.
+// TestUsageTextMatchesTheHost is a render-path check: the plain report `wt
+// usage` prints is usageview.Render of the report the server answered, at
+// width 0 when stdout is no terminal, with nothing added or dropped. It does
+// not run `wt-model usage`; the host/client agreement proof is the --json
+// byte identity (TestUsagePrintsLikeTheHost here and the wt-model fixture test
+// hold both commands to usage-report.sample.json), and both print text
+// through the same Render.
 func TestUsageTextMatchesTheHost(t *testing.T) {
 	rep := usageFixtureReport(t, usageSampleFixture)
 	a, _ := usageRig(t, rep)
@@ -147,7 +151,8 @@ func TestUsageOldServerSaysSo(t *testing.T) {
 // TestUsageUnavailableExits1WithChains pins the unreadable-usage path: the
 // chains print with no counts, the one error line says why, exit 1; under
 // --json the document is the fixture's and the exit is quiet; not configured
-// quotes the setup command whole.
+// says the server names no database and points at `wt-model usage` on the
+// host, the one place the real cause is known.
 func TestUsageUnavailableExits1WithChains(t *testing.T) {
 	rep := usageFixtureReport(t, usageUnavailableFixture)
 	a, _ := usageRig(t, rep)
@@ -176,12 +181,33 @@ func TestUsageUnavailableExits1WithChains(t *testing.T) {
 	rep.UsageStatus, rep.UsageReason = modelapi.UsageNotConfigured, ""
 	a, _ = usageRig(t, rep)
 	out, _, err = runUsageCmd(t, a)
-	want := "usage not configured: no LiteLLM database is named — run 'wt-model litellm set --url URL --api-key KEY'"
-	if err == nil || err.Error() != want || exitcode.Of(err) != 1 {
+	want := "usage not configured: the model server names no LiteLLM database — run 'wt-model usage' on the model server's host to see why"
+	if err == nil || err.Error() != want || exitcode.Of(err) != 1 || exitcode.IsQuiet(err) {
 		t.Errorf("not-configured error = %v (code %d), want %q with exit 1", err, exitcode.Of(err), want)
 	}
 	if !strings.Contains(out, "alias/claude-sonnet") {
 		t.Errorf("not configured should still print the chains:\n%s", out)
+	}
+}
+
+// TestUsageNotConfiguredJSONExitsQuietly pins --json when the server names no
+// database: the server's document is printed as it came (not_configured, no
+// usage_reason, the chains, models []) and the exit is a quiet 1, so no
+// stderr line mixes into a parser's input (style guide J1).
+func TestUsageNotConfiguredJSONExitsQuietly(t *testing.T) {
+	rep := usageFixtureReport(t, usageUnavailableFixture)
+	rep.UsageStatus, rep.UsageReason = modelapi.UsageNotConfigured, ""
+	a, _ := usageRig(t, rep)
+	out, errOut, err := runUsageCmd(t, a, "--json")
+	if exitcode.Of(err) != 1 || !exitcode.IsQuiet(err) || errOut != "" {
+		t.Errorf("err = %v (code %d, quiet %v), stderr %q, want a quiet exit 1", err, exitcode.Of(err), exitcode.IsQuiet(err), errOut)
+	}
+	var got modelapi.UsageReport
+	if e := json.Unmarshal([]byte(out), &got); e != nil {
+		t.Fatalf("stdout is not one document: %v\n%s", e, out)
+	}
+	if got.UsageStatus != modelapi.UsageNotConfigured || got.UsageReason != "" || len(got.Aliases) == 0 || got.Models == nil || len(got.Models) != 0 {
+		t.Errorf("document = %+v, want not_configured, no reason, the chains and models []", got)
 	}
 }
 

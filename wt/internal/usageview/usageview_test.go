@@ -325,6 +325,38 @@ func TestRenderEmptyServedNamesNone(t *testing.T) {
 	}
 }
 
+// TestProblem pins the one error line both usage commands end with: nil for
+// an answered report, the caller's detail for not_configured (the report
+// carries no reason for it; an empty detail still says what is missing), the
+// report's reason for unavailable, and every text spelled out through
+// cli.VisibleID so a reason cannot repaint the terminal.
+func TestProblem(t *testing.T) {
+	rep := func(status, reason string) modelapi.UsageReport {
+		return modelapi.UsageReport{UsageStatus: status, UsageReason: reason}
+	}
+	if err := Problem(rep(modelapi.UsageStatusOK, ""), "x"); err != nil {
+		t.Errorf("ok report: %v, want nil", err)
+	}
+	for _, c := range []struct {
+		rep    modelapi.UsageReport
+		detail string
+		want   string
+	}{
+		{rep(modelapi.UsageNotConfigured, ""), "config.yaml does not exist (set WT_LITELLM_DATABASE_URL)",
+			"usage not configured: config.yaml does not exist (set WT_LITELLM_DATABASE_URL)"},
+		{rep(modelapi.UsageNotConfigured, ""), "", "usage not configured: no LiteLLM database is named"},
+		{rep(modelapi.UsageUnavailable, "the spend query failed: psql exited 2"), "ignored",
+			"usage unavailable: the spend query failed: psql exited 2"},
+		{rep(modelapi.UsageUnavailable, "bad\x1b[2J"), "", `usage unavailable: bad\x1b[2J`},
+		{rep(modelapi.UsageNotConfigured, ""), "bad\u202e", "usage not configured: bad\\u202e"},
+	} {
+		err := Problem(c.rep, c.detail)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("Problem(%q, %q) = %v, want %q", c.rep.UsageStatus, c.detail, err, c.want)
+		}
+	}
+}
+
 // lineWith is the one line of out containing s.
 func lineWith(t *testing.T, out, s string) string {
 	t.Helper()

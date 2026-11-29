@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/litellm"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/spend"
 )
 
@@ -208,8 +209,10 @@ func TestUsageDefaultsToOneHour(t *testing.T) {
 // TestUsageUnavailableStillPrintsChainsAndExits1 pins the unreadable-usage
 // path: the chains print first with no counts, one stderr line says why and
 // the exit is 1; under --json the document is the fixture's and the stderr
-// line is dropped (style guide J1). The not-configured wording quotes the
-// setup command whole (M6).
+// line is dropped (style guide J1). Not configured prints the query's own
+// error, which names the file it read and the fix (M6): the proxy pair
+// (`wt-model litellm set`) is not where the database is looked up, so
+// pointing there would change nothing.
 func TestUsageUnavailableStillPrintsChainsAndExits1(t *testing.T) {
 	cause := fmt.Errorf("%w: psql exited 2", spend.ErrQuery)
 	h, _ := usageHost(t, usageRegistry, nil, cause)
@@ -227,10 +230,11 @@ func TestUsageUnavailableStillPrintsChainsAndExits1(t *testing.T) {
 		t.Errorf("stdout should hold the chains and no model table:\n%s", out)
 	}
 
-	h, _ = usageHost(t, usageRegistry, nil, fmt.Errorf("%w: %w", litellm.ErrNoDatabase, errors.New("/Users/user_name/x")))
+	h, _ = usageHost(t, usageRegistry, nil,
+		fmt.Errorf("%w: %s", litellm.ErrNoDatabase, "/Users/user_name/.config/litellm/config.yaml does not exist (set WT_LITELLM_DATABASE_URL)"))
 	out, _, err = execWTModel(t, h, "usage")
-	want := "usage not configured: no LiteLLM database is named — run 'wt-model litellm set --url URL --api-key KEY'"
-	if err == nil || err.Error() != want || exitcode.Of(err) != 1 {
+	want := "usage not configured: no LiteLLM database configured: /Users/user_name/.config/litellm/config.yaml does not exist (set WT_LITELLM_DATABASE_URL)"
+	if err == nil || err.Error() != want || exitcode.Of(err) != 1 || exitcode.IsQuiet(err) {
 		t.Errorf("not-configured error = %v (code %d), want %q with exit 1", err, exitcode.Of(err), want)
 	}
 	if !strings.Contains(out, "alias/claude-sonnet") {
@@ -244,6 +248,30 @@ func TestUsageUnavailableStillPrintsChainsAndExits1(t *testing.T) {
 	}
 	if want := mustRead(t, "../../../docs/contracts/usage-report.unavailable.sample.json"); out != want {
 		t.Errorf("--json document differs from usage-report.unavailable.sample.json:\n%s", out)
+	}
+}
+
+// TestUsageNotConfiguredJSONExitsQuietly pins --json with no database named:
+// the document is printed (status not_configured, no usage_reason, since the
+// error text names host paths, the chains still listed, models []) and the
+// exit is a quiet 1, so the stderr line never mixes into a parser's input
+// (style guide J1).
+func TestUsageNotConfiguredJSONExitsQuietly(t *testing.T) {
+	h, _ := usageHost(t, usageRegistry, nil,
+		fmt.Errorf("%w: %s", litellm.ErrNoDatabase, "/Users/user_name/.config/litellm/config.yaml does not exist (set WT_LITELLM_DATABASE_URL)"))
+	out, errOut, err := execWTModel(t, h, "usage", "--json")
+	if exitcode.Of(err) != 1 || !exitcode.IsQuiet(err) || errOut != "" {
+		t.Errorf("err = %v (code %d, quiet %v), stderr %q, want a quiet exit 1", err, exitcode.Of(err), exitcode.IsQuiet(err), errOut)
+	}
+	var rep modelapi.UsageReport
+	if e := json.Unmarshal([]byte(out), &rep); e != nil {
+		t.Fatalf("stdout is not one document: %v\n%s", e, out)
+	}
+	if rep.UsageStatus != modelapi.UsageNotConfigured || rep.UsageReason != "" || len(rep.Aliases) == 0 || rep.Models == nil || len(rep.Models) != 0 {
+		t.Errorf("document = %+v, want not_configured, no reason, the chains and models []", rep)
+	}
+	if strings.Contains(out, "user_name") || strings.Contains(out, "usage_reason") {
+		t.Errorf("the host path reached the document:\n%s", out)
 	}
 }
 

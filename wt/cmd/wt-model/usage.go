@@ -5,14 +5,12 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/usagereport"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/usageview"
 	"github.com/spf13/cobra"
@@ -68,7 +66,14 @@ func usageCmd(h *host) *cobra.Command {
 			} else {
 				fmt.Fprint(out, usageview.Render(rep, h.stdoutWidth()))
 			}
-			problem := usageProblem(rep)
+			// The report carries no reason for not_configured (its text can
+			// name host paths); here on the host the query error is in hand,
+			// and it names the file it read and the fix.
+			detail := ""
+			if in.Err != nil {
+				detail = in.Err.Error()
+			}
+			problem := usageview.Problem(rep, detail)
 			if problem == nil {
 				return nil
 			}
@@ -78,17 +83,4 @@ func usageCmd(h *host) *cobra.Command {
 	cmd.Flags().StringVar(&sinceFlag, "since", "1h", "window to report: a duration or whole days, 1m to 90d (90m, 6h, 2d)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON document (docs/contracts/usage-report.sample.json)")
 	return cmd
-}
-
-// usageProblem is the one-line error a report whose usage was not read ends
-// with, or nil for an answered report.
-func usageProblem(rep modelapi.UsageReport) error {
-	switch rep.UsageStatus {
-	case modelapi.UsageStatusOK:
-		return nil
-	case modelapi.UsageNotConfigured:
-		return errors.New("usage not configured: no LiteLLM database is named — run 'wt-model litellm set --url URL --api-key KEY'")
-	default:
-		return fmt.Errorf("usage unavailable: %s", cli.VisibleID(rep.UsageReason))
-	}
 }
