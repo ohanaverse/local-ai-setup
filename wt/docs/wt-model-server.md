@@ -875,9 +875,12 @@ claude that no registry value set.
 `context_window` alone, so a cloud row that had its window only from the tiers
 file loses it when the server is updated: its catalog `context` disappears, and
 a client shows `-`, assumes claude's default window and prints a `wt: note:`.
-Before installing, find the affected rows in `wt model list --server --json`
-(`context` per row) or `wt-model alias list` (CONTEXT), and set each one with
-`wt-model model edit <id> --context-window N`.
+To avoid the gap, set `context_window` on each cloud row that has no registry
+window before installing (`wt-model model edit <id> --context-window N`); the
+update then changes nothing. After updating the server, a cloud row whose
+`context` has disappeared from `wt model list --server --json`, or an alias
+whose CONTEXT has turned to `-` in `wt-model alias list`, is an affected row:
+set it the same way.
 
 The catalog's `pricing` object is present exactly when some model is priced
 from OpenRouter; its `updated` is the RFC 3339 time of the newest price stamp
