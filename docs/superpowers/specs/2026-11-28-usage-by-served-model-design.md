@@ -214,13 +214,13 @@ claude-sonnet-5-5        alias/claude-sonnet   1450    1  277.9M    1.1M   $58.5
   code; delete `wt/docs/wt-stats.md`; rewrite `docs/guides/07-usage-and-spend.md`
   around `wt usage`; update `docs/guides/00-config-map.md`, `wt/CLAUDE.md`, root
   `CLAUDE.md` and `wt/docs/wt-session.md` references.
-- Also retire the `usage.jsonl` launch log (owner's decision, 2026-11-28, after
-  approval): stop writing it and delete code that only served it, once an
-  inventory confirms `wt stats` was its only reader. Anything else the
-  retirement leaves dead ("etc.") goes too, but only after the inventory shows
-  it has no other consumer.
-- **Keep** the survey code if the model picker still reads `survey.jsonl`,
-  `GET /control/v1/spend` and `spend.Query` (older clients' `wt stats` call it).
+- **Keep the `usage.jsonl` launch log** (owner decision, 2026-11-28, after the
+  recon found that the picker's 1D/7D/30D columns and `wt profile slots usage`
+  also read it; see Amendments). Delete only the code and docs that served
+  `wt stats` alone.
+- **Keep** the survey prompt code (disabled, kept to bring the survey back),
+  `GET /control/v1/spend`, `spend.Query` and `modelapi.SpendReport` (older
+  clients' `wt stats` call the endpoint).
 
 ## Decisions taken in the conversation
 
@@ -228,8 +228,7 @@ claude-sonnet-5-5        alias/claude-sonnet   1450    1  277.9M    1.1M   $58.5
   first among the aliases.
 - Variable windows; "within the past hour" is the motivating case.
 - Reachable from the host (`wt-model`) and from clients (`wt`).
-- Approach B, then C. Launch counts are a non-goal. PR 2 also retires the
-  `usage.jsonl` launch log and whatever else the inventory shows dead.
+- Approach B, then C. Launch counts are a non-goal. PR 2 keeps the launch log.
 
 ## Calls made by the designer (to be checked)
 
@@ -264,4 +263,32 @@ claude-sonnet-5-5        alias/claude-sonnet   1450    1  277.9M    1.1M   $58.5
 
 ## Open for the owner
 
-Nothing. (Whether to stop writing `usage.jsonl` was decided: yes, in PR 2.)
+Nothing.
+
+## Amendments after recon (2026-11-28)
+
+Settled while writing the plan; each was checked against the code.
+
+- `usage.jsonl` has three readers, not one: `wt stats`, the picker's launch-count
+  columns (`internal/tui/modelrows.go`) and `wt profile slots usage`, which the
+  `wt-manage-slot-profiles` skill uses. The owner chose to keep the log. PR 2
+  therefore deletes `usage.AllCounts`, `survey.ComboRow`/`AllAgentModelStats` and
+  the stats command, and rewords comments; the writer and the other readers stay.
+- Package boundaries (`internal/depcheck`): session binaries may not link
+  `litellm`, `spend`, `modelserver` and friends. So the renderer is its own
+  package (`internal/usageview`, imports only `modelapi` and `cli`), the join is
+  another (`internal/usagereport`, host side), and the match-key function lives
+  in `internal/provider` (`RouteModel`), which everything may import.
+- Empty `model_group` rows are dominated by `/v1/models` listing and auth
+  failures, not lost inference (52 of 74 in 30 days). Every `('', *)` group
+  collapses into one `(no model group)` row; `(none)` is only a served model of
+  `''` under a non-empty group. The footnote says what the row mostly is.
+- `usage.jsonl`-free fixture facts: `model_id` is useless as a key (subscription
+  rows log changing 64-hex ids); `startTime` is zone-less UTC; the table is 2 GB
+  but windows hit an index (30 days: 12 ms).
+- `Client.Spend` has no caller once `wt stats` is gone: PR 2 deletes it and its
+  tests; the server endpoint and `spend.Query` stay for older clients.
+- `since` is bounded to 1 minute to 90 days on both client and server.
+- Notes use `wt: note:` (style guide M4), not stats' bare `wt:`.
+- The CLI `--json` document is the wire `UsageReport` verbatim (it carries
+  `version`), so host and client print byte-identical JSON.
