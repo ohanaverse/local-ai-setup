@@ -368,12 +368,14 @@ negative is refused, and a hand-written value that is not a whole number reads
 as absent, it never fails the load). It is the only
 source of a model's window, local or cloud: an absent, `0` or malformed value
 is unknown, and `tiers.toml`'s `context` is never read for a window. A cloud
-row added by `wt-model cloud-sync` or `wt-model model add` has no window until
-you set one. The model server sends the window as the catalog row's `context`:
-the registry value when it is positive, else nothing (an alias row's is the
-smallest of its targets', withheld when any target has none). Claude Code reads it to declare
+row added by `wt-model cloud-sync`, or by `wt-model model add` without
+`--context-window`, has no window until you set one. The model server sends
+the window as the catalog row's `context`: the registry value when it is
+positive, else nothing (an alias row's is the smallest of its targets',
+withheld when any target has none). Claude Code reads it to declare
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` ([claude-wt.md](wt-agents/claude-wt.md#context-window-of-a-gateway-model)).
-Other agents do not use it yet.
+pi uses the same window for its `models.json` entries
+([pi-wt.md](wt-agents/pi-wt.md)); the other agents do not use it.
 
 ### `serve_args`: extra flags for an mtplx model
 

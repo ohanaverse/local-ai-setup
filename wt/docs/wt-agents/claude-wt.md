@@ -145,8 +145,8 @@ cloud models from models.dev, but for a cloud model whose host has no row of
 its own it is the largest among the model's rows (`context_basis =
 "largest_row"`), a window no host serves, and Claude Code would compact too
 late against one the provider rejects (#470). A cloud row that
-`wt-model cloud-sync` or `wt-model model add` registers has no window until
-you set one. A model with no window gets nothing from wt: give it a registry `context_window`
+`wt-model cloud-sync` registers, or `wt-model model add` registers without
+`--context-window`, has no window until you set one. A model with no window gets nothing from wt: give it a registry `context_window`
 (`wt-model model edit <id> --context-window N`), or set `CLAUDE_CODE_MAX_CONTEXT_TOKENS`
 yourself, in your shell or in a profile's `env`, to the window you serve.
 A single-model launch of such a gateway model prints one `wt: note:` naming it

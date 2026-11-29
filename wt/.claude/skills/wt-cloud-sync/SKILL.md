@@ -45,6 +45,10 @@ Full reference, for anything not covered here: `wt/docs/wt-cloud-sync.md`.
   the flow was asked for (`--only ollama` and the ollama flow's flags
   included). Report the line and go on; do not add a provider row to make a
   flow run unless the user asks for that.
+- **A sync never sets a context window.** A row it registers has no window
+  until the user sets one with `wt-model model edit <id> --context-window N`,
+  and a row that is removed and later listed again loses a hand-set window (it
+  is re-added without one). Tell the user when a plan adds rows.
 - **Real local models are never touched.** Only ollama cloud entries and
   `*:cloud` / `*-cloud` tags are in scope. An entry marked
   `location = "cloud"` whose tag is not a cloud tag is still removed from

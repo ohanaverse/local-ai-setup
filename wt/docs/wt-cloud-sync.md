@@ -28,6 +28,11 @@ Both run unless `--only` names one. They are independent: a flow that fails
 or is refused does not stop the other. Every output line says which flow it
 is about (`openrouter:`, `ollama:`); the route sync's lines are `routes:`.
 
+A sync never sets a context window. A row it registers has no window until
+you set one with `wt-model model edit <id> --context-window N`, and a row that
+is removed and later listed again loses a hand-set window (it is re-added
+without one).
+
 ### openrouter
 
 Fetches `https://openrouter.ai/api/v1/models` and re-prices the registry's

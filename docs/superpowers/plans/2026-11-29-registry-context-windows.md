@@ -56,7 +56,7 @@ Scratch directory: `S=<session scratchpad>/stage2-import` (create it). Run from 
 - [ ] **A6: After snapshot and comparison.** Capture the same three files as `after-*`; require the reduced `{id: context}` maps of the catalog and the alias list to be identical to the before maps (same ids, same values, same set of rows with no window), and every local row and the 8 skipped rows still without a window. A difference stops the plan.
 - [ ] **A7: Idempotence.** Rerun `import_plan.py`: the plan must be empty.
 
-Rollback: for each row of `plan.json`, `wt-model model edit <id> --context-window 0` restores the old state (the installed binary reads `tiers.toml` again).
+Rollback: for each row of the archived `~/tmp/stage2-context-import/plan-record.json` (plan.json was overwritten by the idempotence rerun), `wt-model model edit <id> --context-window 0` restores the old state (the installed binary reads `tiers.toml` again).
 
 ---
 
@@ -141,6 +141,7 @@ Rollback: for each row of `plan.json`, `wt-model model edit <id> --context-windo
 
 ## Part C: cutover and verification (controller, after the PR merges)
 
+- [ ] **C0:** On any other host that serves a registry, run the import (Part A) before its `make install` and before stage 3, since stage 3 removes the `tiers.toml` data it reads.
 - [ ] **C1:** From the primary checkout on `main` at the merge commit: `make install`, then restart serve (`launchctl bootout gui/$(id -u)/local.wt-model.serve`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wt-model.serve.plist`).
-- [ ] **C2:** Capture the after-deploy snapshot as in A1 and require the reduced `{id: context}` maps identical to the before snapshot of Part A.
+- [ ] **C2:** Capture the after-deploy snapshot as in A1 and require the reduced `{id: context}` maps identical to the before snapshot of Part A; compare with `MODELTIERS_OUT` unset as well (what serve reads).
 - [ ] **C3:** Note for the owner: a new cloud row now has no window until `wt-model model edit --context-window N`; the launch-time `wt: note:` names the command. The follow-ups (OpenRouter and ollama fills, the accuracy pass on `glm-5.2`, `glm-5.3-flash`, `qwen3.8-27b` and `minimax-m3`, shrink-guard coverage) are in the design doc.

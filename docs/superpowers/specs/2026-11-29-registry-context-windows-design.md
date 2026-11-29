@@ -1,6 +1,6 @@
 # Registry-only context windows (stage 2) — design
 
-Date: 2026-11-29. Status: draft for approval. Size: a small change (one PR plus a one-time registry import that runs before it). Part of the three-stage design in `2026-11-29-scoring-file-and-identity-catalog-design.md` (section 7); stage 1 (the identity catalog) is merged.
+Date: 2026-11-29. Status: approved by the owner 2026-11-29; implemented. Size: a small change (one PR plus a one-time registry import that runs before it). Part of the three-stage design in `2026-11-29-scoring-file-and-identity-catalog-design.md` (section 7); stage 1 (the identity catalog) is merged.
 
 ## Intent
 
