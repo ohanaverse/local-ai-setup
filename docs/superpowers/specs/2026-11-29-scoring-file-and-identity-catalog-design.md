@@ -237,3 +237,17 @@ Exact wire field names (within the `score_` prefix rule), the scores package's n
 9. Stage 3 is a PR stack with no production shim; install only after the whole stack merges.
 10. Stage-1 acceptance bar: no row scored today becomes `-`; evidence may cite a modeltiers resolution method and date; families are reviewed in the stage-1 PR diff.
 11. Builds share one identity (optional `build` note per catalog row); an identity with no `models_dev_key` is unscored; `models_dev_key` is unique.
+
+## Stage 1 outcome and carry-overs for stage 3 (2026-11-29, after the stage-1 final review)
+
+Settled while building stage 1 (the stage-1 code and fixtures are the record):
+- `models_dev_key` uniqueness is **case-insensitive**, the stored spelling is preserved (modeltiers compares keys in lower case). Stage 3 must compare keys the same way.
+- An overlay entry that disagrees with a shipped identity's family keeps the shipped family, warns, and still contributes its rows (the spec's "warning, shipped wins"); one bad overlay entry never costs the others.
+- The catalog `version` is the shipped file's only. Stage 3 stamps it into the scoring file as `catalog_version`; whether an overlay change should also change that stamp is open. A change to the shipped data must bump `version`.
+- The `identity list --json` and `identity suggest --json` documents carry their own `schema` constants, separate from the TOML file's.
+
+Carry-overs stage 3 must handle before it deletes the inventory half of modeltiers' `aliases.toml`:
+- Four `[[alias]]` inventory pairs with dated evidence are **not in the catalog**, because their rows are not registered today: `ollama/mistral-large-3:675b-cloud`, `ollama/nemotron-3.5-lightning:30b-mlx`, `ollama/ornith-1.5:35b`, and `mtplx/Youssofal/Qwen3.8-27B-MTPLX-Optimized-Quality-FP16` (a build of `qwen3.8-27b`). Seed them (identity, family and evidence), or the split loses that evidence.
+- The `[[ignore]]` inventory pairs of `aliases.toml` need the same decision (an identity with no `models_dev_key`, or left unmatched on purpose).
+- `openrouter/recursive/flint-v1.0:free` is deliberately unmatched in the shipped seed; the owner may add it with `wt-model identity add` once it is confirmed to be the same model as `flint`.
+- Known doc nit left from the stage-1 final review: `wt/docs/wt-model.md` says `identity list --json` and `identity suggest --json` also print notes on stderr; they carry them in `notes[]` only.
