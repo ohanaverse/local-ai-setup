@@ -460,10 +460,11 @@ func aliasApplyCmd(h *host, rec servestate.Store) *cobra.Command {
 			"written, and one that fails (a target that names no model, a redirect id, an\n" +
 			"id given twice) refuses the whole file. An alias whose targets already mean\n" +
 			"the same (the same models at the same orders and the same context_window, if\n" +
-			"the file gives one) is `no change` and is not rewritten. The rest are written in one registry write, and the LiteLLM routes\n" +
-			"are synced once afterwards; when the database cannot be reached the registry\n" +
-			"is still written, a warning says so, and `wt-model litellm sync` adds the\n" +
-			"rows later.\n\n" +
+			"the file gives one) is `no change` and is not rewritten. The rest are\n" +
+			"written in one registry write, and the LiteLLM routes are synced once\n" +
+			"afterwards; when the database cannot be reached the registry is still\n" +
+			"written, a warning says so, and `wt-model litellm sync` adds the rows\n" +
+			"later.\n\n" +
 			"When any alias's window would get smaller, or none where it was known, one\n" +
 			"question names each of them (client sessions already running keep the window\n" +
 			"they launched with); --accept-smaller-window answers yes. An alias left with a\n" +

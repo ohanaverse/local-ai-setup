@@ -158,10 +158,41 @@ func SetAlias(r AliasRequest) (changed bool, err error) {
 			return err
 		}
 		if r.ContextWindow != nil {
-			return d.SetAliasContextWindow(r.ID, *r.ContextWindow)
+			if err := d.SetAliasContextWindow(r.ID, *r.ContextWindow); err != nil {
+				return err
+			}
 		}
-		return nil
+		// A fault outside the targets survives their rewrite: the alias would
+		// stay frozen while the command reported it set.
+		after, _ := d.RefConfig().AliasByID(r.ID)
+		return stillMalformed(after, r, "set")
 	})
+}
+
+// stillMalformed is the refusal for an alias that is still malformed after
+// its targets (and window, when the request names one) were rewritten, since
+// the fault sits elsewhere in its table and the rewrite keeps it; nil for a
+// well-formed alias. verb is "set" or "apply" and words the remedy: a
+// malformed context_window is repaired by naming one (`--context-window N`,
+// or 0 to remove the key), any other fault by a hand edit or `alias rm`.
+func stillMalformed(after config.Alias, r AliasRequest, verb string) error {
+	if after.Malformed == "" {
+		return nil
+	}
+	again := "apply again"
+	if verb == "set" {
+		again = "set it again"
+	}
+	if r.ContextWindow == nil && strings.Contains(after.Malformed, "context_window must be") {
+		fix := "give the file's alias a context_window N, or run `wt-model alias set " + r.ID + " --target ID --context-window N`"
+		if verb == "set" {
+			fix = "pass `--context-window N`"
+		}
+		return fmt.Errorf("alias %q has a malformed context_window (%s), which a rewrite of its targets keeps: %s (0 removes the key), or run `wt-model alias rm %s` and %s; nothing was changed",
+			r.ID, after.Malformed, fix, r.ID, again)
+	}
+	return fmt.Errorf("alias %q is malformed outside its targets (%s), which %s does not rewrite: edit the alias in %s by hand, or run `wt-model alias rm %s` and %s; nothing was changed",
+		r.ID, after.Malformed, verb, config.RegistryPath(), r.ID, again)
 }
 
 // AliasTargetsEqual reports whether the registry in cfg already holds alias id
@@ -305,13 +336,8 @@ func applyAliasRequests(d *config.RegistryDoc, reqs []AliasRequest) ([]string, e
 			}
 		}
 		after, _ := d.RefConfig().AliasByID(r.ID)
-		if after.Malformed != "" {
-			if r.ContextWindow == nil && strings.Contains(after.Malformed, "context_window") {
-				return nil, fmt.Errorf("alias %q has a malformed context_window (%s), which a rewrite of its targets keeps: give the file's alias a context_window N, or run `wt-model alias set %s --target ID --context-window N` (0 removes the key), or run `wt-model alias rm %s` and apply again; nothing was changed",
-					r.ID, after.Malformed, r.ID, r.ID)
-			}
-			return nil, fmt.Errorf("alias %q is malformed outside its targets (%s), which apply does not rewrite: edit the alias in %s by hand, or run `wt-model alias rm %s` and apply again; nothing was changed",
-				r.ID, after.Malformed, config.RegistryPath(), r.ID)
+		if err := stillMalformed(after, r, "apply"); err != nil {
+			return nil, err
 		}
 		if !had || before.Malformed != "" || !slices.Equal(before.Targets, after.Targets) || before.ContextWindow != after.ContextWindow {
 			ids = append(ids, r.ID)

@@ -77,12 +77,45 @@ func TestAliasSetContextWindow(t *testing.T) {
 		t.Fatalf("0 left the key: %+v\n%s", a, mustRead(t, path))
 	}
 	before = mustRead(t, path)
-	_, _, err = execAlias(t, h, "alias", "set", "alias/a", "--target", "openrouter/small", "--context-window", "-3")
-	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "context window must be a whole number of tokens from 1; 0 clears it") {
-		t.Fatalf("negative: err %v (exit %d)", err, exitcode.Of(err))
+	// Negative, and above math.MaxInt32 (a window no reader would accept).
+	for _, v := range []string{"-3", "3000000000"} {
+		_, _, err = execAlias(t, h, "alias", "set", "alias/a", "--target", "openrouter/small", "--context-window", v)
+		if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "context window must be a whole number of tokens from 1; 0 clears it") {
+			t.Fatalf("--context-window %s: err %v (exit %d)", v, err, exitcode.Of(err))
+		}
 	}
 	if mustRead(t, path) != before {
 		t.Fatal("a refused value wrote the registry")
+	}
+}
+
+// TestAliasSetRefusesToLeaveAMalformedWindowFrozen pins the fix for a set over
+// a hand-written bad `context_window`: without --context-window the rewrite of
+// the targets keeps the bad key, so the alias would stay frozen while the
+// command printed `set alias` and exited 0. It is now a plain error (exit 1)
+// naming `--context-window N` (0 removes the key) as the repair, the registry
+// is unchanged, and the same set with the flag repairs the alias.
+func TestAliasSetRefusesToLeaveAMalformedWindowFrozen(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry+`
+[[aliases]]
+id = "alias/m"
+targets = [{ model = "openrouter/big" }]
+context_window = -5
+`)
+	before := mustRead(t, path)
+	out, _, err := execAlias(t, h, "alias", "set", "alias/m", "--target", "openrouter/big")
+	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "--context-window N") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err %v (exit %d) stdout %q, want a refusal naming --context-window N", err, exitcode.Of(err), out)
+	}
+	if strings.Contains(out, "set alias") || mustRead(t, path) != before {
+		t.Fatalf("a refused set printed %q or changed the registry", out)
+	}
+	out, _, err = execAlias(t, h, "alias", "set", "alias/m", "--target", "openrouter/big", "--context-window", "300000")
+	if err != nil || !strings.HasPrefix(out, "set alias: alias/m\n") {
+		t.Fatalf("repair: err %v stdout %q", err, out)
+	}
+	if a := registryAlias(t, "alias/m"); a.Malformed != "" || a.ContextWindow != 300000 {
+		t.Fatalf("not repaired: %+v", a)
 	}
 }
 

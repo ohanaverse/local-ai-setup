@@ -441,3 +441,25 @@ context_window = -5
 		t.Errorf("not repaired: %+v", a)
 	}
 }
+
+// TestSetAliasRefusesAFaultItCannotRewrite pins SetAlias's post-write check:
+// a fault outside the targets (an unknown key here) survives their rewrite,
+// so the set is refused in the writer's own words, naming the hand edit or the
+// remove command, and the file is unchanged, instead of reporting an alias
+// set that is still frozen.
+func TestSetAliasRefusesAFaultItCannotRewrite(t *testing.T) {
+	path := scratchRegistry(t, aliasRegistry+`
+[[aliases]]
+id = "alias/p"
+targets = [{ model = "openrouter/big" }]
+priority = 1
+`)
+	before := read(t, path)
+	_, err := SetAlias(AliasRequest{ID: "alias/p", Targets: targets("openrouter/big", 1)})
+	if err == nil || !strings.Contains(err.Error(), "malformed outside its targets") || !strings.Contains(err.Error(), "by hand") {
+		t.Fatalf("err = %v", err)
+	}
+	if read(t, path) != before {
+		t.Fatal("a refused set changed the registry")
+	}
+}
