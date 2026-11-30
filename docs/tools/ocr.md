@@ -40,11 +40,30 @@ ocr version                                        # open-code-review v1.14.5 (�
   <https://open-codereview.ai/docs/installation>). The package ships a
   postinstall that fetches a per-platform binary from the GitHub Release
   (`ocrConfig.urlPattern`), so a fresh install also pulls that binary.
-- **Agent skill instead of the CLI:** `npx skills add alibaba/open-code-review`
-  installs a skill that drives your agent to run the review with the agent's
-  own model (no OCR LLM config) — the "delegate" flow, useful when the review
-  should use a `wt`-launched agent's model rather than OCR's own provider.
-  That is a different integration from the standalone-CLI wiring in §2.
+- **Agent skills (optional):** two skills ship at `skills/` in the GitHub repo —
+  not in the npm package. `npx skills add alibaba/open-code-review` installs
+  interactively; the folders can also be copied into an agent's skill directory
+  by hand (both still require the `ocr` CLI and Git >= 2.41):
+  - `open-code-review` — *native* mode: drives `ocr review` correctly
+    (`--audience agent` output handling, synthesized `--background`, resume,
+    troubleshooting). What it adds beyond the CLI: **GitHub PR mode** — a bare
+    PR number via `scripts/review_pr.py` (fork-aware, snapshot worktree,
+    reviewed at the PR's exact SHAs, artifacts kept, consent-gated cleanup),
+    which the CLI itself lacks (see §4), and a verify-before-reporting step
+    that treats OCR's comments as claims for the host agent to check.
+  - `open-code-review-delegate` — *delegation* mode: the host coding agent
+    itself reviews, using its own model and auth; OCR stays LLM-free
+    (`ocr delegate preview`/`rule` emit the review spec, the skill's checklist
+    enforces coverage). Trade-off per upstream: OCR's native review agent,
+    positioning and reflection do not run in this mode.
+
+  On this machine the native skill is installed **for pi only**
+  (2026-11-30): `~/.pi/agent/skills/open-code-review/` copied from the repo
+  (`git clone --depth 1 --filter=blob:none --sparse` + `sparse-checkout set
+  skills/open-code-review`). pi discovers its own `<agent dir>/skills/`;
+  the shared `~/.agents/skills/` was deliberately not used so claude and codex
+  don't pick it up. claude/codex can get it later with the same copy or
+  `npx skills add`.
 
 ### Where OCR keeps its state
 
@@ -190,6 +209,10 @@ worktree exactly like a normal repo, since a worktree is a full git repo.
 
 ### Get the PR into your working copy
 
+The `open-code-review` agent skill (§1) covers PRs directly: its
+`scripts/review_pr.py` takes a bare PR number and runs the review in a snapshot
+worktree at the PR's exact revisions. Without the skill:
+
 ```bash
 gh pr checkout 123                          # GitHub CLI (installed at /opt/homebrew/bin/gh)
 # or without gh:
@@ -324,7 +347,7 @@ ocr --version
 |---|---|
 | `OCR_LLM_MODEL` env ignored | use `--model` or `ocr config set model` |
 | Aliases hop between models per run | pin a single route for reproducible reviews |
-| No PR-number flag | `gh pr checkout N` then `ocr review --from main` |
+| No PR-number flag | `gh pr checkout N` then `ocr review --from main` — or the `open-code-review` skill's PR mode (bare number, no checkout needed) |
 | `--from` implies `--to HEAD` | `ocr review --from main` is enough |
 | `--preview` = no LLM cost | always preview big/ambiguous ranges first |
 | `--analysis` only for commit/range | not workspace mode |
