@@ -80,7 +80,7 @@ func TestModelItemLineFormat(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tbl := buildTable(tableInput{models: tt.models, usage: store}, "")
+			tbl := buildTable(tableInput{rows: rowsOf(nil, tt.models), usage: store}, "")
 			if got, want := strings.Join(strings.Fields(tbl.header), " "), "FAMILY MODEL TIER LOC STATUS RUNNING COST CTX 1D 7D 30D"; got != want {
 				t.Errorf("header = %q, want %q", got, want)
 			}

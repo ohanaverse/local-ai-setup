@@ -382,8 +382,9 @@ func cleanAllStrings(in []string) []string {
 }
 
 // wireTableRows builds the table's rows from the server's catalog rows: the
-// price the server stated, priced at at (the catalog's own instant, which is
-// what time-priced rows were resolved at). The score is not copied: it is read
+// price the server stated, carried at at (the catalog's own instant, which is
+// what time-priced rows were resolved at, in the launcher's picker; the
+// picker's clock in the standalone pickers, buildRows). The score is not copied: it is read
 // from the row's (cleaned) wire row whenever it is needed (scoreOf). A zero at
 // is a row with no clock. Usage counts stay local and are set by the caller.
 func wireTableRows(rows []modelapi.Row, at time.Time) []tableRow {

@@ -341,7 +341,7 @@ func TestModelTableFilterMatchesHiddenColumns(t *testing.T) {
 // give the full table back when widened.
 func TestStandalonePickerDropsColumnsToo(t *testing.T) {
 	stubUsageStore(t)
-	pm := newPickModel(pickModels(), themes.Default)
+	pm := newPickModel(pickRows(), modelapi.ScoresInfo{}, themes.Default)
 	full := pm.list.Title
 
 	// 45 is the narrowest terminal that holds the header with FAMILY: 42

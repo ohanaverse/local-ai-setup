@@ -135,7 +135,7 @@ Full rules: [docs/internals/config-and-registry.md](docs/internals/config-and-re
 
 ## Local-model resolution
 
-Every model row wt shows or resolves is built by `localmodels.CatalogRows` from the caller's model list (the registry's models, already filtered by -T/-F where those apply; eligibility of the row for an agent is derived afterwards by `catalog.EligibleWire`, not by this input) plus one live `localmodels.Inventory` snapshot (no stored flag), or by `catalog.ModelRows` where no probe is read (the standalone picker); `internal/catalog` owns the `Row` and what a row does. A row's action is **launch** (cloud, or local and running), **start** (local ollama/omlx/omlx-6bit/mtplx/rec/sushi, not running or still loading) or **block**.
+Every model row wt shows or resolves is built by `localmodels.CatalogRows` from the caller's model list (the registry's models, already filtered by -T/-F where those apply; eligibility of the row for an agent is derived afterwards by `catalog.EligibleWire`, not by this input) plus one live `localmodels.Inventory` snapshot (no stored flag); a session's pickers, the standalone `wt start`/`wt smoke` ones included, show the model server's rows as sent (`catalog.FromWire`); `internal/catalog` owns the `Row` and what a row does. A row's action is **launch** (cloud, or local and running), **start** (local ollama/omlx/omlx-6bit/mtplx/rec/sushi, not running or still loading) or **block**.
 
 - **`config.Provider.Origin` is the one reading of a provider's address** (#348): the probes and the LiteLLM routes use it, and so must any new reader. A test never binds or dials the mtplx default port 8003.
 - **`localmodels.ServedIDs` is the one answer to "what is this server serving"** (#201).

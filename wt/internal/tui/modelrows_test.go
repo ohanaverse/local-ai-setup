@@ -46,11 +46,11 @@ func TestBuildRowsCountsAreAgentScoped(t *testing.T) {
 	_ = store.RecordFor("codex", "openrouter/cheap")
 	models := []config.Model{{ID: "openrouter/cheap", ProviderID: "openrouter"}}
 
-	byAgent := buildRows(tableInput{cfg: cfg, agent: "claude", models: models, usage: store})
+	byAgent := buildRows(tableInput{agent: "claude", rows: rowsOf(cfg, models), usage: store})
 	if byAgent[0].counts.ThirtyDay != 1 {
 		t.Errorf("claude pair 30d = %d, want 1", byAgent[0].counts.ThirtyDay)
 	}
-	noAgent := buildRows(tableInput{cfg: cfg, models: models, usage: store})
+	noAgent := buildRows(tableInput{rows: rowsOf(cfg, models), usage: store})
 	if noAgent[0].counts.ThirtyDay != 2 {
 		t.Errorf("model-level 30d = %d, want 2", noAgent[0].counts.ThirtyDay)
 	}
@@ -390,20 +390,17 @@ func TestSortRowsStable(t *testing.T) {
 	assertOrder(t, x, strings.Join(rowIDs(y), ","))
 }
 
-// timedRows are two cloud rows for the price tests: "timed" has a dear flat
-// price (3.96 out) and a row that halves it at weekends, and "steady" costs
-// 3 out all week. On a weekday steady is the cheaper one; at a weekend timed
-// is.
-func timedRows(at time.Time) []tableRow {
-	weekend := config.TimePrice{Label: "openrouter", Timezone: "UTC",
-		InputPricePerMillion: f64(0.66), CachePricePerMillion: f64(0.022), OutputPricePerMillion: f64(1.98),
-		Windows: []config.CostWindow{{Days: []string{"sat", "sun"}, Start: "00:00", End: "24:00"}}}
-	return []tableRow{
-		tableRow{Row: catalog.Row{Location: config.LocationCloud, Model: config.Model{ID: "timed", Cost: config.ModelCost{
-			InputPricePerMillion: f64(1.32), CachePricePerMillion: f64(0.044), OutputPricePerMillion: f64(3.96), TimePrices: []config.TimePrice{weekend}}}}}.pricedAt(at),
-		tableRow{Row: catalog.Row{Location: config.LocationCloud, Model: config.Model{ID: "steady", Cost: config.ModelCost{
-			InputPricePerMillion: f64(1), OutputPricePerMillion: f64(3)}}}}.pricedAt(at),
-	}
+// timedRows are two cloud rows for the price tests, as the model server
+// states them at the weekend: "timed" is priced by time of day and its cheap
+// weekend price (1.98 out) is in force; "steady" costs 3 out all week.
+func timedRows() []modelapi.Row {
+	timed := modelapi.Row{ID: "openrouter/timed", ProviderID: "openrouter", ModelName: "timed", Location: "cloud",
+		State: modelapi.StateRunning, Action: modelapi.ActionLaunch,
+		Price: &modelapi.Price{Input: f64(0.66), Cache: f64(0.022), Output: f64(1.98), TimePriced: true}}
+	steady := modelapi.Row{ID: "openrouter/steady", ProviderID: "openrouter", ModelName: "steady", Location: "cloud",
+		State: modelapi.StateRunning, Action: modelapi.ActionLaunch,
+		Price: &modelapi.Price{Input: f64(1), Output: f64(3)}}
+	return []modelapi.Row{timed, steady}
 }
 
 var (
@@ -412,57 +409,47 @@ var (
 )
 
 // TestPriceInForceForTimedModels pins that a model priced by time of day
-// resolves to the price in force when the table was built (tableRow.price),
-// not its flat price: the COST column and the mode line read it. A row with
-// no clock (one built by hand) is priced flat. Sorting no longer reads the
-// price, and so must not reorder these rows whatever the clock.
+// shows the price the model server stated in its row (the server resolved
+// the price in force at its clock; the picker resolves none): the COST cell
+// ends in "~" and the row reads as time-priced, while a one-price row has no
+// mark. A row with no clock (one built by hand) is priced flat from its
+// model, which catalog.ToModel gave the wire price, and so carries no mark.
+// Sorting does not read the price, so it must not reorder these rows.
 func TestPriceInForceForTimedModels(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		at        time.Time
-		timedOut  float64
-		timedLate bool
-	}{
-		{"a weekday: the flat price is in force", pickerMonday, 3.96, false},
-		{"a weekend: the cheap row is in force", pickerSaturday, 1.98, true},
-		{"no clock: the flat price", time.Time{}, 3.96, false},
-	} {
-		rows := timedRows(c.at)
-		p := rows[0].price()
-		if p.Output == nil || *p.Output != c.timedOut {
-			t.Errorf("%s: timed output price = %v, want %v", c.name, p.Output, c.timedOut)
-		}
-		if got := rows[1].price(); got.Output == nil || *got.Output != 3 {
-			t.Errorf("%s: steady output price = %v, want 3", c.name, got.Output)
-		}
-		sortRows(rows)
-		assertOrder(t, rows, "steady,timed") // unscored, so by id
+	rows := buildRows(tableInput{rows: timedRows(), now: pickerSaturday})
+	timed, steady := rows[0], rows[1]
+	if p := timed.price(); p.Output == nil || *p.Output != 1.98 || p.Input == nil || *p.Input != 0.66 {
+		t.Errorf("timed: price = %+v, want the stated 0.66 in, 1.98 out", p)
 	}
-	// A model whose flat price is missing and whose row supplies one has cost
-	// data while the row is in force, and none outside it.
-	rowsOnly := func(at time.Time) []tableRow {
-		rows := timedRows(at)
-		rows[0].Model.Cost.InputPricePerMillion, rows[0].Model.Cost.CachePricePerMillion, rows[0].Model.Cost.OutputPricePerMillion = nil, nil, nil
-		rows[0] = rows[0].pricedAt(at)
-		return rows
+	if !timed.timePriced() {
+		t.Error("timed: timePriced() = false, want true (the server said the price varies)")
 	}
-	if p := rowsOnly(pickerSaturday)[0].price(); p.Output == nil || *p.Output != 1.98 || p.Input == nil || *p.Input != 0.66 {
-		t.Errorf("rows only, at the weekend: price = %+v, want the row's prices", p)
+	if got := costCell(timed); !strings.HasSuffix(got, "~") {
+		t.Errorf("timed: COST cell = %q, want it to end in ~", got)
 	}
-	if p := rowsOnly(pickerMonday)[0].price(); p.Input != nil || p.Cache != nil || p.Output != nil {
-		t.Errorf("rows only, on a weekday: price = %+v, want no price", p)
+	if got := steady.price(); got.Output == nil || *got.Output != 3 || steady.timePriced() {
+		t.Errorf("steady: price = %+v, timePriced %v; want 3 out, unmarked", got, steady.timePriced())
+	}
+	if got := costCell(steady); strings.HasSuffix(strings.TrimSpace(got), "~") {
+		t.Errorf("steady: COST cell = %q, want no mark", got)
+	}
+	sortRows(rows)
+	assertOrder(t, rows, "openrouter/steady,openrouter/timed") // unscored, so by id
+
+	noClock := tableRow{Row: catalog.FromWire(timedRows()[0])}
+	if p := noClock.price(); p.Output == nil || *p.Output != 1.98 || noClock.timePriced() {
+		t.Errorf("no clock: price = %+v, timePriced %v; want the model's flat 1.98 out, unmarked", p, noClock.timePriced())
 	}
 }
 
 // TestBuildRowsReadsThePickersClock pins where the instant comes from: the
 // table is given one (tableInput.now), and one left out is the picker's own
-// clock, read once for the whole table. Every row is priced at that one
-// instant, so two rows of a table are never priced on two sides of a window
-// boundary.
+// clock, read once for the whole table. Every row carries that one instant,
+// so the rows of one table never disagree about when they were priced.
 func TestBuildRowsReadsThePickersClock(t *testing.T) {
 	cfg := rowsTestCfg()
 	models := []config.Model{{ID: "openrouter/a", ProviderID: "openrouter"}, {ID: "openrouter/b", ProviderID: "openrouter"}}
-	rows := buildRows(tableInput{cfg: cfg, models: models, now: pickerSaturday})
+	rows := buildRows(tableInput{rows: rowsOf(cfg, models), now: pickerSaturday})
 	if len(rows) != 2 || !rows[0].at.Equal(pickerSaturday) || !rows[1].at.Equal(pickerSaturday) {
 		t.Fatalf("rows built with a clock: %d rows, at %v", len(rows), rows)
 	}
@@ -470,48 +457,27 @@ func TestBuildRowsReadsThePickersClock(t *testing.T) {
 	old := pickerNow
 	pickerNow = func() time.Time { calls++; return pickerMonday }
 	t.Cleanup(func() { pickerNow = old })
-	rows = buildRows(tableInput{cfg: cfg, models: models})
+	rows = buildRows(tableInput{rows: rowsOf(cfg, models)})
 	if calls != 1 || !rows[0].at.Equal(pickerMonday) || !rows[1].at.Equal(pickerMonday) {
 		t.Errorf("rows built without a clock: the picker's clock was read %d time(s), rows at %v and %v; want one reading for both", calls, rows[0].at, rows[1].at)
 	}
 }
 
-// TestBuildRowsPricesEachRowOnce pins that a table's rows are priced when
-// the table is built and not again: the sort, the COST cell, the mode line's
-// price and the "~" mark all read what buildRows resolved. Resolving a price
-// checks its rows against the registry's rules and reads their timezones,
-// and the sort asks for two prices per comparison, so a picker that resolved
-// on every question did that work hundreds of times on the goroutine that
-// handles keys, where one that resolves per row does it once per model. The
-// test changes a row behind the built table's back, which nothing in wt
-// does, only to see whether the row is read a second time.
-func TestBuildRowsPricesEachRowOnce(t *testing.T) {
-	weekend := config.TimePrice{Label: "openrouter", Timezone: "UTC",
-		InputPricePerMillion: f64(0.66), CachePricePerMillion: f64(0.022), OutputPricePerMillion: f64(1.98),
-		Windows: []config.CostWindow{{Days: []string{"sat", "sun"}, Start: "00:00", End: "24:00"}}}
-	models := []config.Model{{ID: "openrouter/a", ProviderID: "openrouter", Cost: config.ModelCost{
-		InputPricePerMillion: f64(1.32), CachePricePerMillion: f64(0.044), OutputPricePerMillion: f64(3.96),
-		TimePrices: []config.TimePrice{weekend}}}}
-	rows := buildRows(tableInput{cfg: rowsTestCfg(), models: models, now: pickerSaturday})
-	if len(rows) != 1 {
-		t.Fatalf("%d rows, want 1", len(rows))
+// TestBuildRowsSortByWireScore pins that the standalone picker's rows sort by
+// the score the model server sent in each row (score_sort), as the
+// launcher's do: the scored rows first by the raw number (openrouter/a at
+// 44.3), an unrated row that has a score (openrouter/b at 9.3) after it, and
+// the rows the scorer did not score last, by id. Before the pickers took wire
+// rows they had no score to sort by.
+func TestBuildRowsSortByWireScore(t *testing.T) {
+	scoreFixture(t)
+	models := []config.Model{
+		{ID: "openrouter/zzz", ProviderID: "openrouter", ModelName: "zzz"},
+		{ID: "openrouter/b", ProviderID: "openrouter", ModelName: "b"},
+		{ID: "openrouter/a", ProviderID: "openrouter", ModelName: "a"},
+		{ID: "ollama/q", ProviderID: "ollama", ModelName: "q"},
 	}
-	check := func(when string) {
-		t.Helper()
-		r := rows[0]
-		if p := r.price(); p.Output == nil || *p.Output != 1.98 || p.Input == nil || *p.Input != 0.66 {
-			t.Errorf("%s: price = %+v, want the weekend row's 0.66 in, 1.98 out", when, p)
-		}
-		if got, want := costCell(r), " 0.6600  0.0220  1.9800~"; got != want {
-			t.Errorf("%s: COST cell = %q, want %q", when, got, want)
-		}
-		if got, want := costNote(r), "cost~ 0.66/0.022/1.98"; got != want {
-			t.Errorf("%s: mode-line price = %q, want %q", when, got, want)
-		}
-	}
-	check("as built")
-	// The row now names no zone, so resolving it again would pass it over:
-	// the flat price, and no mark.
-	rows[0].Model.Cost.TimePrices[0].Timezone = "Nowhere/None"
-	check("after the row changed under the table")
+	rows := buildRows(tableInput{rows: rowsOf(nil, models)})
+	sortRows(rows)
+	assertOrder(t, rows, "openrouter/a,openrouter/b,ollama/q,openrouter/zzz")
 }

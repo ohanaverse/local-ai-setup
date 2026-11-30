@@ -26,10 +26,10 @@ type tableRow struct {
 	// with no clock (one a test built by hand), which is priced flat.
 	at time.Time
 	// in and timed are the row's price in force at that instant and whether
-	// its model's price depends on the time, resolved once when the row was
-	// given its clock (pricedAt). Resolving checks each cost.time_prices row
-	// against the registry's rules and reads its timezone, so nothing that
-	// draws the table resolves again. Neither is set for a row with no clock.
+	// its model's price depends on the time, as the model server stated them
+	// in the row's wire price (wireTableRows): the server resolved the price
+	// at its own clock, so nothing in the picker resolves one. Neither is set
+	// for a row with no clock.
 	in    config.PriceInForce
 	timed bool
 	// slotTiers is a slot-profile row's: each slot's model's score as the
@@ -55,22 +55,9 @@ func (r tableRow) costModel() config.Model {
 	return r.Profile.Models[r.Profile.Check.RestSlot()]
 }
 
-// pricedAt is the row with its clock set to at and its price resolved for
-// that instant: the model's flat prices, or those of the cost.time_prices
-// row whose window holds it (config.ModelCost.PriceAt). The zero time gives
-// a row with no clock. This is the one place a table's row is priced.
-func (r tableRow) pricedAt(at time.Time) tableRow {
-	r.at, r.in, r.timed = at, config.PriceInForce{}, false
-	if !at.IsZero() {
-		cost := r.costModel().Cost
-		r.in, r.timed = cost.PriceAt(at), cost.TimePriced()
-	}
-	return r
-}
-
 // price is the row's three prices in force at the instant its table was
-// built, as pricedAt resolved them. It is what the COST column shows. A row
-// with no clock has its model's flat prices.
+// built, as the model server stated them (wireTableRows). It is what the
+// COST column shows. A row with no clock has its model's flat prices.
 func (r tableRow) price() config.PriceInForce {
 	if r.at.IsZero() {
 		return r.costModel().Cost.Flat()
@@ -79,8 +66,8 @@ func (r tableRow) price() config.PriceInForce {
 }
 
 // timePriced reports whether the row's price depends on the time (its model
-// has a cost.time_prices row that is applied), as pricedAt found it. It is
-// what marks the row's price with "~". A row with no clock asks its model.
+// has a cost.time_prices row), as the model server stated it. It is what
+// marks the row's price with "~". A row with no clock asks its model.
 func (r tableRow) timePriced() bool {
 	if r.at.IsZero() {
 		return r.costModel().Cost.TimePriced()
@@ -88,38 +75,32 @@ func (r tableRow) timePriced() bool {
 	return r.timed
 }
 
-// tableInput gathers everything buildRows needs. models is the list the
-// standalone picker shows (the model server's rows as config.Models, each
-// carrying its Location). cfg is nil there; a test may pass one so rows
-// resolve their location from its providers.
+// tableInput gathers everything buildRows needs. rows are the model
+// server's catalog rows the standalone picker shows, as the server stated
+// them (state, action, price and score included).
 type tableInput struct {
-	cfg    *config.Config
-	agent  string
-	models []config.Model
-	usage  usage.Store
+	agent string
+	rows  []modelapi.Row
+	usage usage.Store
 	// now is the instant the rows are priced at. The zero time means the
 	// picker's clock (pickerNow), which is what both pickers leave it at.
 	now time.Time
 }
 
-// buildRows builds the shared catalog rows and decorates them with the
-// picker's per-agent usage counts. The picker reads no inventory (its models
-// come from the model server's catalog), so each row is catalog.ModelRow: the
-// same location and Unmapped rules localmodels.CatalogRows starts from, and
-// the same verdicts `wt smoke` and the non-TUI launch path reach.
+// buildRows builds the table's rows from the model server's rows
+// (wireTableRows: what each row does, its price and its score are the
+// server's) and decorates them with the picker's usage counts, per agent
+// when one is chosen, per model otherwise (wt smoke, wt start).
 func buildRows(in tableInput) []tableRow {
-	rows := catalog.ModelRows(in.cfg, in.models)
-	// One reading of the clock for the whole table: the rows are priced at
-	// one instant, so two rows never show the prices of two sides of a window
-	// boundary and the COST cells agree.
+	// One reading of the clock for the whole table: every row carries the
+	// same instant, so the COST cells agree.
 	now := in.now
 	if now.IsZero() {
 		now = pickerNow()
 	}
-	out := make([]tableRow, len(rows))
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		out[i] = tableRow{Row: r}.pricedAt(now)
+	out := wireTableRows(in.rows, now)
+	ids := make([]string, len(out))
+	for i, r := range out {
 		ids[i] = r.Model.ID
 	}
 	var counts map[string]usage.UsageCounts
@@ -130,9 +111,6 @@ func buildRows(in tableInput) []tableRow {
 			counts = in.usage.Counts(ids)
 		}
 	}
-	// The rows carry no wire row, so no score: a score is read from the
-	// model server's wire fields only (scoreOf), and every TIER cell here is
-	// "-".
 	for i := range out {
 		out[i].counts = counts[out[i].Model.ID]
 	}
