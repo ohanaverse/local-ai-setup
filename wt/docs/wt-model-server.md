@@ -219,7 +219,8 @@ reader resolves it — the key is never printed, only masked.
   written, so under launchd it reads as no scores file). The environment
   variable `WT_SCORES_FILE` overrides it, and with neither set the file is
   `$XDG_CONFIG_HOME/local-ai/scores.toml`, else
-  `/Users/user_name/.config/local-ai/scores.toml`. A value that is not a
+  `/Users/user_name/.config/local-ai/scores.toml` (the file's format:
+  [wt-scores.md](wt-scores.md)). A value that is not a
   string, or is blank, is ignored with one warning naming the key and the
   type (never the value) and the default file is used. `litellm set` and
   `wt-model gateway` keep the table as written; an older `wt-model litellm
