@@ -23,7 +23,6 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modeljobs"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/scores"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/spend"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 )
 
 // StopBatcher finishes one model's stop (lifecycle.StopBatch's Stop).
@@ -41,7 +40,6 @@ type Deps struct {
 	// config when the file cannot be read.
 	Config       func() *config.Config
 	Inventory    func(*config.Config) localmodels.Snapshot
-	Tiers        func() tiers.Index
 	Now          func() time.Time
 	Start        func(context.Context, *config.Config, lifecycle.Target, lifecycle.Options) error
 	Settle       func(context.Context, io.Writer, *config.Config, lifecycle.Target) error
@@ -122,7 +120,6 @@ func DefaultDeps(cfg *config.Config, reload func() (*config.Config, error), upst
 	return Deps{
 		Config:    reloadingConfig(cfg, reload),
 		Inventory: localmodels.Inventory,
-		Tiers:     tiers.Load,
 		Now:       time.Now,
 		Start:     lifecycle.Start,
 		Settle:    lifecycle.SettleStart,
