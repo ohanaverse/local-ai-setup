@@ -112,10 +112,10 @@ func costCell(r tableRow) string {
 
 // windowOf is a row's context window in tokens, 0 when unknown: a model's
 // HostContext, and for a slot-profile row the smallest over its slot models
-// (ProfileRow.Window, "-" when any slot's is unknown).
+// (ProfileRow.ModelsWindow, "-" when any slot's is unknown).
 func windowOf(r tableRow) int {
 	if r.Profile != nil {
-		return r.Profile.Window()
+		return r.Profile.ModelsWindow().Tokens
 	}
 	return r.Model.HostContext
 }

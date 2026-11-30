@@ -5,6 +5,7 @@ import (
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/windows"
 )
 
 // wireAction maps the server's action to an Action. The wire is honoured as
@@ -38,9 +39,11 @@ func ToModel(r modelapi.Row) config.Model {
 	// none). Never a scorer's file. The server decides; claude's window rules
 	// read it (#626).
 	m.HostContext = r.Context
-	if r.Context <= 0 && r.Kind == modelapi.KindAlias {
+	m.HostContextSource = r.ContextSource
+	if r.Kind == modelapi.KindAlias {
 		for _, t := range r.Targets {
-			if t.Context <= 0 {
+			if (r.Context <= 0 && t.Context <= 0) ||
+				(r.ContextSource == string(windows.SourceDefault) && t.Context == r.Context && t.ContextSource == string(windows.SourceDefault)) {
 				m.WindowLimiter = t.ID
 				break
 			}
