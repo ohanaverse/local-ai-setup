@@ -79,6 +79,10 @@ the `local-ai` config directory (`$XDG_CONFIG_HOME/local-ai/scores.toml`, else
 `/Users/user_name/.config/local-ai/scores.toml`). `[scoring]` is read on every
 run, so an edit shows on the next listing; a `[scoring]` value that is not a
 string, or is blank, is one `scores:` warning line and the default file is used.
+A relative `[scoring] file` is opened as written: `wt-model model list`
+resolves it from its own working directory, while `wt-model serve` under
+launchd resolves it from the LaunchAgent's, finds no file there and serves no
+scores. Write an absolute path (or `~/...`).
 
 A row whose `fetch` or `draft` is malformed in the registry — the value is not
 a table, or its `repo` or `local_path` is not a string — is still listed, and
@@ -147,7 +151,7 @@ list` (exit 1).
 | `MODEL` | the model id |
 | `STATE` | `running`, `loading`, `stopped`, `blocked` or `unknown` (the full state words; the registry listing's `run`/`load` are its own) |
 | `LOC` | `local` or `cloud` |
-| `TIER` | the advisory tier, `-` when the model has none |
+| `TIER` | the scorer's `score_label`, else its `score_display` when it wrote no label, `-` when the model has no score |
 | `CLIENT SESSIONS` | how many client sessions have registered the model |
 
 A blocked row's reason is not in the table; `--json` has it.
@@ -157,7 +161,9 @@ document (`registry`, `models`, `providers`; `docs/contracts/model-list.sample.j
 is what modeltiers reads and is unchanged. `--server --json` prints the
 session's catalog view, `{"version": 1, "schema": N, "generated": "…",
 "providers": {…}, "rows": […]}`, where each row is the server's own row (state,
-action, `block_reason`, tier, price, client session count);
+action, `block_reason`, identity and `score_*` fields, price, client session
+count) plus the catalog's `scores` status (`scorer`, `generated_at`, `problem`;
+never the file's path);
 `docs/contracts/model-list.server.sample.json` is its fixture. When the
 command fails it prints `{"version": 1, "error": {"message": "…", "code":
 "…"}}` on stdout instead, writes nothing to stderr and exits 1.
@@ -381,7 +387,7 @@ syncs nothing.
 negative is refused, and a hand-written value that is not a whole number reads
 as absent, it never fails the load). It is the only
 source of a model's window, local or cloud: an absent, `0` or malformed value
-is unknown, and `tiers.toml`'s `context` is never read for a window. A cloud
+is unknown, and no scorer's file is read for a window. A cloud
 row added by `wt-model cloud-sync`, or by `wt-model model add` without
 `--context-window`, has no window until you set one. The model server sends
 the window as the catalog row's `context`: the registry value when it is
@@ -677,9 +683,9 @@ unless `--force-in-use`, which also removes redirects in use); a plain
 add nor remove them). Run `make install` and restart the serve LaunchAgent
 before the first `alias set`; edit the plist if its program changed, then
 `launchctl bootout` and `bootstrap` it: a `kickstart` alone keeps the old
-loaded definition. Update the server before the clients: an older server sends
-a row's `context` from the tiers file as well as the registry, so a newer
-client against it may declare a window the registry never set.
+loaded definition. Install the server and the clients together: a client
+refuses a server whose wire schema differs from its own, in either direction
+(`wt/CHANGELOG.md`, the scores cutover moved it to 3).
 
 An alias with no live target has no rows: LiteLLM answers its unknown-model
 error. The warning `alias/<x> has no live target` is said once, by the write

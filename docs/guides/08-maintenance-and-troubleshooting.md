@@ -613,7 +613,7 @@ The commands it runs, which you can also run yourself:
 
 ```bash
 wt profile slots usage                       # launches per profile over 1/7/30 days, last launch, comment
-wt profile slots candidates [--near <model-id>]   # registry models ranked by tier score and price
+wt profile slots candidates [--near <model-id>]   # registry models ranked by score and price
 wt profile slots set <name> --slot <slot>=<model-id>
 wt profile slots rm <name>
 wt smoke                                     # prove a changed profile's models answer
