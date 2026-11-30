@@ -72,7 +72,7 @@ func (s *Server) candidates(w http.ResponseWriter, r *http.Request) {
 }
 
 // wireCandidate is c on the wire; the scorer's label and display are clamped
-// like every score string the host sends, and the old tier field stays empty.
+// like every score string the host sends.
 func wireCandidate(c candidates.Candidate) modelapi.Candidate {
 	wc := modelapi.Candidate{
 		ID: c.ID, Provider: c.Provider, Location: c.Location, Confidence: c.Confidence,

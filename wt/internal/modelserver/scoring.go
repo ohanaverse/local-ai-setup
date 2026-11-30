@@ -25,12 +25,32 @@ type Scoring struct {
 // without a restart. The scores file goes through scores.Load's stat-keyed
 // cache; the catalog is parsed afresh each time (measured under 3 ms a call,
 // see BenchmarkDefaultScoring). It never fails: what is wrong is the
-// Result's Info.Problem and Notes, and the catalog's notes.
+// Result's Info.Problem and Notes, and the catalog's notes. A [scoring] file
+// setting the home config refuses (a wrong type, blank, or a config.toml that
+// does not parse) falls back to the default scores file, and a session is told
+// so through Info.Problem; the setting's own warning names the host's config
+// path, so only this fixed, path-free sentence goes on the wire.
 func defaultScoring() Scoring {
 	l := identity.Load(identity.DefaultOverlayPath())
-	res := scores.Load(scores.Path(config.ScoringFile()), &l.Catalog)
+	sh, warns, err := config.ScoringSettings()
+	ignored := err != nil || len(warns) != 0
+	if ignored {
+		sh = config.ScoringHome{}
+	}
+	res := scores.Load(scores.Path(sh.File), &l.Catalog)
+	if ignored {
+		if res.Info.Problem == "" {
+			res.Info.Problem = problemScoringSetting
+		} else {
+			res.Info.Problem += "; " + problemScoringSetting
+		}
+	}
 	return Scoring{Result: res, Catalog: &l.Catalog, Join: scores.NewJoiner(&l.Catalog, res.Index)}
 }
+
+// problemScoringSetting is what a session reads when the host's [scoring] file
+// setting was refused. It carries no path or value from the host's config.
+const problemScoringSetting = "the host's [scoring] file setting is unusable (see wt-model model list); the default scores file is used"
 
 // scoring is this request's read through Deps.Scoring; the zero Scoring (no
 // scores, a nil Joiner) when the seam is unset.

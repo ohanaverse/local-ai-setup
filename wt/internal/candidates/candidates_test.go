@@ -122,6 +122,23 @@ func TestRankFlagsUnknownToolCall(t *testing.T) {
 	}
 }
 
+// TestRankDashEntryCarriesNoConfidence checks that a listed-but-unscored "-"
+// entry gives no confidence and so no low-confidence flag: the flag belongs to
+// a displayed score, as on the model list.
+func TestRankDashEntryCarriesNoConfidence(t *testing.T) {
+	e := scorestest.Dash()
+	e.Confidence = "low"
+	got := Rank([]config.Model{model("p", "m", nil)}, rowsOf(t, row("p/m", e)), Query{})
+	if len(got) != 1 || got[0].Confidence != "" || got[0].ScoreDisplay != "" {
+		t.Fatalf("got %+v", got)
+	}
+	for _, f := range got[0].Flags {
+		if f == "low-confidence" {
+			t.Errorf("flags %v hold low-confidence on a dash entry", got[0].Flags)
+		}
+	}
+}
+
 // TestRankMissingScoresLeavesAllUnratedWithFlag checks the no-scores path (a
 // nil Joiner): every real model is still listed, flagged unrated, with
 // profile/ and claude/ pseudo-ids and embeddings with no entry skipped — a
