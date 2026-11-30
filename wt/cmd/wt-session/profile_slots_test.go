@@ -578,18 +578,25 @@ func TestProfileShowWindowLine(t *testing.T) {
 		modelapi.Row{ID: "openrouter/d", GatewayID: "openrouter/d", ProviderID: "openrouter", ModelName: "d", Location: "cloud", Context: 262144, ContextSource: "default",
 			Tags: []string{"code"}, Registered: true, State: modelapi.StateRunning, Action: modelapi.ActionLaunch, Order: 1},
 		modelapi.Row{ID: "openrouter/s", GatewayID: "openrouter/s", ProviderID: "openrouter", ModelName: "s", Location: "cloud", Context: 1000000, ContextSource: "set",
-			Tags: []string{"code"}, Registered: true, State: modelapi.StateRunning, Action: modelapi.ActionLaunch, Order: 2})
+			Tags: []string{"code"}, Registered: true, State: modelapi.StateRunning, Action: modelapi.ActionLaunch, Order: 2},
+		modelapi.Row{ID: "openrouter/n", GatewayID: "openrouter/n", ProviderID: "openrouter", ModelName: "n", Location: "cloud",
+			Tags: []string{"code"}, Registered: true, State: modelapi.StateRunning, Action: modelapi.ActionLaunch, Order: 3})
 	f.Token = "sk-test-1234"
 	for _, tc := range []struct {
-		name string
-		ctx  int
-		want string
+		name  string
+		ctx   int
+		slots map[string]string
+		want  string
 	}{
-		{"default", 0, "context: 262k* (a slot model has no stated window; default)\n"},
-		{"key wins", 90000, "context: 90k (set by the profile context key; the slot models allow 262k*)\n"},
+		{"default", 0, map[string]string{"sonnet": "openrouter/s", "haiku": "openrouter/d"}, "context: 262k* (a slot model has no stated window; default)\n"},
+		// A slot with no window at all does not withdraw the declaration, and
+		// the declared value still rests on the default beside it: the line
+		// says so though the slots' smallest (ModelsWindow) is none.
+		{"default beside unknown", 0, map[string]string{"sonnet": "openrouter/s", "haiku": "openrouter/d", "opus": "openrouter/n"}, "context: 262k* (a slot model has no stated window; default)\n"},
+		{"key wins", 90000, map[string]string{"sonnet": "openrouter/s", "haiku": "openrouter/d"}, "context: 90k (set by the profile context key; the slot models allow 262k*)\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := slotFixtureCheck(0, tc.name, "sonnet", map[string]string{"sonnet": "openrouter/s", "haiku": "openrouter/d"})
+			c := slotFixtureCheck(0, tc.name, "sonnet", tc.slots)
 			c.Profile.Context = tc.ctx
 			a := pointAtFake(t, f, "")
 			a.profiles = profiles.Store{Enabled: true}
