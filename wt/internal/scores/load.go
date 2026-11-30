@@ -72,7 +72,7 @@ func (l *loader) load(path string, cat *identity.Catalog) Result {
 	defer l.mu.Unlock()
 
 	fail := func(problem string) Result {
-		return Result{Info: Info{Problem: problem, StaleSources: []string{}}, Path: path}
+		return Result{Info: Info{Problem: problem, StaleSources: []string{}}, Path: path, Notes: []string{}}
 	}
 	if path == "" {
 		return fail(problemMissing)

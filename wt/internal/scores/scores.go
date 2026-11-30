@@ -47,6 +47,11 @@ const (
 	// and the wire carry for every row.
 	maxIdentity = 80
 	maxNotes    = 20
+	// maxEntries and maxStale bound the two collections a file can grow: the
+	// entries of the index (the catalog holds a few dozen identities) and the
+	// stale sources Info carries into every answer.
+	maxEntries = 5000
+	maxStale   = 64
 )
 
 // Path is the file wt reads: Env when it is set and not empty, else
@@ -108,10 +113,11 @@ func (e Entry) Scored() bool { return e.Display != "-" }
 // Info is what the file says about itself.
 type Info struct {
 	Scorer, ScorerVersion, CatalogVersion string
-	// GeneratedAt is RFC 3339 UTC, "" when absent or not a time.
+	// GeneratedAt is RFC 3339 UTC, "" when absent or not a time with an offset
+	// (a local datetime or a bare date has no instant and reads as not a time).
 	GeneratedAt string
-	// StaleSources are the [sources.<name>] whose status is not "ok", sorted.
-	// Never nil.
+	// StaleSources are the [sources.<name>] whose status is not "ok", sorted,
+	// the first maxStale of them. Never nil.
 	StaleSources []string
 	// Problem is one line, "" when fine. A fatal reason (no usable scores) and
 	// a catalog_version mismatch both set it. It never names a path.
@@ -145,6 +151,7 @@ type Result struct {
 	Usable bool
 	// Notes are one line each, prefixed "scores: ": warnings and dropped
 	// entries. At most maxNotes lines plus one saying how many more there were.
+	// Never nil: no notes is an empty slice.
 	Notes []string
 }
 

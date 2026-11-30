@@ -9,10 +9,11 @@ import (
 )
 
 // scoresFixture is the scores file's contract at the monorepo root: the file
-// `modeltiers run` writes from its test fixtures (the writer's tests compare
-// its output with it byte for byte). wt reads the same file here, so a renamed
-// or retyped key in what a scorer writes fails wt's tests in the change that
-// makes it, not the first picker opened after a real run.
+// modeltiers' writer must reproduce from its test fixtures (the writer, which
+// the stack's last PR flips, checks its output against it in its own tests).
+// wt reads the same file here, so a renamed or retyped key in what a scorer
+// writes fails wt's tests in the change that makes it, not the first picker
+// opened after a real run.
 const scoresFixture = "../../../docs/contracts/scores.sample.toml"
 
 func readFixture(t *testing.T) []byte {
@@ -96,7 +97,7 @@ func TestContractFixtureAgainstACatalog(t *testing.T) {
 	if r.Info.Problem != problem {
 		t.Errorf("Problem = %q, want %q", r.Info.Problem, problem)
 	}
-	want := []string{"scores: 3 scored identities are not in the catalog (they are never joined)"}
+	want := []string{"scores: 3 identities in the file are not in the catalog (they are never joined)"}
 	if !reflect.DeepEqual(r.Notes, want) {
 		t.Errorf("Notes = %q, want %q", r.Notes, want)
 	}

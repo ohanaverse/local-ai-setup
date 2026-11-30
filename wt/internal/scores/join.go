@@ -6,7 +6,8 @@ import "github.com/ohanaverse/local-ai-setup/wt/internal/identity"
 type Joined struct {
 	// Matched is true when the identity catalog knows the row.
 	Matched bool
-	// Identity is the catalog's entry; valid when Matched.
+	// Identity is the catalog's entry; valid when Matched. It aliases the
+	// catalog's Rows and Supersedes slices: read it, never change it.
 	Identity identity.Entry
 	// Entry is the scorer's entry for the identity; valid when Scored.
 	Entry Entry

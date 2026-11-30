@@ -39,13 +39,13 @@ func TestLoadNeverFails(t *testing.T) {
 		name, path, problem string
 		skip                bool
 	}{
-		{"absent", filepath.Join(dir, "absent.toml"), problemMissing, false},
-		{"empty path", "", problemMissing, false},
-		{"directory", dir, problemNotRegular, false},
-		{"bad toml", file("bad.toml", "[[models]\n"), problemSyntax, false},
+		{"absent", filepath.Join(dir, "absent.toml"), "no scores file", false},
+		{"empty path", "", "no scores file", false},
+		{"directory", dir, "scores file is not a regular file", false},
+		{"bad toml", file("bad.toml", "[[models]\n"), "scores file is not valid TOML", false},
 		{"bad schema", file("schema.toml", "schema = 9\n"), "scores file schema 9 is not supported (wt reads schema 1)", false},
-		{"header only", file("header.toml", hdr), problemEmpty, false},
-		{"unreadable", unreadable, problemUnreadable, os.Geteuid() == 0},
+		{"header only", file("header.toml", hdr), "scores file has no usable entries", false},
+		{"unreadable", unreadable, "scores file cannot be read", os.Geteuid() == 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

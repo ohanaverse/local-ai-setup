@@ -156,7 +156,7 @@ func TestUnknownIdentitiesAreCountedNotDropped(t *testing.T) {
 	if r.Index.Len() != 4 {
 		t.Errorf("Len = %d, want 4", r.Index.Len())
 	}
-	want := "scores: 3 scored identities are not in the catalog (they are never joined)"
+	want := "scores: 3 identities in the file are not in the catalog (they are never joined)"
 	if len(r.Notes) != 1 || r.Notes[0] != want {
 		t.Errorf("Notes = %q, want [%q]", r.Notes, want)
 	}

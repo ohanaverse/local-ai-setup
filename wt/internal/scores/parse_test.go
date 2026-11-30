@@ -86,12 +86,12 @@ func TestParseFatalProblems(t *testing.T) {
 		problem string
 		scorer  string
 	}{
-		{"empty file", "", problemNoSchema, ""},
+		{"empty file", "", "scores file has no integer schema (wt reads schema 1)", ""},
 		{"schema 2", "schema = 2\n", "scores file schema 2 is not supported (wt reads schema 1)", ""},
-		{"schema as string", "schema = \"1\"\n", problemNoSchema, ""},
-		{"syntax", "[[models]\n", problemSyntax, ""},
-		{"header only", hdr, problemEmpty, "t"},
-		{"models not an array", hdr + "models = 3\n", problemEmpty, "t"},
+		{"schema as string", "schema = \"1\"\n", "scores file has no integer schema (wt reads schema 1)", ""},
+		{"syntax", "[[models]\n", "scores file is not valid TOML", ""},
+		{"header only", hdr, "scores file has no usable entries", "t"},
+		{"models not an array", hdr + "models = 3\n", "scores file has no usable entries", "t"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -251,6 +251,9 @@ func TestParseDropsInvalidEntries(t *testing.T) {
 		{"empty display", "identity_name = \"b\"\ndisplay = \"\"", "display must be 1 to 12 printable characters"},
 		{"13-rune display", "identity_name = \"b\"\ndisplay = \"ABCDEFGHIJKLM\"", "display must be 1 to 12 printable characters"},
 		{"escape in display", "identity_name = \"b\"\ndisplay = \"S\\u001b[31m9\"", "display must be 1 to 12 printable characters"},
+		{"blank display", "identity_name = \"b\"\ndisplay = \"   \"", "display must be 1 to 12 printable characters"},
+		{"leading space in display", "identity_name = \"b\"\ndisplay = \" -\"", "display must be 1 to 12 printable characters"},
+		{"trailing space in display", "identity_name = \"b\"\ndisplay = \"S39 \"", "display must be 1 to 12 printable characters"},
 		{"tab in display", "identity_name = \"b\"\ndisplay = \"S\\t9\"", "display must be 1 to 12 printable characters"},
 		{"25-rune label", "identity_name = \"b\"\ndisplay = \"S1\"\nsort = 1\n[models.assessment]\nlabel = \"" + long(25) + "\"", "label must be at most 24 printable characters"},
 		{"121-rune summary", "identity_name = \"b\"\ndisplay = \"S1\"\nsort = 1\n[models.assessment]\nsummary = \"" + long(121) + "\"", "summary must be at most 120 printable characters"},

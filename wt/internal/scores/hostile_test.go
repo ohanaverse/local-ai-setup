@@ -54,7 +54,13 @@ func TestNestingScanLimits(t *testing.T) {
 		{"many balanced headers", strings.Repeat("[[m]]\n[m.a]\nx = [1, [2], {a = 3}]\n", 1000), false},
 		{"dots in a string", `x = "` + strings.Repeat(".", 5000) + "\"\n", false},
 		{"floats on separate lines", strings.Repeat("x = 1.5\n", 5000), false},
-		{"too many dots on one line", "[" + strings.Repeat("a.", maxLineDots+1) + "a]\n", true},
+		{"dotted key over the limit", "[" + strings.Repeat("a.", maxKeyDots+1) + "a]\n", true},
+		{"dotted key at the limit", "[" + strings.Repeat("a.", maxKeyDots) + "a]\n", false},
+		{"dotted value key over the limit", strings.Repeat("a.", maxKeyDots+1) + "a = 1\n", true},
+		{"many keys at the limit on one line", "x = {" + strings.Repeat(strings.Repeat("a.", maxKeyDots)+"a = 1, ", 500) + "b = 1}\n", false},
+		{"600 floats on one line", "x = [" + strings.Repeat("1.5, ", 600) + "]\n", false},
+		{"600 floats in a details array", hdr + "[models.details]\nrows = [" + strings.Repeat("0.25,\n", 600) + "]\n", false},
+		{"dots in a version value", "v = 1.2.3\nw = 2026-11-29T12:00:00.123Z\n", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

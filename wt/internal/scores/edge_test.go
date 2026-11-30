@@ -80,7 +80,7 @@ func TestEdgeFileAgainstACatalog(t *testing.T) {
 	if !r.Usable || r.Info.Problem != "" {
 		t.Fatalf("Usable = %v, Problem = %q", r.Usable, r.Info.Problem)
 	}
-	want := []string{"scores: 4 scored identities are not in the catalog (they are never joined)"}
+	want := []string{"scores: 4 identities in the file are not in the catalog (they are never joined)"}
 	if !reflect.DeepEqual(r.Notes, want) {
 		t.Errorf("Notes = %q, want %q", r.Notes, want)
 	}
