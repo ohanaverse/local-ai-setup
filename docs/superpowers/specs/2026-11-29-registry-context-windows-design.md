@@ -79,6 +79,7 @@ Before the PR merges, `wt-model model edit <id> --context-window 0` unsets any i
 - A reviewed accuracy pass over values that look wrong: `glm-5.2:cloud` (tiers 976,000, daemon and OpenRouter 1,048,576), `glm-5.3-flash:cloud` (1,000,000 vs 1,048,576), `qwen3.8-27b` on OpenRouter (1,024,000 vs `top_provider` 262,144), `minimax-m3` on OpenRouter (1,048,576 vs 524,288); `gemma4:cloud` (unknown today, 262,144 from the daemon) and `clef:cloud`.
 - Shrink-guard coverage (it never asks when the old window is 0, and `model edit` and automatic writes bypass it) and an auditing view of registry windows.
 - Stage 3 removes the last `tiers.toml` `context` reader (`candidates`).
+- Done 2026-11-30: the accuracy pass over the values above and the OpenRouter field choice are in `docs/archive/2026-11-30-context-window-audit.md`; the auditing view and a recorded min and max are designed in `2026-11-30-context-window-range-design.md` (not built).
 
 ## Left to the builder
 
