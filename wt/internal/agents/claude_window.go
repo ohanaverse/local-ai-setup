@@ -216,11 +216,32 @@ func EnvWindowValue(env []string) (string, bool) {
 	return value, found
 }
 
+// ProfileWindowEnv is what a launch profile sets Claude Code's context-window
+// variable to, as "KEY=VALUE" entries in rising precedence (env, then
+// config_defaults.env, then config_content.env), for LaunchWindowNote: the
+// note is printed before the profile is applied.
+func ProfileWindowEnv(rp profiles.ResolvedProfile) []string {
+	var out []string
+	if v, ok := rp.Env[claudeContextVar]; ok {
+		out = append(out, claudeContextVar+"="+v)
+	}
+	for _, cc := range []map[string]any{rp.ConfigDefaults, rp.ConfigContent} {
+		if env, ok := cc["env"].(map[string]any); ok {
+			if v, ok := env[claudeContextVar]; ok {
+				out = append(out, claudeContextVar+"="+fmt.Sprint(v))
+			}
+		}
+	}
+	return out
+}
+
 // LaunchWindowNote is the note a single-model launch prints: WindowNote for
 // agent and m, held back when someone else already settled the window. cmdEnv
 // is the built command's environment (wt's own declaration included, so for
-// claude it is never a reason to stay quiet about a default window) and
-// userEnv the environment wt was started from. For claude: the user's own
+// claude it is never a reason to stay quiet about a default window) followed
+// by the launch profile's entries (ProfileWindowEnv; the note is printed
+// before the profile is applied) and userEnv the environment wt was started
+// from. For claude: the user's own
 // declaration silences every note; a default-source model is noted unless
 // cmdEnv declares a value other than the model's (a profile overlay replaced
 // wt's); an unknown window is noted only while neither environment declares

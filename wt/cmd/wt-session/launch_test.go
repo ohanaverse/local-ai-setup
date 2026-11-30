@@ -1575,6 +1575,33 @@ func TestResolveLaunchProfileGuards(t *testing.T) {
 	}
 }
 
+// TestLaunchProfileWindowEnv pins that runLaunch's window note sees a
+// profiles.toml env that sets CLAUDE_CODE_MAX_CONTEXT_TOKENS: the note is
+// printed before runAgentCmd applies the profile, so cmd.Env alone never holds
+// the profile's value and the launch was told "using the default 262144",
+// which the profile had replaced. No matching profile adds nothing.
+func TestLaunchProfileWindowEnv(t *testing.T) {
+	writeProfilesTOML(t, `
+[[profiles]]
+agent = "claude"
+match = "location"
+location = "local"
+env = { CLAUDE_CODE_MAX_CONTEXT_TOKENS = "100000" }
+`)
+	cfg := &config.Config{Providers: []config.Provider{{ID: "ollama", Location: config.LocationLocal}}}
+	m := config.Model{ID: "ollama/x", ProviderID: "ollama", ModelName: "x", HostContext: 262144, HostContextSource: "default"}
+	env := launchProfileWindowEnv("claude", m, cfg, nil)
+	if !slices.Equal(env, []string{"CLAUDE_CODE_MAX_CONTEXT_TOKENS=100000"}) {
+		t.Fatalf("launchProfileWindowEnv = %v", env)
+	}
+	if note := agents.LaunchWindowNote("claude", m, append([]string{"CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144"}, env...), nil); note != "" {
+		t.Errorf("profile window: note %q, want none", note)
+	}
+	if got := launchProfileWindowEnv("claude", config.Model{ID: "x", Native: true}, cfg, nil); got != nil {
+		t.Errorf("no matching profile: %v, want nil", got)
+	}
+}
+
 // TestCloudFirstAliasIsNotALocalLaunch pins decision 5 on the session side:
 // a group whose order 1 is a cloud model and order 2 a local one comes as a
 // cloud row, so a launch of it matches no location = "local" profile (no

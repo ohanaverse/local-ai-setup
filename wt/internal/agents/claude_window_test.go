@@ -373,6 +373,32 @@ func TestLaunchWindowNote(t *testing.T) {
 	}
 }
 
+// TestProfileWindowEnv pins what a launch profile adds to Claude Code's
+// context-window variable, read before the profile is applied: its env value,
+// else config_content.env's (config_defaults.env below that), as "KEY=VALUE"
+// entries in rising precedence, so LaunchWindowNote's last-entry-wins reading
+// sees the value the session gets. Without it a profile that sets its own
+// window still got "using the default 262144", false for that launch.
+func TestProfileWindowEnv(t *testing.T) {
+	if got := ProfileWindowEnv(profiles.ResolvedProfile{Env: map[string]string{"OTHER": "1"}}); len(got) != 0 {
+		t.Errorf("no window key: %v, want none", got)
+	}
+	rp := profiles.ResolvedProfile{
+		Env:            map[string]string{claudeContextVar: "100000"},
+		ConfigDefaults: map[string]any{"env": map[string]any{claudeContextVar: "150000"}},
+		ConfigContent:  map[string]any{"env": map[string]any{claudeContextVar: 120000}},
+	}
+	want := []string{claudeContextVar + "=100000", claudeContextVar + "=150000", claudeContextVar + "=120000"}
+	if got := ProfileWindowEnv(rp); !slices.Equal(got, want) {
+		t.Errorf("ProfileWindowEnv = %v, want %v", got, want)
+	}
+	guess := config.Model{ID: "omlx/g", HostContext: 262144, HostContextSource: "default"}
+	own := []string{claudeContextVar + "=262144"}
+	if got := LaunchWindowNote("claude", guess, append(own, ProfileWindowEnv(rp)...), nil); got != "" {
+		t.Errorf("a profile declaring its own window: note %q, want none", got)
+	}
+}
+
 // TestSlotWindowNoteDefaultSource pins the same note for a slot profile: a
 // profile with no `context` whose default slot (or another slot with a
 // window) rests on a default window names that model and the fix, though the
