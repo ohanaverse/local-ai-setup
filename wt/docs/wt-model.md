@@ -67,6 +67,19 @@ while reading the identity catalog (a dropped overlay entry, an unreadable
 overlay) is one `identity: ...` line on stderr, with `--json` too; stdout
 stays the listing or the document.
 
+The command also says what it read of the scores file
+([wt-scores.md](wt-scores.md)), on stderr and with `--json` too: when the file
+is missing, unreadable or unusable, or its `catalog_version` does not match the
+catalog, one line `scores: <problem> (read <path>)`, then one `scores: ...` line
+per note (an entry dropped, a `[scoring]` value ignored). A usable file with
+nothing to say prints nothing. This is the only place the path is shown: the
+model server's wire never carries it. The path is `WT_SCORES_FILE`, else the
+`[scoring] file` key of the wt-model home's `config.toml`, else `scores.toml` in
+the `local-ai` config directory (`$XDG_CONFIG_HOME/local-ai/scores.toml`, else
+`/Users/user_name/.config/local-ai/scores.toml`). `[scoring]` is read on every
+run, so an edit shows on the next listing; a `[scoring]` value that is not a
+string, or is blank, is one `scores:` warning line and the default file is used.
+
 A row whose `fetch` or `draft` is malformed in the registry — the value is not
 a table, or its `repo` or `local_path` is not a string — is still listed, and
 wt reads that value as absent: the row has no path (so a model meant to be
