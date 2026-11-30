@@ -1130,7 +1130,7 @@ clears it`, with nothing written. A value above what the targets can hold
 (their smallest window) is saved and the status line adds the command's note,
 `alias/x: 500,000 is above target m at 131,072; a session may compact too late
 on it` (also shown on the shrink question below); a value below it is saved
-without a word. An alias whose hand-written `context_window` is malformed is
+without a word. Any malformed alias (a hand-written `context_window` among its faults) is
 never `no change`: a save is refused with the registry writer's reason, which
 here says to set the window field (0 removes the key), and naming a window
 repairs it. The targets are free text checked by the real rules, not
