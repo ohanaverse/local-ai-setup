@@ -509,7 +509,7 @@ pair is not set or the database cannot be read). A **REDIRECT** column
 (`-> alias/new`) appears only while some alias is a redirect; a redirect's
 TARGETS are its target alias's. `--json` prints one
 document, [alias-list.sample.json](../../docs/contracts/alias-list.sample.json),
-with `null` for an unknown `context`, `sessions` or `routed`, and for
+with `null` for an unknown `sessions` or `routed` (and for a `context` no window can be worked out for, such as a target the registry cannot use; a target stating no window reads the 262144 default), and for
 `redirect_to` on an ordinary alias. An alias the
 registry cannot use is listed with a warning. No output carries a route's
 parameters.

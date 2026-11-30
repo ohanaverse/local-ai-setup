@@ -85,6 +85,8 @@ type AliasTarget struct {
 	Location   string `json:"location"`
 	State      string `json:"state"`
 	Context    int    `json:"context,omitempty"`
+	// ContextSource is where Context came from: "set", "derived" or "default".
+	ContextSource string `json:"context_source,omitempty"`
 }
 
 // Row is one model in the catalog.
@@ -129,9 +131,11 @@ type Row struct {
 	ScoreRated     bool     `json:"score_rated,omitempty"`
 	ScoreInherited bool     `json:"score_inherited,omitempty"`
 	Context        int      `json:"context,omitempty"`
-	Protocols      []string `json:"protocols"`
-	Price          *Price   `json:"price,omitempty"`
-	Sessions       int      `json:"sessions"`
+	// ContextSource is where Context came from: "set", "derived" or "default"; absent with Context.
+	ContextSource string   `json:"context_source,omitempty"`
+	Protocols     []string `json:"protocols"`
+	Price         *Price   `json:"price,omitempty"`
+	Sessions      int      `json:"sessions"`
 	// Kind is KindAlias for an alias row and absent for a model row.
 	Kind string `json:"kind,omitempty"`
 	// Targets are an alias row's targets, in the alias's order; absent on a

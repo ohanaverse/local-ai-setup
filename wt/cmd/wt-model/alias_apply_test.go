@@ -317,19 +317,30 @@ func TestAliasApplyIgnoresNotes(t *testing.T) {
 	}
 }
 
-// aliasRegistryTwoBig is aliasRegistry holding alias/a and alias/b, both
-// over openrouter/big (window 262144).
+// aliasRegistryTwoBig is aliasRegistry holding alias/a over openrouter/big
+// (window 262144) and alias/b over openrouter/huge (window 1000000, added so
+// that moving alias/b to a target with no stated window, which reads the
+// 262144 default, is still a shrink).
 const aliasRegistryTwoBig = aliasRegistry + `
+[[models]]
+id = "openrouter/huge"
+family = "f"
+provider_id = "openrouter"
+model_name = "org/huge"
+tags = []
+context_window = 1000000
+
 [[aliases]]
 id = "alias/a"
 targets = [{ model = "openrouter/big" }]
 
 [[aliases]]
 id = "alias/b"
-targets = [{ model = "openrouter/big" }]
+targets = [{ model = "openrouter/huge" }]
 `
 
-// shrinkBothFile makes alias/a smaller (131072) and alias/b unknown.
+// shrinkBothFile makes alias/a smaller (131072) and alias/b the default
+// window (a target with none stated, 262144, below its old 1000000).
 const shrinkBothFile = `[[aliases]]
 id = "alias/a"
 targets = [{ model = "openrouter/small" }]
@@ -355,7 +366,7 @@ func TestAliasApplyAsksOnceForSeveralShrinks(t *testing.T) {
 		t.Fatalf("declined: err %v (exit %d)", err, exitcode.Of(err))
 	}
 	if len(questions) != 1 || !strings.Contains(questions[0], "alias/a's context window would go from 262144 to 131072 tokens") ||
-		!strings.Contains(questions[0], "alias/b's context window would go from 262144 to - tokens") {
+		!strings.Contains(questions[0], "alias/b's context window would go from 1000000 to 262144 tokens") {
 		t.Fatalf("questions %q, want one naming both aliases", questions)
 	}
 	h.confirmRemove = h.realConfirmRemove // testHost's openTTY fails: no terminal
@@ -642,7 +653,7 @@ func TestAliasApplyShrinkIsRecheckedInsideTheWrite(t *testing.T) {
 	stubSessions(h, nil)
 	syncs := stubRouteSync(h, "")
 	var afterMutation string
-	// Approved: alias/a 262144 -> 131072, alias/b 262144 -> unknown. During
+	// Approved: alias/a 262144 -> 131072, alias/b 1000000 -> 262144 (default). During
 	// the question openrouter/small shrinks to 50000.
 	h.confirmRemove = func(string) (bool, error) {
 		b := strings.Replace(mustRead(t, path), "context_window = 131072", "context_window = 50000", 1)

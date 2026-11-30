@@ -67,11 +67,12 @@ func aliasRows(cfg *config.Config, models []modelapi.Row, sessions *sessionreg.R
 			at := modelapi.AliasTarget{ID: t.Model, Order: t.Order}
 			if r, ok := rows[t.Model]; ok {
 				at.ProviderID, at.Location, at.State, at.Context = r.ProviderID, r.Location, r.State, r.Context
+				at.ContextSource = r.ContextSource
 			}
 			row.Targets = append(row.Targets, at)
 		}
 		w, _ := windows.Alias(cfg, a)
-		row.Context = w.Tokens
+		row.Context, row.ContextSource = w.Tokens, string(w.Source)
 		row.Protocols = sharedProtocols(row.Targets, rows)
 		copyScore(&row, row.Targets, rows)
 		if fault := config.AliasFault(cfg, a); fault != nil {
