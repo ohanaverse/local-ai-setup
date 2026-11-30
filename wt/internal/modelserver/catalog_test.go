@@ -325,6 +325,14 @@ func TestCatalogJSONMatchesFixture(t *testing.T) {
 			t.Errorf("the fixture documents scores key %q the server never marshals", k)
 		}
 	}
+	// The fixture shows a healthy status, so `problem` is the one scores key
+	// it may leave out; every other marshalled key must be documented.
+	docScores := fixtureScores(t)
+	for k := range got.Scores {
+		if _, ok := docScores[k]; !ok && k != "problem" {
+			t.Errorf("the server marshals scores key %q the fixture does not document", k)
+		}
+	}
 	have := map[string]bool{}
 	for _, row := range got.Rows {
 		for k, v := range row {

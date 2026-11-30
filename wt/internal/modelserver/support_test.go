@@ -31,9 +31,9 @@ func newSupportTS(t *testing.T, mut func(*Deps)) (*Server, *httptest.Server) {
 
 // TestCandidatesMapsRankAndFreshness pins that the endpoint maps each ranked
 // candidate to the wire type (score only when it exists, the scorer's label
-// and display, flags always a list) and
-// reports the scores file's status and stale sources, because a client picks
-// a slot model from this list and must see how fresh the scores are.
+// and display, flags always a list) and reports the scores file's status and
+// stale sources, because a client picks a slot model from this list and must
+// see how fresh the scores are.
 func TestCandidatesMapsRankAndFreshness(t *testing.T) {
 	price := 1.5
 	_, ts := newSupportTS(t, func(d *Deps) {
