@@ -156,19 +156,3 @@ func Short(n int) string {
 	m := float64(n) / 1e6
 	return strings.TrimSuffix(strconv.FormatFloat(m, 'f', 1, 64), ".0") + "M"
 }
-
-// Min is the smallest of ws, or 0 when ws is empty or any of them is unknown
-// (<= 0): a minimum over the known windows alone would over-state what a
-// session can hold (the claudeSlotWindow rule).
-func Min(ws ...int) int {
-	least := 0
-	for _, w := range ws {
-		if w <= 0 {
-			return 0
-		}
-		if least == 0 || w < least {
-			least = w
-		}
-	}
-	return least
-}

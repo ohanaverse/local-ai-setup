@@ -191,12 +191,3 @@ func TestShort(t *testing.T) {
 		}
 	}
 }
-
-// TestMin pins the minimum used for a profile row and an alias: one unknown
-// value (0) makes the whole answer unknown (0), because a window declared for
-// some of the models says nothing about the others, which may be smaller.
-func TestMin(t *testing.T) {
-	if Min() != 0 || Min(5, 0) != 0 || Min(0, 5) != 0 || Min(7, 3, 9) != 3 {
-		t.Error("Min must be 0 for none or any unknown, else the smallest")
-	}
-}
