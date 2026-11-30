@@ -415,10 +415,11 @@ sets the key (it asks no model server, so a derived window is only in `show`).
 When a slot model has no stated window, the line reads
 `context: 262k* (a slot model has no stated window; default)`: the `*` marks a
 declared value that rests on the default 262144. A launch of a profile with no
-`context` key and no window in its `env` whose default slot, or any other slot,
-has no stated window prints one `wt: note:` naming that model and
-`wt-model model edit <id> --context-window N`; a profile that declares nothing
-(a native default slot) prints none. The note is advice, not a
+`context` key and no window in its `env` whose binding slot (the default slot or
+another one, whose window is the value declared) has no stated window prints one
+`wt: note:` naming that model and `wt-model model edit <id> --context-window N`;
+a slot with no stated window above the declared value, and a profile that
+declares nothing (a native default slot), print none. The note is advice, not a
 warning, and `wt smoke` does not count it. See
 [claude-wt.md](claude-wt.md#context-window-of-a-gateway-model).
 

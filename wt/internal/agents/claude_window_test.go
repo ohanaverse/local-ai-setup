@@ -423,9 +423,22 @@ func TestSlotWindowNoteDefaultSource(t *testing.T) {
 	if got := SlotWindowNote(launch(guess, nil)); got != want {
 		t.Errorf("default slot note = %q, want %q", got, want)
 	}
+	// A default-source slot that does not set the declared window says
+	// nothing: with a 131072 default slot the session declares 131072, so
+	// "using the default 262144" for the haiku slot would name a number the
+	// session does not declare (and the picker calls the window derived).
+	if got := SlotWindowNote(launch(stated, map[string]config.Model{"haiku": other})); got != "" {
+		t.Errorf("non-binding other slot note = %q, want none", got)
+	}
+	if got := SlotWindowNote(launch(guess, map[string]config.Model{"haiku": stated})); got != "" {
+		t.Errorf("non-binding default slot note = %q, want none", got)
+	}
+	// A default-source slot that is the binding one (the smallest window,
+	// which the session declares) is still noted.
+	big := config.Model{ID: "ollama/big", HostContext: 1000000, HostContextSource: "set"}
 	wantOther := strings.ReplaceAll(want, "omlx/g", "omlx/o")
-	if got := SlotWindowNote(launch(stated, map[string]config.Model{"haiku": other})); got != wantOther {
-		t.Errorf("other slot note = %q, want %q", got, wantOther)
+	if got := SlotWindowNote(launch(big, map[string]config.Model{"haiku": other})); got != wantOther {
+		t.Errorf("binding other slot note = %q, want %q", got, wantOther)
 	}
 	if got := SlotWindowNote(launch(stated, nil)); got != "" {
 		t.Errorf("stated windows note = %q, want none", got)

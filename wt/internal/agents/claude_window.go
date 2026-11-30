@@ -272,14 +272,15 @@ func LaunchWindowNote(agent string, m config.Model, cmdEnv, userEnv []string) st
 // first model of the default slot (both opus and sonnet for opusplan) that
 // has none. A slot with no window while the default has one is ignored, as
 // the declaration ignores it (claudeSlotWindow). When a window is declared,
-// the first default-source window among the default slot's models and the
-// other slots' is noted instead.
+// the first default-source model among the default slot's models and the
+// other slots' whose window is the declared one (the binding slot) is noted
+// instead; a default-source slot above the declared window says nothing.
 func SlotWindowNote(sl profiles.SlotLaunch) string {
 	if sl.Agent != "claude" || sl.Context > 0 {
 		return ""
 	}
 	in := profiles.SlotBuildInput{SlotLaunch: sl}
-	_, declared := claudeSlotWindow(in)
+	window, declared := claudeSlotWindow(in)
 	if _, set := sl.Env[claudeContextVar]; set {
 		return ""
 	}
@@ -291,10 +292,18 @@ func SlotWindowNote(sl profiles.SlotLaunch) string {
 	models := claudeActiveModels(in)
 	if declared {
 		// A window is declared, so no model is unknown; only a default one
-		// (the default slot's, or any other slot's that has a window) is
-		// worth a note.
+		// that sets the declared value (the binding slot: the default slot's
+		// or another's) is worth a note. A default slot above the declared
+		// window would name a number the session does not declare.
+		candidates := models
 		for _, slot := range claudeSlots {
-			if m, filled := in.Models[slot]; filled && m.HostContext > 0 {
+			if m, filled := in.Models[slot]; filled {
+				candidates = append(candidates, m)
+			}
+		}
+		models = nil
+		for _, m := range candidates {
+			if m.HostContext == window {
 				models = append(models, m)
 			}
 		}
