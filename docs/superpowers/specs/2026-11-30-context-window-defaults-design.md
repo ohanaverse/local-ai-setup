@@ -30,6 +30,8 @@ One rule for every kind of row: an **override** if the row has one, else a **der
 
 A default and a stated value read the same number but mean different things, so every effective window carries where it came from: `set` (a model's `context_window`, an alias's or profile's override), `derived` (the minimum over members), or `default`. It is an additive key `context_source` next to `context` on catalog rows and profile rows (`internal/modelapi`, `internal/catalog`), carried in the fixture `docs/contracts/model-api.sample.json`. No `SchemaVersion` bump: an older client ignores a key it does not know. `windows.Model` becomes `windows.Effective(m) (tokens int, source Source)`; the old "0 means unknown" survives only for native rows.
 
+*Amendment (2026-11-30, PR 1, as built):* `windows.Model` is not replaced. It stays "the stated window, or 0" because `internal/candidates` needs the stated value (a default is not a candidate's window). The chain is `windows.Effective` (a model: set, else default) and `windows.Alias` (an alias: its own override, else derived over the targets), both returning a `Window{Tokens, Source}`; a native row with no `context_window` is not given a default and carries no `context`.
+
 An alias or profile whose minimum is set by a default member says so in its source (`derived` from a `default` member reads as `default`), so a row is never shown as stated when any part of it is assumed.
 
 ## What changes in behavior
