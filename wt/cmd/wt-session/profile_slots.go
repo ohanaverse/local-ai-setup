@@ -122,11 +122,13 @@ func writeSlotProfileShow(w io.Writer, agent, id string, row catalog.Row, origin
 			// models allow: lead with it so the line does not read as two
 			// answers.
 			line = fmt.Sprintf("context: %s (set by the %s; the slot models allow %s)", windows.Short(declared), source, allow)
-		case declared > 0 && p.ModelsWindow().Source == windows.SourceDefault:
+		case declared > 0 && p.DeclaredModelsWindow().Source == windows.SourceDefault:
 			// The declared value is a guess: say so rather than "declared
 			// from the slots", which reads as a stated window. The number is
 			// what the session declares (claudeSlotWindow's minimum over the
-			// same slots, so the slots' minimum, which rests on the default).
+			// slots that have a window, so DeclaredModelsWindow, not
+			// ModelsWindow: that one is none, and never default, while a
+			// native or unknown slot sits beside the guess).
 			line = fmt.Sprintf("context: %s* (a slot model has no stated window; default)", windows.Short(declared))
 		case declared > 0:
 			line += fmt.Sprintf(" (declared %s, from the %s)", windows.Short(declared), source)
