@@ -1,6 +1,6 @@
 ---
 name: wt-manage-slot-profiles
-description: Keep Claude Code slot profiles (~/.config/agent-wt/slot-profiles.toml) healthy with `wt profile slots` - refresh modeltiers when stale, remove profiles no longer launched, propose better models for each slot, create new profiles (including an ollama/openrouter twin pair), research thinly scored models and smoke-test the chosen ones. Asks before every write. Use when the user wants to create, clean up or review slot profiles, asks which models to put in a slot, or says new models were released.
+description: Keep Claude Code slot profiles (~/.config/agent-wt/slot-profiles.toml) healthy with `wt profile slots` - refresh the scores when stale, remove profiles no longer launched, propose better models for each slot, create new profiles (including an ollama/openrouter twin pair), research thinly scored models and smoke-test the chosen ones. Asks before every write. Use when the user wants to create, clean up or review slot profiles, asks which models to put in a slot, or says new models were released.
 ---
 
 ## When to use
@@ -15,17 +15,17 @@ Do the steps that fit the request, in this order. A plain "clean up my profiles"
 
 Every write goes through `wt profile slots add|set|rm`, which backs the file up (`slot-profiles.toml.bak-<stamp>`), keeps every other entry and comment byte for byte, checks slot ids against the registry and refuses a result that would leave a profile unusable. Each command prints the backup path and then the `wt profile list` slot section; read it, and stop and report if any profile there is not `ok`.
 
-**With a model server** (the mode is local or remote: `[model-server]` in config.toml, or `WT_MODEL_URL` plus a token): `wt profile slots candidates|add|set` and `wt profile show -M profile/<name>` read the server's catalog and fail when it does not answer (exit 1; `add`/`set` say `nothing was changed` and leave the file alone). Tell the user the server is unreachable and stop; do not retry the write another way. `wt profile slots rm|usage` and `wt profile list` need no server. On such a machine a slot id must be a row of the server's catalog (a model or an `alias/<name>`; see `wt-model alias list` on the host), not of a local registry, and the `modeltiers run` refresh below runs on the model-server host: ask the user to run it there (or to say where it runs) instead of running it here. Exiting a launched profile ends its client session; the server stops an unused local model after its idle grace, so there is nothing to stop by hand. See `wt/docs/wt-agents/slot-profiles.md`, "On a client session (model server)".
+**With a model server** (the mode is local or remote: `[model-server]` in config.toml, or `WT_MODEL_URL` plus a token): `wt profile slots candidates|add|set` and `wt profile show -M profile/<name>` read the server's catalog and fail when it does not answer (exit 1; `add`/`set` say `nothing was changed` and leave the file alone). Tell the user the server is unreachable and stop; do not retry the write another way. `wt profile slots rm|usage` and `wt profile list` need no server. On such a machine a slot id must be a row of the server's catalog (a model or an `alias/<name>`; see `wt-model alias list` on the host), not of a local registry, and the scorer's refresh below runs on the model-server host: ask the user to run it there (or to say where it runs) instead of running it here. Exiting a launched profile ends its client session; the server stops an unused local model after its idle grace, so there is nothing to stop by hand. See `wt/docs/wt-agents/slot-profiles.md`, "On a client session (model server)".
 
 ## 1 Freshness
 
-The ranking is only as current as `tiers.toml`.
+The ranking is only as current as the scores file the model server reads (written by a scorer; the table's first line names it, for example `scores: modeltiers, generated 3 days ago`).
 
 ```bash
 wt profile slots candidates --json > /tmp/candidates.json
 ```
 
-Read `tiers_generated_at` and `stale_sources`. If `tiers_generated_at` is `null` (no `tiers.toml`), older than 7 days, or `stale_sources` is not empty, tell the user which, and offer to refresh:
+Read `scores_generated_at` and `stale_sources`. If `scores_generated_at` is `null` (the plain table's first line then says why, as `scores: <reason>`), older than 7 days, or `stale_sources` is not empty, tell the user which, and offer to refresh with the scorer's own command. For modeltiers:
 
 ```bash
 uv run --directory modeltiers modeltiers run     # add --dry-run first if the user wants to see the report without writing
@@ -35,10 +35,10 @@ Run it only on a yes, and on the machine that holds the registry (the model-serv
 
 - **0**: written; re-run `candidates --json` and go on.
 - **1**: not written. Show the last stderr line (`ERROR: modeltiers run FAILED (exit 1): …`), which names the cause; go on with the old file and say how old it is.
-- **2**: written, but a source fell back to its last good snapshot; name it, say its tiers are as old as that snapshot, and go on.
+- **2**: written, but a source fell back to its last good snapshot; name it, say its scores are as old as that snapshot, and go on.
 - **3**: a sentinel moved and nothing was written. Stop this step and hand off to the `wt-sentinel-failure` skill; do not re-pin anything from here. Go on with the old file only if the user wants to, and say it is stale.
 
-If the user declines, go on and say the tiers are from `<tiers_generated_at>`.
+If the user declines, go on and say the scores are from `<scores_generated_at>`.
 
 ## 2 Cleanup
 
@@ -64,16 +64,16 @@ For each remaining profile, one profile at a time, compare every filled slot wit
 wt profile slots candidates --near <slot-model-id> --provider ollama,openrouter --json
 ```
 
-`--near` lists, per provider, the rated models whose score is nearest the slot model's (itself excluded; `--per-provider N` for more than 3). Its list is empty when the slot model is unrated or unscored; then rank without it, `wt profile slots candidates --provider <the slot model's provider> --json`, and say the comparison has no anchor. Read the slot model's own row (tier, score, confidence, price, flags) from the plain `candidates --json` output. A slot model missing from that output is either not in the registry (`wt profile list` already says so) or excluded because `tiers.toml` says it cannot call tools: report it as a problem, not a choice.
+`--near` lists, per provider, the rated models whose score is nearest the slot model's (itself excluded; `--per-provider N` for more than 3). The slot model itself may be unrated but scored (flag `unrated`, a `score_display` still shown): it still anchors the list, and the neighbours are rated. Its list is empty when the slot model has no score at all; then rank without it, `wt profile slots candidates --provider <the slot model's provider> --json`, and say the comparison has no anchor. Read the slot model's own row (label, score_display, score, confidence, price, flags) from the plain `candidates --json` output. A slot model missing from that output is either not in the registry (`wt profile list` already says so) or excluded because the scores file says it cannot call tools: report it as a problem, not a choice.
 
 Propose a swap only when it gains something, and say what:
 
-- **Tier first.** A higher tier, or a clearly higher score in the same tier, is the reason to swap. Open-weights models come before closed ones at a similar score.
+- **Score first.** Compare by `score` within the one scorer that wrote the file; `label` is the scorer's own descriptive word (for modeltiers, a tier name), not a rank, and scores of different scorers are not comparable. A clearly higher score is the reason to swap. Open-weights models come before closed ones at a similar score.
 - **Price second.** Between models of similar score, the cheaper output `$/M` wins. A row flagged `subscription` (ollama cloud) shows a subscription price and period, not a per-token price, and is not comparable per token with an openrouter row; say so instead of comparing the numbers.
 - **Say when the evidence is thin.** Name any `low-confidence`, `unrated` or `tool_call unknown` flag on the current or the proposed model, and offer step 5 for it.
 - Apply the slot guidance below (haiku floor, local models).
 
-Present the proposals for one profile as a short table (slot, current model, proposed model, tier and score of each, price of each, reason), then ask which to apply. Apply the accepted ones with one command for that profile:
+Present the proposals for one profile as a short table (slot, current model, proposed model, label and score of each, price of each, reason), then ask which to apply. Apply the accepted ones with one command for that profile:
 
 ```bash
 wt profile slots set <name> --slot sonnet=<model-id> --slot haiku=<model-id>
@@ -103,11 +103,11 @@ Names are lowercase letters, digits and hyphens. `add` refuses a name already in
 
 **Aliases as slot targets.** A slot may name an alias (`alias/<name>`: one id for a model or a priority group), which `candidates` does not rank: take the id from the user, and rate it by its targets. An alias and its own local target count as one local model (a profile may name one), a cloud-first group with a local fallback counts as cloud, and the alias's window is the smallest of its targets' windows. To move a profile to another alias, `wt profile slots set` it (the alias must exist; creating or re-pointing one is `wt-model alias set` on the host, not this skill).
 
-**Twin pair.** When the user wants to switch between ollama and openrouter by picking the other row in the picker, build two independent profiles named `<stem>-ollama` and `<stem>-openrouter`. The models need not be the same on both sides. Choose one side first (or start from an existing profile), then for each of its slot models run `wt profile slots candidates --near <that-model-id> --provider <the other provider> --json` and let the user pick each slot of the other side from those nearest-scoring models. Show both profiles side by side (slot, model, tier, score, price) before writing, then run two `add` commands, each confirmed. Give both the same `default` and options, and a comment that names its twin.
+**Twin pair.** When the user wants to switch between ollama and openrouter by picking the other row in the picker, build two independent profiles named `<stem>-ollama` and `<stem>-openrouter`. The models need not be the same on both sides. Choose one side first (or start from an existing profile), then for each of its slot models run `wt profile slots candidates --near <that-model-id> --provider <the other provider> --json` and let the user pick each slot of the other side from those nearest-scoring models. Show both profiles side by side (slot, model, label, score, price) before writing, then run two `add` commands, each confirmed. Give both the same `default` and options, and a comment that names its twin.
 
 ## 5 Research
 
-When a model the user is considering is `unrated` or `low-confidence`, or two candidates are too close to call, offer to look it up. On a yes, search the web for its release notes or model card and for independent benchmarks (not only the vendor's own numbers), and check tool-calling support. Present what you found as **supporting evidence**, kept apart from the tier data, with the source and date of each claim. It never overrides a tier; it helps the user decide whether to take a thinly scored model, and whether to smoke it first.
+When a model the user is considering is `unrated` or `low-confidence`, or two candidates are too close to call, offer to look it up. On a yes, search the web for its release notes or model card and for independent benchmarks (not only the vendor's own numbers), and check tool-calling support. Present what you found as **supporting evidence**, kept apart from the scores, with the source and date of each claim. It never overrides a score; it helps the user decide whether to take a thinly scored model, and whether to smoke it first.
 
 ## 6 Verify
 
@@ -125,7 +125,7 @@ A local model is started by smoke on the model server, and smoke asks nothing wh
 
 ## Slot guidance
 
-- **`haiku` is the fast, cheap slot**: background titles and summaries, and haiku-tier subagents. Use a tier floor, not "cheapest wins", because a weak model's summaries mislead the main model. The floor this skill uses: a rated model, with tool calling not ruled out, and a warning to the user when its score is more than 10 points under the `sonnet` slot model's. State those numbers when you apply them. Tool calling must work; smoke it (step 6).
+- **`haiku` is the fast, cheap slot**: background titles and summaries, and haiku-tier subagents. Use a score floor, not "cheapest wins", because a weak model's summaries mislead the main model. The floor this skill uses: a rated model, with tool calling not ruled out, and a warning to the user when its `score` is more than 10 points under the `sonnet` slot model's (a gap of raw scores from the same scorer; if the scorer's scale is not points, say what the gap means in its own terms). State those numbers when you apply them. Tool calling must work; smoke it (step 6).
 - **A local model suits `haiku` best; the other slots are cloud.** Say the costs before the user picks one:
   - memory: tens of GB resident while it runs;
   - load time: wt starts it at launch when it is not running, and the first request waits for the load;
@@ -134,13 +134,13 @@ A local model is started by smoke on the model server, and smoke asks nothing wh
   - point `REMEMBER_MODEL` at a cloud model.
   A profile may name only one distinct local model. For an mtplx model on a slot that gets Claude Code's full prompt, see "A local slot model and memory" in `wt/docs/wt-agents/slot-profiles.md`.
 - **`opusplan` needs both `opus` and `sonnet` filled.**
-- **Claude subscription models as `fable`/`opus` targets.** When the host has `claude-subscription` models (they show in `wt model list --server` with that provider, claude only), the user may put them on `fable` and `opus` and keep `sonnet` and `haiku` on aliases or other models; the whole session then runs in header mode on the user's own claude.ai login (`wt/docs/wt-agents/slot-profiles.md`, "Claude subscription slots"). Say before the user picks one: it is the user's own login only (never shared), it needs this machine's `[model-server] subscription = true` opt-in and a claude.ai login, and a fable row (and other large models) may need usage credits or count against the plan's limits depending on plan and seat tier (Claude Code's `/model` can show "Requires usage credits"). Tier scores do not price it: never compare its cost with a per-token price.
+- **Claude subscription models as `fable`/`opus` targets.** When the host has `claude-subscription` models (they show in `wt model list --server` with that provider, claude only), the user may put them on `fable` and `opus` and keep `sonnet` and `haiku` on aliases or other models; the whole session then runs in header mode on the user's own claude.ai login (`wt/docs/wt-agents/slot-profiles.md`, "Claude subscription slots"). Say before the user picks one: it is the user's own login only (never shared), it needs this machine's `[model-server] subscription = true` opt-in and a claude.ai login, and a fable row (and other large models) may need usage credits or count against the plan's limits depending on plan and seat tier (Claude Code's `/model` can show "Requires usage credits"). Scores do not price it: never compare its cost with a per-token price.
 
 ## Rules
 
 - Never edit `slot-profiles.toml` by hand, and never write it with anything but `wt profile slots`. If the user asks for something those commands cannot do (an `args`, `wrapper` or `config_content` change, a comment edit), say so and leave the hand edit to them.
 - Every write is shown and confirmed first. Removals are confirmed and run one profile at a time; review proposals are presented one profile at a time.
-- Open weights first and tier score first; price second.
-- Say plainly when confidence is low, a model is unrated, tool calling is unknown, or the tiers are stale. Never present a subscription price as comparable with a per-token one.
+- Open weights first and score first; price second.
+- Say plainly when confidence is low, a model is unrated, tool calling is unknown, or the scores are stale. Never present a subscription price as comparable with a per-token one.
 - Model names, counts and scores come from the commands at the time you run them. Never write them into repo docs, and never state them from memory.
-- Nothing routes on a tier; this skill only edits the file. It does not run `wt-model cloud-sync`, add registry models or change LiteLLM routes; suggest those instead when a model the user wants is not in the registry (`wt-model model add`, guide 02).
+- Nothing routes on a score; this skill only edits the file. It does not run `wt-model cloud-sync`, add registry models or change LiteLLM routes; suggest those instead when a model the user wants is not in the registry (`wt-model model add`, guide 02).

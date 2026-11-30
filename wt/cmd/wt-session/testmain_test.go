@@ -18,7 +18,6 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/litellm"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/provider"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/removal"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 )
 
 // TestMain stubs the live seams a cmd/wt-session test would otherwise hit
@@ -45,10 +44,6 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
-	// No model table may read the developer's tiers.toml (or the one a
-	// MODELTIERS_OUT in their shell names): every TIER cell is "-" unless a
-	// test names a file of its own (tiers.IsolateForTest).
-	tiers.IsolateForTest()
 	// The model-server client path fails closed: no WT_MODEL_* from the
 	// developer's shell reaches a test.
 	for _, k := range []string{"WT_MODEL_URL", "WT_MODEL_TOKEN_FILE", "WT_MODEL_TOKEN", "WT_MODEL_MODE"} {
