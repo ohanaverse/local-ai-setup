@@ -125,4 +125,4 @@ Confirms `mlx_lm_server` was stopped, port 8001 closed, pidfile removed — `llm
 
 - Provider/isolation artifact reference: [provider-artifacts.md](../reference/provider-artifacts.md)
 - Benchmark isolation mechanics: [05-benchmarks](05-benchmarks.md)
-- Module map: `wt/CLAUDE.md` (Local-model resolution, Lifecycle), `llmbench/CLAUDE.md` (Provider lifecycle, Benchmark subsystem)
+- Module map: `wt/CLAUDE.md` (Local-model resolution), `wt/internal/lifecycle/CLAUDE.md` (Lifecycle), `llmbench/CLAUDE.md` (Provider lifecycle, Benchmark subsystem)
