@@ -42,6 +42,17 @@ func scored(display string, sort float64, open, tool bool) scores.Entry {
 	return e
 }
 
+// noSortJoin is a real read of the scores file given (scores.Parse) over a
+// real identity catalog with one identity per row (placeholder entries), for
+// the entries scorestest.Build cannot build: a scored entry with no usable
+// sort costs the parser's "no usable sort" note, which Build fails the test
+// on. Ruling P2 keeps such an entry: display, no score_sort.
+func noSortJoin(t *testing.T, file string, rows ...scorestest.Row) scores.Joiner {
+	t.Helper()
+	cat := scorestest.ForRows(t, rows...).Catalog
+	return scores.NewJoiner(cat, scores.Parse([]byte(file), cat).Index)
+}
+
 func ids(cs []Candidate) []string {
 	var out []string
 	for _, c := range cs {
@@ -245,6 +256,77 @@ func TestRankDashEntryIsListedUnscored(t *testing.T) {
 	c := got[0]
 	if c.HasScore || c.Rated || !slices.Contains(c.Flags, "unrated") || c.Label != "" || c.ScoreDisplay != "" {
 		t.Errorf("got %+v", c)
+	}
+}
+
+// TestRankKeptDisplayWithoutSortIsListedUnsorted pins Ruling P2 on the
+// ranking: an entry with a display but no usable sort keeps its model listed
+// — rated, with its label and display on the candidate, but HasScore false —
+// so it sorts after every scored row instead of by a sort it has not got, and
+// the skill still sees it rather than the row vanishing from the proposals.
+func TestRankKeptDisplayWithoutSortIsListedUnsorted(t *testing.T) {
+	join := noSortJoin(t, `schema = 1
+scorer = "test"
+generated_at = "2026-11-29T12:00:00Z"
+
+[[models]]
+identity_name = "p-scored"
+display = "S50"
+sort = 50
+
+[[models]]
+identity_name = "p-nosort"
+display = "S44"
+
+[models.assessment]
+label = "quick"
+`, row("p/scored", scorestest.Scored("S1", 1)), row("p/nosort", scorestest.Scored("S1", 1)))
+	got := Rank([]config.Model{model("p", "nosort", nil), model("p", "scored", nil)}, join, Query{})
+	if !reflect.DeepEqual(ids(got), []string{"p/scored", "p/nosort"}) {
+		t.Fatalf("order = %v, want the scored row first and the kept no-sort row after it", ids(got))
+	}
+	if !got[0].HasScore {
+		t.Errorf("scored candidate = %+v, want HasScore", got[0])
+	}
+	ns := got[1]
+	if ns.HasScore || !ns.Rated || ns.ScoreDisplay != "S44" || ns.Label != "quick" {
+		t.Errorf("no-sort candidate = %+v, want it kept, rated, with its label and display and no score", ns)
+	}
+}
+
+// TestRankNearRefNeedsAUsableSort pins --near against a reference the scorer
+// kept without a sort: nearest() needs ref.HasScore, so the answer is the
+// empty one an unscored reference gives, never a ranking by a sort the
+// reference has not got. The kept row is never a neighbour either: every
+// neighbour needs HasScore and Rated, not the display alone.
+func TestRankNearRefNeedsAUsableSort(t *testing.T) {
+	join := noSortJoin(t, `schema = 1
+scorer = "test"
+generated_at = "2026-11-29T12:00:00Z"
+
+[[models]]
+identity_name = "p-ref"
+display = "S50"
+sort = 50
+
+[[models]]
+identity_name = "p-close"
+display = "S45"
+sort = 45
+
+[[models]]
+identity_name = "p-nosort"
+display = "S44"
+`,
+		row("p/ref", scorestest.Scored("S1", 1)),
+		row("p/close", scorestest.Scored("S1", 1)),
+		row("p/nosort", scorestest.Scored("S1", 1)))
+	models := []config.Model{model("p", "ref", nil), model("p", "close", nil), model("p", "nosort", nil)}
+	if got := Rank(models, join, Query{Near: "p/nosort"}); len(got) != 0 {
+		t.Errorf("near the kept no-sort row = %v, want empty", ids(got))
+	}
+	if got := Rank(models, join, Query{Near: "p/ref"}); !reflect.DeepEqual(ids(got), []string{"p/close"}) {
+		t.Errorf("near the scored row = %v, want only the other scored rated row", ids(got))
 	}
 }
 

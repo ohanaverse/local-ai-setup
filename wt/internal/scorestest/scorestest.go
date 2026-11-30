@@ -66,6 +66,9 @@ func Dash() scores.Entry {
 // parses both through the real parsers and fails the test on any problem or
 // note. Entries are matched to identities by IdentityName. At least one entry
 // is required: a scores file with none is not usable, and the parser says so.
+// It cannot build a scored entry with no sort: the parser's "no usable sort"
+// note would fail the test — hand-roll scores.Parse over a catalog built here
+// for one (as modelserver's TestCatalogScoreSortNeedsAFiniteSort does).
 func Build(t testing.TB, idents []identity.Entry, entries ...scores.Entry) Built {
 	t.Helper()
 

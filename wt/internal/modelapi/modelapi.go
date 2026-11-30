@@ -312,8 +312,9 @@ type Candidate struct {
 }
 
 // CandidateList is the answer of GET /control/v1/candidates. Scores is always
-// present (empty without a scores file); StaleSources and Candidates are
-// always present.
+// present ({}, only when there is nothing to report: a host whose scores file
+// is missing sends {"problem": "no scores file"}, not {}); StaleSources and
+// Candidates are always present.
 type CandidateList struct {
 	Scores       ScoresInfo  `json:"scores"`
 	StaleSources []string    `json:"stale_sources"`

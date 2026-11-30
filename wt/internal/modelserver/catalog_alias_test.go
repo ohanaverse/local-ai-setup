@@ -210,9 +210,41 @@ func TestAliasRowShape(t *testing.T) {
 // openrouter/c listed first), built over the scorer rows given.
 func equalOrderAlias(t *testing.T, rows ...scorestest.Row) modelapi.Row {
 	t.Helper()
+	return equalOrderAliasScoring(t, scoringOf(scorestest.ForRows(t, rows...)))
+}
+
+// equalOrderAliasScoring is equalOrderAlias over a hand-built read, for a
+// read whose scores file the real parser notes about (scorestest.Build fails
+// the test on any note).
+func equalOrderAliasScoring(t *testing.T, sc *Scoring) modelapi.Row {
+	t.Helper()
 	cfg := aliasCfg()
 	cfg.Aliases[0].Targets[1].Order = 1
-	return rowByID(t, BuildCatalog(cfg, aliasSnap(true), scoringOf(scorestest.ForRows(t, rows...)), testSessions(), nil, testNow, CatalogOptions{}), "alias/x")
+	return rowByID(t, BuildCatalog(cfg, aliasSnap(true), sc, testSessions(), nil, testNow, CatalogOptions{}), "alias/x")
+}
+
+// sortLessScoring is the request's read for an alias over openrouter/c and
+// omlx/a where the row named by sortLess ("provider/model") has a scores
+// entry with a display but no sort — scores.Parse keeps it and notes "no
+// usable sort", the note scorestest.Build refuses — and the other target's
+// identity has no scores entry at all. The catalog, the parse and the join
+// are the real ones: this is the entry modeltiers (Ruling P2) writes.
+func sortLessScoring(t *testing.T, sortLess string) *Scoring {
+	t.Helper()
+	cat := scorestest.ForRows(t,
+		scorestest.Row{Provider: "openrouter", Model: "c", Entry: scorestest.Scored("S1", 1)},
+		scorestest.Row{Provider: "omlx", Model: "a", Entry: scorestest.Scored("S2", 2)},
+	).Catalog
+	provider, model, _ := strings.Cut(sortLess, "/")
+	res := scores.Parse([]byte(`schema = 1
+scorer = "test"
+generated_at = "2026-11-29T12:00:00Z"
+
+[[models]]
+identity_name = "`+scorestest.IdentityOf(provider, model)+`"
+display = "S?"
+`), cat)
+	return &Scoring{Result: res, Catalog: cat, Join: scores.NewJoiner(cat, res.Index)}
 }
 
 // TestAliasRowScoreIsTheLowestSortAmongEqualOrders pins that equal-order
@@ -248,6 +280,26 @@ func TestAliasRowUnscoredTargetIsLowest(t *testing.T) {
 	)
 	if r.ScoreDisplay != "" || r.ScoreSort != nil || r.ScoreLabel != "" || r.ScoreSummary != "" || r.ScoreRated || r.Confidence != "" {
 		t.Errorf("alias row = %+v, want no score field", r)
+	}
+}
+
+// TestAliasRowUnscoredTargetBeatsASortLessScoredOne pins contract section 4's
+// whole ranking: a target with no score is lowest — below a scored target
+// whose scorer wrote no sort (Ruling P2 keeps its display and sends no
+// score_sort) — so both target orders give the alias no score fields at all.
+// Ranking the two alike made the same alias show a different TIER cell for
+// its registry order, which order the gateway's requests do not follow.
+func TestAliasRowUnscoredTargetBeatsASortLessScoredOne(t *testing.T) {
+	for name, sortLess := range map[string]string{
+		"sort-less scored target listed first": "openrouter/c",
+		"unscored target listed first":         "omlx/a",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := equalOrderAliasScoring(t, sortLessScoring(t, sortLess))
+			if r.ScoreDisplay != "" || r.ScoreSort != nil || r.ScoreLabel != "" || r.ScoreSummary != "" || r.ScoreRated || r.Confidence != "" {
+				t.Errorf("alias row = %+v, want no score field", r)
+			}
+		})
 	}
 }
 

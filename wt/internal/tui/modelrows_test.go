@@ -348,6 +348,29 @@ func TestSortRowsUnscoredFollowsItsFamily(t *testing.T) {
 	}
 }
 
+// TestSortRowsSortLessDisplayBorrowsItsFamily pins Ruling P2 in the picker: a
+// row the scorer scored but gave no sort (a display, no score_sort) is
+// treated as unscored for ordering — it borrows its family's best score for
+// its place, landing right after the family's top scored row and above its
+// lower-scored one, beside an unscored sibling that borrows the same way —
+// while its TIER cell still shows the scorer's display.
+func TestSortRowsSortLessDisplayBorrowsItsFamily(t *testing.T) {
+	noSort := scoreRow("openrouter/mm", "mm", nil)
+	noSort.Wire.ScoreDisplay, noSort.Wire.ScoreRated = "S44", true
+	rows := []tableRow{
+		fam(sortCloud("ollama/mm", 60), "mm"),
+		noSort,
+		fam(scoreRow("a/mm-plain", "mm", nil), "mm"),
+		fam(sortCloud("omlx/mm", 50), "mm"),
+		sortCloud("other", 40),
+	}
+	sortRows(rows)
+	assertOrder(t, rows, "ollama/mm,a/mm-plain,openrouter/mm,omlx/mm,other")
+	if v := scoreOf(noSort); !v.scored() || v.hasSort {
+		t.Errorf("view = %+v, want the display shown and no sort of its own", v)
+	}
+}
+
 // TestSortRowsIgnoresCostAndUsage pins that price and 7-day usage no longer
 // order anything: a dear heavily used model with the higher score is above a
 // free unused one.

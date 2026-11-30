@@ -373,7 +373,10 @@ func (m *model) fitTo(l *list.Model, frames ...listFrame) {
 // is blocked, else how many client sessions use it and
 // its price, then its score's longest note that fits (scoreView.notes), then
 // the catalog's scores problem (modelItem.scoresNote) when it fits after
-// them. There is no LiteLLM mode to name (the server routes), and every part
+// them. A blocked row's line stops at the reason and deliberately carries no
+// scores note (R11): the block matters more, and the note is the same for
+// every row (the problem still shows on every unblocked row). There is no
+// LiteLLM mode to name (the server routes), and every part
 // is shown whole or not at all: the score's note keeps its room before the
 // problem is given any.
 func remoteModeLine(it *modelItem, width int) string {

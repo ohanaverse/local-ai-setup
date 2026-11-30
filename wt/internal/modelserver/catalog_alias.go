@@ -181,7 +181,8 @@ func lowestOrder(targets []modelapi.AliasTarget) int {
 // copyScore gives the alias row the score fields (display, sort, label,
 // summary, rated, confidence) of one target: among the targets with the
 // lowest order, the one with the lowest score_sort, where a target with no
-// sort (no score at all, or a score the scorer gave no sort) ranks lowest and
+// score ranks lowest of all — below a scored target whose scorer wrote no
+// sort (Ruling P2 keeps that one's display and sends no score_sort) — and
 // ties keep the first listed. Targets with equal order share the requests, so
 // the alias never advertises more than some of them get. Identity keys and
 // score_inherited are the target's own and are never copied.
@@ -212,11 +213,18 @@ func copyScore(row *modelapi.Row, targets []modelapi.AliasTarget, rows map[strin
 	}
 }
 
-// scoreRank is a row's place in copyScore's ordering: its score_sort, or
-// minus infinity when it has none.
+// scoreRank is a row's place in copyScore's ordering: minus infinity for a
+// row with no score_display (no score: contract section 4's lowest), minus
+// the largest float for a display with no score_sort (scored, the scorer
+// wrote no sort: kept, sorts last, and still above the unscored), else the
+// sort itself. The two no-sort cases must stay distinguishable or the pick
+// follows the targets' registry order.
 func scoreRank(r modelapi.Row) float64 {
-	if r.ScoreSort == nil {
+	if r.ScoreDisplay == "" {
 		return math.Inf(-1)
+	}
+	if r.ScoreSort == nil {
+		return -math.MaxFloat64
 	}
 	return *r.ScoreSort
 }

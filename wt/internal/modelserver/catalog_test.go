@@ -377,11 +377,15 @@ func TestFixtureRowsAgreeWithServerRules(t *testing.T) {
 		byID[str(row, "id")] = row
 	}
 	has := func(row map[string]json.RawMessage, k string) bool { _, ok := row[k]; return ok }
-	// scoreOf is a row's score as an alias copies it: the sort (an unscored
-	// row sorts lowest, as -Inf) and the keys an alias row must repeat.
+	// scoreOf is a row's score as an alias copies it (scoreRank): -Inf for a
+	// row with no score_display, -MaxFloat64 for a display with no
+	// score_sort, else the sort; and the keys an alias row must repeat.
 	scoreOf := func(row map[string]json.RawMessage) float64 {
-		if !has(row, "score_sort") {
+		if !has(row, "score_display") {
 			return math.Inf(-1)
+		}
+		if !has(row, "score_sort") {
+			return -math.MaxFloat64
 		}
 		var v float64
 		_ = json.Unmarshal(row["score_sort"], &v)
