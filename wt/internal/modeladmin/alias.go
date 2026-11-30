@@ -191,7 +191,7 @@ func stillMalformed(after config.Alias, r AliasRequest, verb string) error {
 		again = "set it again"
 	}
 	if r.ContextWindow == nil && strings.Contains(after.Malformed, "context_window must be") {
-		fix := "give the file's alias a context_window N, or run `wt-model alias set " + r.ID + " --target ID --context-window N`"
+		fix := "give the file's alias a context_window N, or run `wt-model alias set " + r.ID + " --target ID... --context-window N`, restating every target"
 		if verb == "set" {
 			fix = AliasSetWindowFix
 		}
