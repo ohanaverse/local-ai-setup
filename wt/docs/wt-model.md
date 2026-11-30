@@ -569,7 +569,11 @@ or removing a 500000 one that leaves a 262144 window, asks. The dry run's
 on the default. An override **above** the smallest target window is written
 (you may know better than the registry) and one stderr line says which target
 limits it: `wt-model: note: alias/x: 1,000,000 is above target openrouter/big
-at 262,144; a session may compact too late on it`, exit 0. When the database half cannot
+at 262,144; a session may compact too late on it`, exit 0. When that target
+states no window (its 262,144 is the default), the note says so instead:
+`alias/x: 500,000 is above the default 262,144 that target m rests on (it states
+no window); if it holds more, set it with `wt-model model edit m
+--context-window N``. When the database half cannot
 run (the proxy does not answer, `store_model_in_db` is off) the preview says
 so instead of rows, in the write's own words.
 
@@ -1145,7 +1149,8 @@ form, with nothing written. A save that changes nothing says `no change`. A
 save that makes the alias's window smaller
 asks first, in the command's sentence: `alias/x's context window would go from
 X to Y tokens; N client session(s) use it and keep the window they launched
-with. Set it anyway? [y/N]`. Only `y` writes; any other key goes back to the
+with. Set it anyway? [y/N]` (a window resting on the default carries a `*`, as in
+the dry run and the CONTEXT column). Only `y` writes; any other key goes back to the
 form. The write checks the request again under the registry lock, so a model
 another program removed since the tab read the registry is refused on the form.
 

@@ -718,6 +718,8 @@ func AliasWindowChange(cfg *config.Config, req AliasRequest) WindowChange {
 // targets can hold: "" unless the alias r leaves (its own ContextWindow, or
 // the stored one when r names none) is larger than the smallest window over
 // its targets (windows.Derived), else one sentence naming the limiting target.
+// When that target states no window (its number is the default), the sentence
+// says so rather than presenting the default as the target's window.
 // It is a note, never a refusal: the owner may know better than the registry.
 func AliasOverrideNote(cfg *config.Config, r AliasRequest) string {
 	after, a := ConfigWithAlias(cfg, r)
@@ -727,6 +729,12 @@ func AliasOverrideNote(cfg *config.Config, r AliasRequest) string {
 	derived, limiting := windows.Derived(after, a)
 	if derived.Tokens <= 0 || a.ContextWindow <= derived.Tokens {
 		return ""
+	}
+	if derived.Source == windows.SourceDefault {
+		// The limiting target states no window: its 262,144 is a guess, so the
+		// note says so and points at the fix instead of calling it the target's.
+		return fmt.Sprintf("%s: %s is above the default %s that target %s rests on (it states no window); if it holds more, set it with `wt-model model edit %s --context-window N`",
+			r.ID, groupDigits(a.ContextWindow), groupDigits(derived.Tokens), limiting, limiting)
 	}
 	return fmt.Sprintf("%s: %s is above target %s at %s; a session may compact too late on it",
 		r.ID, groupDigits(a.ContextWindow), limiting, groupDigits(derived.Tokens))
@@ -771,9 +779,10 @@ func WindowMarked(w int, src windows.Source) string {
 // ShrinkSentence is the sentence that precedes the question a shrinking set
 // asks, in the CLI's and the tab's own words. sessions is the number of
 // client sessions using the alias, or negative when they could not be read
-// (the sentence then says nothing of them).
+// (the sentence then says nothing of them). A window resting on the default
+// carries the same * as the dry run and the CONTEXT column.
 func (w WindowChange) ShrinkSentence(id string, sessions int) string {
-	s := fmt.Sprintf("%s's context window would go from %s to %s tokens", id, WindowText(w.Old), WindowText(w.New))
+	s := fmt.Sprintf("%s's context window would go from %s to %s tokens", id, WindowMarked(w.Old, w.OldSource), WindowMarked(w.New, w.NewSource))
 	if sessions >= 0 {
 		s += fmt.Sprintf("; %d client session(s) use it and keep the window they launched with", sessions)
 	}
