@@ -5,6 +5,7 @@ import json
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -58,11 +59,13 @@ class Catalog:
     identities: tuple[CatalogIdentity, ...]
     notes: tuple[str, ...]
 
-    @property
+    # Both maps are built once per Catalog (`join_row` asks `by_name` for every
+    # inventory row), not once per access.
+    @cached_property
     def by_name(self) -> Mapping[str, CatalogIdentity]:
         return {identity.identity_name: identity for identity in self.identities}
 
-    @property
+    @cached_property
     def by_key(self) -> Mapping[str, CatalogIdentity]:
         """Keyed by the lower case of each identity's models.dev key; a
         key-less identity is not in this map."""

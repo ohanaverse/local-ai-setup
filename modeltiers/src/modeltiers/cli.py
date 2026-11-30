@@ -36,6 +36,7 @@ from modeltiers import inventory as inventory_mod
 from modeltiers.catalog import RunIdentity
 from modeltiers.errors import ConfigError, ModelTiersError
 from modeltiers.fetch import Fetcher, Resolver, Sleep, http_fetcher, http_resolver
+from modeltiers.identity import printable
 from modeltiers.inventory import RunWt
 from modeltiers.loader import ScoreRecords, SourceResult, SourceSpec, SourceSpecs
 from modeltiers.records import Inventory, ModelsDev
@@ -225,7 +226,7 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
     # before any fetch: the bridge between the two hand-kept files.
     aliases_mod.check_bridge(aliases, catalog)
     for note in catalog.notes:
-        _warn(f"catalog: {note}")
+        _warn(f"catalog: {printable(note)}")
     if not inventory.identity_keys:
         _warn("the inventory has no identity_name on any row; every row will be unmatched")
     for line in inventory_mod.provider_warnings(inventory):

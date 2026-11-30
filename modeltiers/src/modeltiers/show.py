@@ -329,7 +329,7 @@ def _entry_lines(title: str, entry: Mapping[str, Any], alignment: Any) -> list[s
     if "reason" in entry:
         tier += f", reason {entry['reason']}"
     basis = f", basis {entry['basis']}" if "basis" in entry else ""
-    identity = "not resolved (listed under [[ignore]])"
+    identity = "not stated (the entry has no details.models_dev_key)"
     if "canonical" in entry:
         identity = str(entry["canonical"])
         if "resolved_by" in entry:  # a candidate, or a model in a file from before the catalog
@@ -377,7 +377,7 @@ def _used_sources(entries: Iterable[Mapping[str, Any]]) -> set[str]:
 
 def _has_key(entry: Mapping[str, Any], key: str) -> bool:
     """True when the entry resolved to `key`, compared without regard to
-    case. An ignored row has no canonical and matches no key."""
+    case. An entry that states no key (a file another scorer wrote) matches no key."""
     return "canonical" in entry and str(entry["canonical"]).lower() == key.lower()
 
 

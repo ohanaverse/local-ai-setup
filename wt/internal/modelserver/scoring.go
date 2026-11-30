@@ -26,11 +26,40 @@ type Scoring struct {
 // cache; the catalog is parsed afresh each time (measured under 3 ms a call,
 // see BenchmarkDefaultScoring). It never fails: what is wrong is the
 // Result's Info.Problem and Notes, and the catalog's notes.
+//
+// The wt-model home's [scoring] table is read through config.ScoringSettings
+// so that a config.toml that does not parse, or a [scoring] file value that
+// is refused, is not lost when the default path takes over: the host's detail
+// leads the Notes (as `wt-model model list` shows it), and when the scores
+// file is then unusable the Problem a session sees gains one path-free clause
+// naming the cause. A usable file answers as before: sessions are told
+// nothing about a setting the host fell back from.
 func defaultScoring() Scoring {
 	l := identity.Load(identity.DefaultOverlayPath())
-	res := scores.Load(scores.Path(config.ScoringFile()), &l.Catalog)
+	sh, warns, serr := config.ScoringSettings()
+	var pre []string
+	if serr != nil {
+		pre = append(pre, "scores: "+serr.Error()+"; the default scores file is used")
+		sh = config.ScoringHome{}
+	}
+	for _, w := range warns {
+		pre = append(pre, "scores: "+w)
+	}
+	res := scores.Load(scores.Path(sh.File), &l.Catalog)
+	if len(pre) > 0 {
+		// A fresh slice: res.Notes may be the process cache's own.
+		res.Notes = append(pre, res.Notes...)
+		if !res.Usable && res.Info.Problem != "" {
+			res.Info.Problem += settingFaultClause
+		}
+	}
 	return Scoring{Result: res, Catalog: &l.Catalog, Join: scores.NewJoiner(&l.Catalog, res.Index)}
 }
+
+// settingFaultClause ends a session's scores problem when the host's [scoring]
+// setting was refused and the default path was read instead. It names no path
+// and no value.
+const settingFaultClause = " (the wt-model config.toml [scoring] setting was not used)"
 
 // scoring is this request's read through Deps.Scoring; the zero Scoring (no
 // scores, a nil Joiner) when the seam is unset.

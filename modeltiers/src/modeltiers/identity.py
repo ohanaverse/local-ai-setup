@@ -31,14 +31,21 @@ UNMATCHED = "unmatched"  # it names no identity, or one the catalog lacks
 SHOWN_MAX = 64
 
 
+def printable(value: str) -> str:
+    """A line from wt's documents that is printed whole: every character that
+    does not print (a control character, an escape) replaced with `?`, the
+    length left alone."""
+    return "".join(char if char.isprintable() else "?" for char in value)
+
+
 def shown(value: str) -> str:
     """A value from wt's documents as a note or a warning repeats it: every
     character that does not print replaced with `?`, and at most SHOWN_MAX
     characters, a longer value cut and ended with `...`."""
-    printable = "".join(char if char.isprintable() else "?" for char in value)
-    if len(printable) <= SHOWN_MAX:
-        return printable
-    return printable[: SHOWN_MAX - 3] + "..."
+    clean = printable(value)
+    if len(clean) <= SHOWN_MAX:
+        return clean
+    return clean[: SHOWN_MAX - 3] + "..."
 
 
 # inventory provider_id or source name -> (models.dev provider, suffixes the

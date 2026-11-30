@@ -754,6 +754,27 @@ def test_a_catalog_note_is_a_warning_on_stderr(
     assert CATALOG_NOTE_WARNING in capsys.readouterr().err
 
 
+def test_a_catalog_note_is_printed_whole_with_control_characters_replaced(
+    specs: SourceSpecs,
+    good_answers: Answers,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A note quotes overlay text, so an escape sequence in it must not reach
+    the terminal; unlike a value `shown` repeats, a note is not shortened (a
+    long one carries the whole reason)."""
+    doc = json.loads(CATALOG.read_text())
+    long_tail = "x" * 200
+    doc["notes"] = [f'identity: entry \x1b[31m"clef"\x07: {long_tail}']
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps(doc))
+    args = ["run", "--inventory", str(INVENTORY), "--catalog", str(catalog)]
+    assert cli.main(args, deps=_deps(specs, good_answers)[0]) == 0
+    err = capsys.readouterr().err
+    assert f'warning: catalog: identity: entry ?[31m"clef"?: {long_tail}\n' in err
+    assert "\x1b" not in err and "\x07" not in err
+
+
 def test_the_report_names_the_catalog(
     specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]
 ) -> None:
