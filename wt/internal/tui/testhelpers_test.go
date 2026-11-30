@@ -20,8 +20,8 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/gittest"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/scores"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/themes"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/usage"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/worktree"
 )
@@ -71,7 +71,7 @@ func stubUsageStore(t *testing.T) usage.Store {
 }
 
 // TestMain isolates what this package's tests reach: the config home, git,
-// the tiers file and the worktree picker's PR lookups. The model picker reads
+// the scores file and the worktree picker's PR lookups. The model picker reads
 // the model server's catalog through a fake (fakeModels), so nothing here
 // probes a provider or starts a model.
 func TestMain(m *testing.M) {
@@ -83,10 +83,12 @@ func TestMain(m *testing.M) {
 	// build theirs in temp directories — gitenv.IsolateForTest carries the
 	// full rationale.
 	gitenv.IsolateForTest()
-	// No model table may read the developer's tiers.toml (or the one a
-	// MODELTIERS_OUT in their shell names): every TIER cell is "-" unless a
-	// test names a file of its own (tiers.IsolateForTest).
-	tiers.IsolateForTest()
+	// No test may read the developer's scores.toml (or the one a
+	// WT_SCORES_FILE in their shell names). The package reads scores only
+	// from the model server's wire fields, which the tests fill by hand
+	// (withScores); this keeps that true should a read ever creep in
+	// (scores.IsolateForTest; the import is the test binary's only).
+	scores.IsolateForTest()
 	// The worktree picker's PR lookups (loadRowPRsCmd, cleanup.FillPRs):
 	// unstubbed, a test that runs a picker load's commands would run the
 	// developer's gh against GitHub. A test that wants PRs passes its own
@@ -330,11 +332,11 @@ func stubRunning(t *testing.T, ids ...string) {
 // catalogFor is the model server's catalog for cfg's models, as the server
 // would build it: each row's location from cfg, a cloud row (or a local one in
 // flowRunning) running and launchable, any other local row stopped and
-// startable, in cfg's order, each rated from the tiers file the test names
-// (writeTiers), as the server rates its rows.
+// startable, in cfg's order, each carrying the score fields testScores holds
+// for its provider_id/model_name (withScores, scoreFixture), as the server
+// fills them from its scores file.
 func catalogFor(t *testing.T, cfg *config.Config) modelapi.Catalog {
 	t.Helper()
-	ratings := tiers.Load()
 	cat := modelapi.Catalog{Schema: 1, Generated: "2026-11-16T12:00:00Z"}
 	for i, m := range cfg.Models {
 		loc, err := cfg.ResolveLocation(m)
@@ -352,11 +354,11 @@ func catalogFor(t *testing.T, cfg *config.Config) modelapi.Catalog {
 		if loc == config.LocationLocal && !flowRunning[m.ID] {
 			r.State, r.Action = modelapi.StateStopped, modelapi.ActionStart
 		}
-		if e := ratings.Rating(m.ProviderID, m.ModelName); e.Rated() || e.HasAligned {
-			r.Tier, r.TierCode, r.Confidence, r.TierSources = e.Tier, e.Code, e.Confidence, e.Sources
-			if e.HasAligned {
-				a := e.Aligned
-				r.Aligned = &a
+		if s, ok := testScores[m.ProviderID+"/"+m.ModelName]; ok {
+			r.ScoreDisplay, r.ScoreLabel, r.ScoreSummary, r.ScoreRated = s.display, s.label, s.summary, s.rated
+			if s.hasSort {
+				v := s.sort
+				r.ScoreSort = &v
 			}
 		}
 		cat.Rows = append(cat.Rows, r)

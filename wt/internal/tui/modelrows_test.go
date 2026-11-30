@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
@@ -9,7 +10,6 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/catalog"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/usage"
 )
 
@@ -56,19 +56,45 @@ func TestBuildRowsCountsAreAgentScoped(t *testing.T) {
 	}
 }
 
-// sortEntry is the tier entry for the sort tests. A score of -1 is a row with
-// no aligned score; any other value is the aligned score the TIER column
-// would show.
-func sortEntry(score float64) tiers.Entry {
+// scoreSort is the sort tests' score: -1 is a row the scorer gave no sort;
+// any other value is the wire's score_sort.
+func scoreSort(score float64) *float64 {
 	if score < 0 {
-		return tiers.Entry{}
+		return nil
 	}
-	return tiers.Entry{Tier: "standard", Code: "S", Aligned: score, HasAligned: true}
+	return f64(score)
 }
 
-// sortCloud is a cloud row with the given id and score.
+// withScore is r carrying sort as its wire row's score, as the model server
+// sends it: a rated display (S and the rounded sort) and score_sort, or
+// neither for a nil sort. A row with no wire row gets one whose state is the
+// row's own (catalog.Row.Ready reads the wire state whenever there is one).
+func withScore(r tableRow, sort *float64) tableRow {
+	if r.Wire == nil {
+		state := modelapi.StateStopped
+		switch {
+		case r.Running && r.Loading:
+			state = modelapi.StateLoading
+		case r.Running || r.Location != config.LocationLocal:
+			state = modelapi.StateRunning
+		}
+		r.Wire = &modelapi.Row{ID: r.Model.ID, State: state}
+	}
+	if sort != nil {
+		r.Wire.ScoreDisplay, r.Wire.ScoreSort, r.Wire.ScoreRated = fmt.Sprintf("S%.0f", *sort), sort, true
+	}
+	return r
+}
+
+// scoreRow is a cloud row of the given id and family whose wire row carries
+// sort as its score (nil: none).
+func scoreRow(id, family string, sort *float64) tableRow {
+	return withScore(tableRow{Row: catalog.Row{Location: config.LocationCloud, Model: config.Model{ID: id, Family: family}}}, sort)
+}
+
+// sortCloud is a cloud row with the given id and score (-1: none).
 func sortCloud(id string, score float64) tableRow {
-	return tableRow{Row: catalog.Row{Location: config.LocationCloud, Model: config.Model{ID: id}}, tier: sortEntry(score)}
+	return scoreRow(id, "", scoreSort(score))
 }
 
 // fam tags a row with a model family, for the family-order tests.
@@ -76,12 +102,12 @@ func fam(r tableRow, f string) tableRow { r.Model.Family = f; return r }
 
 // sortLocal is a local row, running and/or loading, with the given score.
 func sortLocal(id string, running, loading bool, score float64) tableRow {
-	return tableRow{Row: catalog.Row{Location: config.LocationLocal, Running: running, Loading: loading, Model: config.Model{ID: id}}, tier: sortEntry(score)}
+	return withScore(tableRow{Row: catalog.Row{Location: config.LocationLocal, Running: running, Loading: loading, Model: config.Model{ID: id}}}, scoreSort(score))
 }
 
 // sortNative is a native (agent-own) cloud row with the given score.
 func sortNative(id string, score float64) tableRow {
-	return tableRow{Row: catalog.Row{Location: config.LocationCloud, Model: config.Model{ID: id, Native: true}}, tier: sortEntry(score)}
+	return withScore(tableRow{Row: catalog.Row{Location: config.LocationCloud, Model: config.Model{ID: id, Native: true}}}, scoreSort(score))
 }
 
 // sortProfile is a slot-profile row with the given index and name.
@@ -100,14 +126,13 @@ func sortAlias(id string, loc config.Location, running bool, score float64) tabl
 	if running {
 		state = modelapi.StateRunning
 	}
-	return tableRow{
+	return withScore(tableRow{
 		Row: catalog.Row{
 			Location: loc, Running: running,
 			Model: config.Model{ID: id, Family: config.AliasProvider},
 			Wire:  &modelapi.Row{ID: id, Kind: modelapi.KindAlias, State: state},
 		},
-		tier: sortEntry(score),
-	}
+	}, scoreSort(score))
 }
 
 func assertOrder(t *testing.T, rows []tableRow, want string) {
@@ -135,7 +160,7 @@ func TestSortRowsBands(t *testing.T) {
 }
 
 // TestSortRowsAliasesByScoreThenID pins the order inside the alias band: the
-// score the TIER column shows, highest first, ties by id, and an alias with
+// wire's score_sort, highest first, ties by id, and an alias with
 // no score after every scored one. All of them share the family "alias", so
 // this also pins that an unscored alias does not borrow the best alias score
 // the way an unscored model borrows its family's.
@@ -152,8 +177,8 @@ func TestSortRowsAliasesByScoreThenID(t *testing.T) {
 	assertOrder(t, rows, "alias/top,alias/tie-a,alias/tie-b,alias/low,alias/none-a,alias/none-b")
 }
 
-// TestSortRowsUnscoredAliasesSortByID pins the no-tiers.toml case: every
-// alias is unscored, so the band is alphabetical by id.
+// TestSortRowsUnscoredAliasesSortByID pins the no-scores case: every alias is
+// unscored, so the band is alphabetical by id.
 func TestSortRowsUnscoredAliasesSortByID(t *testing.T) {
 	rows := []tableRow{
 		sortAlias("alias/b", config.LocationCloud, false, -1),
@@ -220,23 +245,67 @@ func TestSortRowsRunningLocalFollowsProfiles(t *testing.T) {
 	assertOrder(t, rows, "profile/p,run-high,run-low,run-unscored,cloud-best,local-idle")
 }
 
-// TestSortRowsByScoreThenID pins the order inside a band: score descending;
-// scores that round to the same whole number tie and fall to id; a row with
-// no score sorts after every scored row, a score of 0 included, and
+// TestSortRowsByScoreThenID pins the order inside a band: score_sort
+// descending, compared as the raw number; equal sorts tie and fall to id; a
+// row with no sort sorts after every scored row, a sort of 0 included, and
 // alphabetically among the unscored.
 func TestSortRowsByScoreThenID(t *testing.T) {
 	rows := []tableRow{
 		sortCloud("unscored-b", -1),
 		sortCloud("zero", 0),
-		sortCloud("tie-z", 44.6), // rounds to 45
+		sortCloud("tie-z", 45.2),
 		sortCloud("low", 3),
-		sortCloud("tie-a", 45.4), // rounds to 45
+		sortCloud("tie-a", 45.2),
 		sortCloud("unscored-a", -1),
 		sortCloud("top", 70),
-		sortCloud("near-zero", 0.4), // rounds to 0, ties with zero
+		sortCloud("near-zero", 0.4), // above zero: the raw sort, not the rounded display
 	}
 	sortRows(rows)
 	assertOrder(t, rows, "top,tie-a,tie-z,low,near-zero,zero,unscored-a,unscored-b")
+}
+
+// TestSortRowsSplitsTheOldRoundedTies pins that rows are ordered by the raw
+// score_sort, not by the rounded number a display shows: 44.3 and 43.6 both
+// show 44, and the higher sort is first even though the id tie-break would
+// put the other first (the order the rounded tiers score gave).
+func TestSortRowsSplitsTheOldRoundedTies(t *testing.T) {
+	rows := []tableRow{sortCloud("a", 43.6), sortCloud("z", 44.3)}
+	sortRows(rows)
+	assertOrder(t, rows, "z,a")
+}
+
+// TestSortRowsFamilyBorrowUsesTheRawBest pins the family fallback on raw
+// sorts: an unscored row borrows its family's highest score_sort (44.3, not
+// a rounded 44) and so sorts right after the row it borrowed from and above
+// the family's lower-scored row.
+func TestSortRowsFamilyBorrowUsesTheRawBest(t *testing.T) {
+	rows := []tableRow{
+		scoreRow("fam/y", "fam", f64(30.1)),
+		scoreRow("fam/z", "fam", nil),
+		scoreRow("fam/x", "fam", f64(44.3)),
+	}
+	sortRows(rows)
+	assertOrder(t, rows, "fam/x,fam/z,fam/y")
+}
+
+// TestSortRowsZeroScoreBeatsUnscored pins that a score_sort of 0 is a score:
+// the pointer, not the value, says whether a row has one, so a 0 row ranks
+// above a row with no sort and no family to borrow from.
+func TestSortRowsZeroScoreBeatsUnscored(t *testing.T) {
+	rows := []tableRow{scoreRow("a-none", "", nil), scoreRow("z-zero", "", f64(0))}
+	sortRows(rows)
+	assertOrder(t, rows, "z-zero,a-none")
+}
+
+// TestSortRowsUnratedButScoredStillSorts pins that an unrated entry the
+// scorer still scored (display "9", no tier) orders by its score_sort like any
+// other: below a higher-scored rated row, above a row with no score.
+func TestSortRowsUnratedButScoredStillSorts(t *testing.T) {
+	unrated := scoreRow("b-unrated", "", nil)
+	unrated.Wire.ScoreDisplay, unrated.Wire.ScoreSort = "9", f64(9.3)
+	rows := []tableRow{scoreRow("a-none", "", nil), unrated, scoreRow("c-quick", "", f64(31.2))}
+	sortRows(rows)
+	assertOrder(t, rows, "c-quick,b-unrated,a-none")
 }
 
 // TestSortRowsTiedScoresGroupByFamily pins that rows tied on score sit with
@@ -273,7 +342,7 @@ func TestSortRowsUnscoredFollowsItsFamily(t *testing.T) {
 	sortRows(rows)
 	assertOrder(t, rows, "ollama/mm,openrouter/mm,omlx/mm,other,a/lonely,a-nofamily")
 	for _, r := range rows {
-		if r.Model.ID == "openrouter/mm" && r.tier.Rated() {
+		if r.Model.ID == "openrouter/mm" && scoreOf(r).scored() {
 			t.Errorf("borrowing a family score for position must not rate the row")
 		}
 	}
@@ -445,22 +514,4 @@ func TestBuildRowsPricesEachRowOnce(t *testing.T) {
 	// the flat price, and no mark.
 	rows[0].Model.Cost.TimePrices[0].Timezone = "Nowhere/None"
 	check("after the row changed under the table")
-}
-
-// TestBuildRowsSortByTheTiersFileScore pins the path from a written tiers
-// file to the order: buildRows rates each row from the file and sortRows
-// orders by the rounded aligned score, highest first, with a model the file
-// does not list after the scored ones. The file is the one writeTiers puts
-// under a temporary MODELTIERS_OUT.
-func TestBuildRowsSortByTheTiersFileScore(t *testing.T) {
-	writeTiers(t) // openrouter/a 44, omlx/qwen3.8 31, openrouter/b 9 (unrated)
-	models := []config.Model{
-		{ID: "openrouter/zzz", ProviderID: "openrouter", ModelName: "zzz"},
-		{ID: "openrouter/b", ProviderID: "openrouter", ModelName: "b"},
-		{ID: "openrouter/a", ProviderID: "openrouter", ModelName: "a"},
-		{ID: "ollama/q", ProviderID: "ollama", ModelName: "q"},
-	}
-	rows := buildRows(tableInput{cfg: rowsTestCfg(), agent: "claude", models: models, now: pickerMonday})
-	sortRows(rows)
-	assertOrder(t, rows, "openrouter/a,openrouter/b,ollama/q,openrouter/zzz")
 }

@@ -7,16 +7,8 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/catalog"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
-	"github.com/ohanaverse/local-ai-setup/wt/internal/tiers"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/usage"
 )
-
-// loadTiers reads modeltiers' advisory tiers file (tiers.toml), once for each
-// table that is built (buildRows). It never fails: a missing or unparseable
-// file is no ratings, and the TIER cells are all "-". Tests point it at a
-// file of their own through MODELTIERS_OUT (tiers.IsolateForTest in
-// TestMain points it at no file).
-var loadTiers = tiers.Load
 
 // pickerNow is the clock a model table reads its prices at. It is read once
 // for each table that is built (buildRows), never while one is drawn. A test
@@ -40,12 +32,10 @@ type tableRow struct {
 	// draws the table resolves again. Neither is set for a row with no clock.
 	in    config.PriceInForce
 	timed bool
-	// tier is the model's rating in the tiers file (tiers.Index.Rating): the
-	// zero Entry, which shows as "-", for a model the file gives neither a
-	// tier nor an aligned score and for a slot-profile row. slotTiers is a
-	// slot-profile row's: each slot's model's short form (tiers.Entry.Short),
-	// by slot, for the slots whose model is rated.
-	tier      tiers.Entry
+	// slotTiers is a slot-profile row's: each slot's model's score as the
+	// slot line shows it (scoreView.short), by slot, for the slots whose
+	// model is rated (wireSlotTiers). A model row's own score is read from
+	// its wire row (scoreOf), never stored here.
 	slotTiers map[string]string
 	// shortBlock is the mode line's one-line form of a blocked row's reason,
 	// used only when the full reason does not fit there (a blocked Claude
@@ -140,33 +130,13 @@ func buildRows(in tableInput) []tableRow {
 			counts = in.usage.Counts(ids)
 		}
 	}
-	ratings := loadTiers()
+	// The rows carry no wire row, so no score: a score is read from the
+	// model server's wire fields only (scoreOf), and every TIER cell here is
+	// "-".
 	for i := range out {
 		out[i].counts = counts[out[i].Model.ID]
-		out[i].rate(ratings)
 	}
 	return out
-}
-
-// rate looks the row's model up in the tiers file by the identity modeltiers
-// keys it by (provider_id and model_name, the inventory's own fields). A
-// slot-profile row is not a model and has no rating of its own; each of its
-// slots' models is looked up instead, for the slot line.
-func (r *tableRow) rate(ratings tiers.Index) {
-	if r.Profile == nil {
-		r.tier = ratings.Rating(r.Model.ProviderID, r.Model.ModelName)
-		return
-	}
-	for slot, m := range r.Profile.Models {
-		// The slot line names rated models only: a bare score after a
-		// model name would read as part of it.
-		if e := ratings.Rating(m.ProviderID, m.ModelName); e.Rated() {
-			if r.slotTiers == nil {
-				r.slotTiers = map[string]string{}
-			}
-			r.slotTiers[slot] = e.Short()
-		}
-	}
 }
 
 // isAlias reports whether the row is an alias row (#596), by the Kind the
@@ -182,17 +152,22 @@ func isAlias(r tableRow) bool {
 //  1. native models, alphabetical by id (#172: a native model carries no
 //     per-token price and is the agent's own subscription model);
 //  2. slot-profile rows, alphabetical by their id (profile/<name>);
-//  3. alias rows, by their own tier score, highest first, a row with no score
+//  3. alias rows, by their own score, highest first, a row with no score
 //     after the scored ones, ties by id; whatever their state (running,
 //     blocked, local or cloud) they stay in this band;
 //  4. local models that are ready to answer (running, not still loading),
-//     by tier score, highest first;
-//  5. every other model, by tier score, highest first.
+//     by score, highest first;
+//  5. every other model, by score, highest first.
+//
+// A row's score is its wire row's score_sort (scoreOf), compared as the raw
+// number: two rows whose displays show the same rounded score still order by
+// it. A row with no score_sort is unscored, whatever its display says (a
+// scored entry whose scorer wrote no sort sorts with the unscored rows).
 //
 // In bands 4 and 5 a model with no score takes the best score of its family's
 // scored rows for its place only (its TIER cell still shows "-"), and sorts
 // right after the scored row it borrowed from, so a model added since the
-// last modeltiers run sits with its family instead of at the end of the list.
+// last scorer run sits with its family instead of at the end of the list.
 // An alias borrows nothing: every alias has the family "alias", so the rule
 // would hand an unscored one the best alias score.
 //
@@ -200,9 +175,7 @@ func isAlias(r tableRow) bool {
 // family (alphabetical, a model with no family after the named ones) and then
 // by id, so a family's models sit together instead of being split by provider
 // prefix; a model whose family has no scored row still sorts after every
-// placed one. The score compared is the one the TIER column shows (rounded),
-// so rows that look tied are ordered by family and id. Cost and usage no
-// longer order anything.
+// placed one. Cost and usage no longer order anything.
 //
 // This order is also the pickers' default selection when nothing usable was
 // remembered: newPickModel never calls Select, so its highlighted row is index
@@ -230,20 +203,26 @@ func sortRows(rows []tableRow) {
 		}
 		return 4
 	}
+	// own is the score a row's own wire row gives it to sort by (score_sort,
+	// the raw number), and whether it has one.
+	own := func(r tableRow) (float64, bool) {
+		v := scoreOf(r)
+		return v.sort, v.hasSort
+	}
 	// familyBest is the highest score among each family's scored rows, keyed
 	// by non-empty family only, so a row with no family never borrows.
-	familyBest := map[string]int{}
+	familyBest := map[string]float64{}
 	for _, r := range rows {
-		if sc, ok := r.tier.Score(); ok && r.Model.Family != "" {
+		if sc, ok := own(r); ok && r.Model.Family != "" {
 			if best, seen := familyBest[r.Model.Family]; !seen || sc > best {
 				familyBest[r.Model.Family] = sc
 			}
 		}
 	}
-	// place is the score a row sorts by, and whether the row's own tier gave
+	// place is the score a row sorts by, and whether the row's own score gave
 	// it (false for a score borrowed from its family).
-	place := func(r tableRow) (score int, ok, own bool) {
-		if sc, has := r.tier.Score(); has {
+	place := func(r tableRow) (score float64, ok, isOwn bool) {
+		if sc, has := own(r); has {
 			return sc, true, true
 		}
 		sc, ok := familyBest[r.Model.Family]
@@ -256,8 +235,8 @@ func sortRows(rows []tableRow) {
 		}
 		if band(a) == 2 {
 			// Aliases: own score only, scored before unscored, then id.
-			sa, oka := a.tier.Score()
-			sb, okb := b.tier.Score()
+			sa, oka := own(a)
+			sb, okb := own(b)
 			if oka != okb {
 				return oka
 			}
