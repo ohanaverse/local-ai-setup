@@ -61,8 +61,10 @@ func aliasListCmd(h *host, rec servestate.Store) *cobra.Command {
 			"  ALIAS     the alias id\n" +
 			"  TARGETS   order:model for each target, lowest order first tried (a redirect\n" +
 			"            shows the targets of the alias it redirects to)\n" +
-			"  CONTEXT   the window the alias declares: the smallest of its targets'\n" +
-			"            windows, - when any target's window is unknown\n" +
+			"  CONTEXT   the window the alias declares: its own context_window, else the\n" +
+			"            smallest of its targets' windows (a target with none stated\n" +
+			"            counts at the default 262144), - when a target is native with\n" +
+			"            no window\n" +
 			"  SESSIONS  client sessions of the running model server using it, - when no\n" +
 			"            server is running (read through serve's runtime record)\n" +
 			"  ROUTED    yes when LiteLLM's database has a row for it, no when it has none,\n" +
@@ -314,9 +316,10 @@ func aliasSetCmd(h *host, rec servestate.Store) *cobra.Command {
 			"is left is a registered model id, else the value is refused as typed. An alias targets no alias and no native model. It may have\n" +
 			"several local targets (a start starts each in turn), but no two of one\n" +
 			"exclusive family such as mtplx, which runs one model at a time.\n\n" +
-			"The window the alias declares is the smallest of its targets' windows, and\n" +
-			"none when any target's is unknown. A set that makes it smaller, or unknown\n" +
-			"where it was known, asks first (client sessions already running keep the\n" +
+			"The window the alias declares is its own context_window when it has one, else\n" +
+			"the smallest of its targets' windows (a target with none stated counts at the\n" +
+			"default 262144). A set that makes it smaller, or none\n" +
+			"where there was one, asks first (client sessions already running keep the\n" +
 			"window they launched with); --accept-smaller-window answers yes.\n\n" +
 			"The LiteLLM routes are synced once afterwards: the alias's database rows are\n" +
 			"added before the old ones are deleted, so a re-point has no gap. When the\n" +

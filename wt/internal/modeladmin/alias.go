@@ -81,6 +81,9 @@ func ConfigWithAlias(cfg *config.Config, r AliasRequest) (*config.Config, config
 	out := *cfg
 	out.Aliases = slices.Clone(cfg.Aliases)
 	if i := slices.IndexFunc(out.Aliases, func(o config.Alias) bool { return o.ID == a.ID }); i >= 0 {
+		// A request sets targets only: the alias's own window override, which
+		// the write leaves in its table, stays.
+		a.ContextWindow = out.Aliases[i].ContextWindow
 		out.Aliases[i] = a
 	} else {
 		out.Aliases = append(out.Aliases, a)
@@ -454,7 +457,13 @@ func CheckRename(cfg *config.Config, r RenameRequest) (*config.Config, config.Al
 		return nil, config.Alias{}, err
 	}
 	after, nw := ConfigWithAlias(cfg, req)
+	// A rename never changes the window: the new alias takes the old one's
+	// own window override, and the redirect holds none.
+	nw.ContextWindow = old.ContextWindow
 	for i := range after.Aliases {
+		if after.Aliases[i].ID == r.New {
+			after.Aliases[i].ContextWindow = old.ContextWindow
+		}
 		if after.Aliases[i].ID == r.Old {
 			after.Aliases[i] = config.Alias{ID: r.Old, RedirectTo: r.New}
 		}
@@ -484,6 +493,11 @@ func RenameAlias(r RenameRequest) error {
 		// order Old had even if a later edit reorders the file.
 		if err := d.SetAliasTargets(r.New, req.targetRows()); err != nil {
 			return err
+		}
+		if old.ContextWindow > 0 {
+			if err := d.SetAliasContextWindow(r.New, old.ContextWindow); err != nil {
+				return err
+			}
 		}
 		return d.RedirectAlias(r.Old, r.New)
 	})
