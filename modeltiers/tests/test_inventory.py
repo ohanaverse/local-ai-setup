@@ -19,7 +19,7 @@ def test_reads_registry_providers_and_rows() -> None:
     inv = inventory.parse_inventory(INVENTORY.read_text())
     assert inv.registry == "/home/owner/.config/local-ai/registry.toml"
     assert inv.providers == {"mtplx": "partial", "ollama": "ok", "omlx": "ok"}
-    assert inv.rows[0] == InventoryRow("ollama", "glm-5.3:cloud", "cloud", True)
+    assert inv.rows[0] == InventoryRow("ollama", "glm-5.3:cloud", "cloud", True, "glm-5.3")
     assert [(r.provider_id, r.model_name) for r in inv.rows] == [
         ("ollama", "glm-5.3:cloud"),
         ("ollama", "deepseek-v4-pro:cloud"),
@@ -43,6 +43,30 @@ def test_discovered_and_missing_rows_are_kept() -> None:
     by_name = {r.model_name: r for r in inv.rows}
     assert by_name["gemma4:31b-mlx"].registered is False  # discovered
     assert by_name["medgemma:27b"].location == "local"  # status "missing" in the fixture
+
+
+def test_identity_name_is_read_and_defaults_to_empty() -> None:
+    inv = inventory.parse_inventory(INVENTORY.read_text())
+    by_name = {r.model_name: r for r in inv.rows}
+    assert by_name["glm-5.3:cloud"].identity_name == "glm-5.3"
+    assert by_name["gemma4:31b-mlx"].identity_name == ""
+    assert inv.identity_keys is True
+
+
+def test_a_row_without_the_key_has_an_empty_identity_name_and_the_document_says_so() -> None:
+    doc = json.loads(INVENTORY.read_text())
+    for row in doc["models"]:
+        row.pop("identity_name", None)
+    inv = inventory.parse_inventory(json.dumps(doc))
+    assert all(r.identity_name == "" for r in inv.rows)
+    assert inv.identity_keys is False
+
+
+def test_a_non_string_identity_name_is_an_inventory_error() -> None:
+    doc = json.loads(INVENTORY.read_text())
+    doc["models"][1]["identity_name"] = 7
+    with pytest.raises(InventoryError, match="identity_name is not a string"):
+        inventory.parse_inventory(json.dumps(doc))
 
 
 def test_a_provider_that_is_not_ok_is_named_in_a_warning() -> None:

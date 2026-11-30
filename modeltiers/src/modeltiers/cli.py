@@ -30,8 +30,10 @@ from modeltiers import (
     show,
     snapshots,
 )
+from modeltiers import catalog as catalog_mod
 from modeltiers import contracts as contracts_mod
 from modeltiers import inventory as inventory_mod
+from modeltiers.catalog import RunIdentity
 from modeltiers.errors import ConfigError, ModelTiersError
 from modeltiers.fetch import Fetcher, Resolver, Sleep, http_fetcher, http_resolver
 from modeltiers.inventory import RunWt
@@ -56,6 +58,7 @@ class Deps:
     sleep: Sleep = time.sleep
     now: Callable[[], datetime] = _utc_now
     run_wt: RunWt = inventory_mod.run_wt
+    run_identity: RunIdentity = catalog_mod.run_wt_identity
     specs: SourceSpecs = field(default_factory=loader.build_specs)
     aliases_path: Path | None = None  # None: the committed data/aliases.toml
     contracts_path: Path | None = None  # None: the committed data/contracts.toml
@@ -113,6 +116,12 @@ def _parser() -> argparse.ArgumentParser:
         metavar="FILE",
         type=Path,
         help="read saved `wt-model model list --json` output instead of running wt-model",
+    )
+    run.add_argument(
+        "--catalog",
+        metavar="FILE",
+        type=Path,
+        help="read saved `wt-model identity list --json` output instead of running wt-model",
     )
     shown = commands.add_parser("show", help="print the tier table from tiers.toml")
     shown.add_argument("--candidates", action="store_true", help="list the candidates too")
@@ -209,6 +218,11 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
     vendors = cards.load_vendors(deps.vendors_path)
     inventory = inventory_mod.load_inventory(path=args.inventory, run_wt=deps.run_wt)
     _check_registry(inventory, dry_run=args.dry_run)
+    catalog = catalog_mod.load_catalog(path=args.catalog, run_wt=deps.run_identity)
+    for note in catalog.notes:
+        _warn(f"catalog: {note}")
+    if not inventory.identity_keys:
+        _warn("the inventory has no identity_name on any row; every row will be unmatched")
     for line in inventory_mod.provider_warnings(inventory):
         _warn(line)
     now = deps.now()
@@ -232,6 +246,11 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
     print(
         f"inventory: {len(inventory.rows)} models "
         f"({inventory.native_dropped} native rows dropped), registry {inventory.registry}"
+    )
+    keyed = sum(1 for item in catalog.identities if item.key is not None)
+    print(
+        f"catalog: {catalog.version}, {len(catalog.identities)} identities "
+        f"({keyed} with a models.dev key)"
     )
     for result in sources.results():
         print(_source_line(result))

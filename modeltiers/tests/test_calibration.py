@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import ALIGN_MIN, FIXTURES, INVENTORY, T0, scaled_openrouter
+from conftest import ALIGN_MIN, CATALOG, FIXTURES, INVENTORY, T0, scaled_openrouter
 from fakes import FakeFetcher, FakeResolver, Sleeps
 
 from modeltiers import cli, fetch
@@ -22,12 +22,17 @@ from modeltiers.loader import SourceSpecs
 UNCALIBRATED = FIXTURES / "aliases.toml"
 CALIBRATED = FIXTURES / "aliases_calibrated.toml"
 CONTRACTS = FIXTURES / "contracts.toml"
-RUN = ["run", "--inventory", str(INVENTORY)]
+RUN = ["run", "--inventory", str(INVENTORY), "--catalog", str(CATALOG)]
 Answers = dict[str, list[bytes | Exception]]
 
 MTPLX_WARNING = (
     "warning: provider mtplx probe status is partial; "
     "models it would have discovered may be absent from this run\n"
+)
+
+CATALOG_NOTE_WARNING = (
+    "warning: catalog: identity: overlay /Users/user_name/.config/wt-model/identity.toml: "
+    'entry "clef": evidence needs a date\n'
 )
 
 
@@ -109,8 +114,8 @@ def test_an_alias_for_a_model_the_inventory_no_longer_has_is_silent(
 ) -> None:
     assert cli.main([*RUN, "--dry-run"], deps=_deps(specs, good_answers)) == 0
     captured = capsys.readouterr()
-    # Only the fixture's mtplx probe warning: nothing about the unused alias.
-    assert captured.err == MTPLX_WARNING
+    # Only the fixture's catalog note and mtplx probe warning: nothing about the unused alias.
+    assert captured.err == CATALOG_NOTE_WARNING + MTPLX_WARNING
     assert "MTPLX" not in captured.out
 
 

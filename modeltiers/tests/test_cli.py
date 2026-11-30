@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import (
     ALIGN_MIN,
+    CATALOG,
     FIXTURES,
     INVENTORY,
     SAMPLE,
@@ -18,20 +19,22 @@ from conftest import (
 )
 from fakes import FakeFetcher, FakeResolver, Sleeps
 
+from modeltiers import catalog as catalog_mod
 from modeltiers import cli, fetch, snapshots
-from modeltiers.errors import FetchError, InventoryError
+from modeltiers.errors import CatalogError, FetchError, InventoryError
 from modeltiers.identity import HOST_NOTE
 from modeltiers.loader import SourceSpecs
 
 T1 = T0 + timedelta(days=7)
 ALIASES = FIXTURES / "aliases.toml"
 CONTRACTS = FIXTURES / "contracts.toml"
-RUN = ["run", "--inventory", str(INVENTORY)]
+RUN = ["run", "--inventory", str(INVENTORY), "--catalog", str(CATALOG)]
 DRY = [*RUN, "--dry-run"]
 Answers = dict[str, list[bytes | Exception]]
 
 HEAD = f"""\
 inventory: 8 models (1 native rows dropped), registry /home/owner/.config/local-ai/registry.toml
+catalog: fixture-1, 6 identities (5 with a models.dev key)
 modelsdev: ok, 12 records, fetched 2026-10-12T15:58:00Z
 openrouter: ok, 6 records, fetched 2026-10-12T15:58:00Z
 arena: ok, 6 records, fetched 2026-10-12T15:58:00Z
@@ -104,6 +107,12 @@ MTPLX_WARNING = (
     "models it would have discovered may be absent from this run\n"
 )
 
+# The fixture catalog's one note, warned before any source line.
+CATALOG_NOTE_WARNING = (
+    "warning: catalog: identity: overlay /Users/user_name/.config/wt-model/identity.toml: "
+    'entry "clef": evidence needs a date\n'
+)
+
 
 def failed(code: int, reason: str) -> str:
     """The last thing a failed `run` prints, on stderr."""
@@ -129,12 +138,17 @@ def _never_run_wt() -> str:
     raise AssertionError("wt must not be run when --inventory is given")
 
 
+def _never_run_identity() -> str:
+    raise AssertionError("wt-model identity list must not run when --catalog is given")
+
+
 def _deps(
     specs: SourceSpecs,
     answers: Answers,
     *,
     now: datetime = T0,
     run_wt: Callable[[], str] = _never_run_wt,
+    run_identity: Callable[[], str] = _never_run_identity,
     aliases_path: Path = ALIASES,
     contracts_path: Path = CONTRACTS,
 ) -> tuple[cli.Deps, FakeFetcher]:
@@ -146,6 +160,7 @@ def _deps(
         vendors_path=FIXTURES / "vendors.toml",
         now=lambda: now,
         run_wt=run_wt,
+        run_identity=run_identity,
         specs=specs,
         aliases_path=aliases_path,
         contracts_path=contracts_path,
@@ -163,8 +178,8 @@ def test_run_writes_the_contract_sample_and_reports(
     assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
     captured = capsys.readouterr()
     assert captured.out == first_report(out, f"wrote {out}\n")
-    # The fixture's mtplx probe is "partial".
-    assert captured.err == MTPLX_WARNING
+    # The fixture catalog's note, then the fixture's mtplx probe "partial".
+    assert captured.err == CATALOG_NOTE_WARNING + MTPLX_WARNING
     assert without_timestamps(out.read_text()) == without_timestamps(SAMPLE.read_text())
     assert [p.name for p in out.parent.iterdir()] == ["tiers.toml"]
 
@@ -176,7 +191,8 @@ def test_a_signal_too_few_models_share_is_warned_about_and_left_out(
     assert cli.main(RUN, deps=deps) == 0
     captured = capsys.readouterr()
     assert captured.err == (
-        MTPLX_WARNING
+        CATALOG_NOTE_WARNING
+        + MTPLX_WARNING
         + "warning: alignment: arena_agent is in no aligned score: 3 models have both it and "
         "intelligence_index, under the minimum of 4\n"
         + "warning: alignment: eci is in no aligned score: 3 models have both it and "
@@ -220,7 +236,7 @@ def test_snapshots_go_under_modeltiers_cache(
 def test_without_inventory_flag_wt_is_asked(
     specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    deps, _ = _deps(specs, good_answers, run_wt=INVENTORY.read_text)
+    deps, _ = _deps(specs, good_answers, run_wt=INVENTORY.read_text, run_identity=CATALOG.read_text)
     assert cli.main(["run", "--dry-run"], deps=deps) == 0
     assert capsys.readouterr().out.startswith("inventory: 8 models")
 
@@ -289,7 +305,9 @@ def test_an_existing_file_that_is_not_toml_is_treated_as_absent_and_replaced(
     captured = capsys.readouterr()
     assert captured.out == first_report(out, f"wrote {out}\n")
     assert captured.err == (
-        MTPLX_WARNING + f"warning: {out} cannot be read as TOML; it is treated as absent\n"
+        CATALOG_NOTE_WARNING
+        + MTPLX_WARNING
+        + f"warning: {out} cannot be read as TOML; it is treated as absent\n"
     )
     assert without_timestamps(out.read_text()) == without_timestamps(SAMPLE.read_text())
 
@@ -477,7 +495,7 @@ def test_an_unwritable_cache_exits_1_with_a_message(
     clash = tmp_path / "cache-is-a-file"
     clash.write_text("not a directory")
     monkeypatch.setenv("MODELTIERS_CACHE", str(clash))
-    code = cli.main(["run", "--inventory", str(INVENTORY)], deps=_deps(specs, good_answers)[0])
+    code = cli.main(RUN, deps=_deps(specs, good_answers)[0])
     assert code == 1
     err = capsys.readouterr().err
     assert "FAILED (exit 1): [Errno 20]" in err
@@ -498,6 +516,7 @@ def test_default_deps_are_the_real_seams() -> None:
     assert deps.now().tzinfo is not None
     assert deps.aliases_path is None  # the committed data/aliases.toml
     assert deps.contracts_path is None  # the committed data/contracts.toml
+    assert deps.run_identity is catalog_mod.run_wt_identity
 
 
 def test_an_invalid_aliases_file_exits_1_before_wt_and_before_any_fetch(
@@ -594,6 +613,83 @@ def test_with_no_aliases_every_row_falls_to_the_rules(
     assert "-  unrated   none    ollama/deepseek-v4-pro:cloud" in out
 
 
+# --- run: the catalog ----------------------------------------------------------
+
+
+def test_catalog_flag_reads_the_file_and_identity_list_is_not_run(
+    specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # _deps's default run_identity fails the test if it is called.
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    out = capsys.readouterr().out
+    assert "catalog: fixture-1, 6 identities (5 with a models.dev key)\n" in out
+
+
+def test_without_the_catalog_flag_identity_list_is_asked(
+    specs: SourceSpecs, good_answers: Answers
+) -> None:
+    asked: list[str] = []
+
+    def identity_list() -> str:
+        asked.append("identity list")
+        return CATALOG.read_text()
+
+    deps, _ = _deps(specs, good_answers, run_identity=identity_list)
+    argv = ["run", "--inventory", str(INVENTORY), "--dry-run"]
+    assert cli.main(argv, deps=deps) == 0
+    assert asked == ["identity list"]
+
+
+def test_a_catalog_error_exits_1_before_any_fetch(
+    specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def no_catalog() -> str:
+        raise CatalogError(
+            "wt-model is not on PATH; install it (make install) or pass --catalog FILE"
+        )
+
+    deps, fetcher = _deps(specs, good_answers, run_identity=no_catalog)
+    argv = ["run", "--inventory", str(INVENTORY), "--dry-run"]
+    assert cli.main(argv, deps=deps) == 1
+    assert capsys.readouterr().err.endswith(
+        "ERROR: modeltiers run FAILED (exit 1): wt-model is not on PATH; install it "
+        "(make install) or pass --catalog FILE; tiers.toml was not written.\n"
+    )
+    assert fetcher.calls == []
+
+
+def test_a_catalog_note_is_a_warning_on_stderr(
+    specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    assert CATALOG_NOTE_WARNING in capsys.readouterr().err
+
+
+def test_the_report_names_the_catalog(
+    specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("inventory: 8 models")
+    assert lines[1] == "catalog: fixture-1, 6 identities (5 with a models.dev key)"
+
+
+def test_an_inventory_saved_before_the_catalog_warns(
+    specs: SourceSpecs, good_answers: Answers, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    doc = json.loads(INVENTORY.read_text())
+    for row in doc["models"]:
+        row.pop("identity_name", None)
+    saved = tmp_path / "inventory.json"
+    saved.write_text(json.dumps(doc))
+    argv = ["run", "--inventory", str(saved), "--catalog", str(CATALOG), "--dry-run"]
+    assert cli.main(argv, deps=_deps(specs, good_answers)[0]) == 0
+    assert (
+        "warning: the inventory has no identity_name on any row; every row will be unmatched\n"
+        in capsys.readouterr().err
+    )
+
+
 # --- run: the redirected registry ---------------------------------------------
 
 
@@ -640,7 +736,9 @@ def test_dry_run_with_a_redirected_registry_reports_and_warns(
     assert captured.err == (
         "warning: the inventory came from /home/owner/.config/local-ai/registry.toml, "
         f"which is not {default / 'registry.toml'}; without --dry-run this run is refused "
-        "and exits 1. Set MODELTIERS_OUT to write somewhere else\n" + MTPLX_WARNING
+        "and exits 1. Set MODELTIERS_OUT to write somewhere else\n"
+        + CATALOG_NOTE_WARNING
+        + MTPLX_WARNING
     )
     assert not default.exists()
 
@@ -656,7 +754,9 @@ def test_the_registry_beside_the_default_output_file_is_accepted(
             "/home/owner/.config/local-ai/registry.toml", str(default / "registry.toml")
         )
     )
-    assert cli.main(["run", "--inventory", str(saved)], deps=_deps(specs, good_answers)[0]) == 0
+    deps, _ = _deps(specs, good_answers)
+    argv = ["run", "--inventory", str(saved), "--catalog", str(CATALOG)]
+    assert cli.main(argv, deps=deps) == 0
     assert (default / "tiers.toml").exists()
 
 
@@ -1076,7 +1176,8 @@ def test_a_catalog_that_moved_is_followed_written_and_kept_for_the_next_run(
     assert cli.main(RUN, deps=moved) == 0
     assert _card_urls(out)["anthropic/claude-fable-5"] == ANTHROPIC_MOVED_URL
     assert capsys.readouterr().err == (
-        MTPLX_WARNING
+        CATALOG_NOTE_WARNING
+        + MTPLX_WARNING
         + f"warning: vendor link anthropic: {ANTHROPIC_FIXTURE_URL} moved to {ANTHROPIC_MOVED_URL}\n"
     )
     kept = tomllib.loads((tmp_path / "cache" / "vendor-links.toml").read_text())

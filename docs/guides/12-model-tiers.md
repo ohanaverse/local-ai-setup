@@ -87,6 +87,7 @@ prints them for those files. Your models, counts and scores will differ.
 
 ```text
 inventory: 8 models (1 native rows dropped), registry /home/owner/.config/local-ai/registry.toml
+catalog: fixture-1, 6 identities (5 with a models.dev key)
 modelsdev: ok, 12 records, fetched 2026-10-12T15:58:00Z
 openrouter: ok, 6 records, fetched 2026-10-12T15:58:00Z
 arena: ok, 6 records, fetched 2026-10-12T15:58:00Z

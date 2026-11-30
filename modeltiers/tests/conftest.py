@@ -40,6 +40,10 @@ CONTRACTS_DIR = Path(__file__).parents[2] / "docs" / "contracts"
 # before it can reach a run here. Every test that needs the golden inventory
 # reads it through this name.
 INVENTORY = CONTRACTS_DIR / "model-list.sample.json"
+# The identity catalog fixture: a `wt-model identity list --json` document,
+# aligned with the golden inventory above. Every test `run` list names it with
+# `--catalog`, so no test reaches wt-model for the catalog either.
+CATALOG = FIXTURES / "catalog.json"
 # The output contract: what `run` writes for the golden fixtures.
 SAMPLE = CONTRACTS_DIR / "tiers.sample.toml"
 _STAMPS = re.compile(r'^(generated_at|fetched_at) = "[^"]*"$', re.MULTILINE)
