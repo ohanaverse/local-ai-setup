@@ -235,6 +235,33 @@ func TestAliasApplyRefusesTheWholeFileOnOneBadAlias(t *testing.T) {
 	}
 }
 
+// TestAliasApplyRefusesAZeroWindowWithItsRemedy pins that a file alias with
+// `context_window = 0` is refused with the way to clear one (apply never
+// removes an override), while another bad value keeps the reader's plain
+// message, and the registry stays byte-identical.
+func TestAliasApplyRefusesAZeroWindowWithItsRemedy(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry)
+	before := mustRead(t, path)
+	syncs := stubRouteSync(h, "")
+	for val, want := range map[string]string{
+		"0":  "apply never removes one: `alias set <alias> --target ID... --context-window 0`",
+		"-5": "context_window must be a positive whole number of tokens",
+	} {
+		body := "[[aliases]]\nid = \"alias/bad\"\ncontext_window = " + val + "\ntargets = [{ model = \"openrouter/big\" }]\n"
+		_, _, err := execAlias(t, h, "alias", "apply", writeAliasFile(t, body))
+		if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), want) {
+			t.Errorf("context_window = %s: err %v (exit %d), want %q", val, err, exitcode.Of(err), want)
+			continue
+		}
+		if val != "0" && strings.Contains(err.Error(), "never removes") {
+			t.Errorf("context_window = %s: the zero-window remedy leaked into %v", val, err)
+		}
+	}
+	if mustRead(t, path) != before || *syncs != 0 {
+		t.Fatalf("a refused file changed the registry (%v) or synced (%d)", mustRead(t, path) != before, *syncs)
+	}
+}
+
 // aliasRegistryWithRedirect is aliasRegistryWithX plus alias/old, a redirect
 // to alias/x (#687).
 const aliasRegistryWithRedirect = aliasRegistryWithX + `
@@ -317,19 +344,35 @@ func TestAliasApplyIgnoresNotes(t *testing.T) {
 	}
 }
 
-// aliasRegistryTwoBig is aliasRegistry holding alias/a and alias/b, both
-// over openrouter/big (window 262144).
-const aliasRegistryTwoBig = aliasRegistry + `
+// aliasRegistryHuge is aliasRegistry plus openrouter/huge, a model stating a
+// window (1000000) above the 262144 default, so a move to a model with no
+// stated window is a shrink.
+const aliasRegistryHuge = aliasRegistry + `
+[[models]]
+id = "openrouter/huge"
+family = "f"
+provider_id = "openrouter"
+model_name = "org/huge"
+tags = []
+context_window = 1000000
+`
+
+// aliasRegistryTwoBig is aliasRegistry holding alias/a over openrouter/big
+// (window 262144) and alias/b over openrouter/huge (window 1000000, added so
+// that moving alias/b to a target with no stated window, which reads the
+// 262144 default, is still a shrink).
+const aliasRegistryTwoBig = aliasRegistryHuge + `
 [[aliases]]
 id = "alias/a"
 targets = [{ model = "openrouter/big" }]
 
 [[aliases]]
 id = "alias/b"
-targets = [{ model = "openrouter/big" }]
+targets = [{ model = "openrouter/huge" }]
 `
 
-// shrinkBothFile makes alias/a smaller (131072) and alias/b unknown.
+// shrinkBothFile makes alias/a smaller (131072) and alias/b the default
+// window (a target with none stated, 262144, below its old 1000000).
 const shrinkBothFile = `[[aliases]]
 id = "alias/a"
 targets = [{ model = "openrouter/small" }]
@@ -340,7 +383,7 @@ targets = [{ model = "openrouter/unknown" }]
 `
 
 // TestAliasApplyAsksOnceForSeveralShrinks pins decision 7 for a file: when
-// several aliases would get a smaller or unknown window, one question names
+// several aliases would get a smaller window, one question names
 // each of them (ShrinkSentence), not one question per alias; with no
 // terminal the file is refused with exit 3 naming --accept-smaller-window
 // and nothing is changed, and an answered no is exit 3 too.
@@ -355,7 +398,7 @@ func TestAliasApplyAsksOnceForSeveralShrinks(t *testing.T) {
 		t.Fatalf("declined: err %v (exit %d)", err, exitcode.Of(err))
 	}
 	if len(questions) != 1 || !strings.Contains(questions[0], "alias/a's context window would go from 262144 to 131072 tokens") ||
-		!strings.Contains(questions[0], "alias/b's context window would go from 262144 to - tokens") {
+		!strings.Contains(questions[0], "alias/b's context window would go from 1000000 to 262144* tokens") {
 		t.Fatalf("questions %q, want one naming both aliases", questions)
 	}
 	h.confirmRemove = h.realConfirmRemove // testHost's openTTY fails: no terminal
@@ -465,6 +508,9 @@ func TestAliasApplySampleFileParses(t *testing.T) {
 	}
 	if len(reqs) < 2 || reqs[0].ID != "alias/example-pro" || len(reqs[0].Targets) != 2 || !explicit || !omitted {
 		t.Fatalf("sample reads as %+v; want alias/example-pro over two targets first, and both an explicit and an omitted order", reqs)
+	}
+	if reqs[0].ContextWindow != nil || reqs[1].ContextWindow == nil || *reqs[1].ContextWindow != 200000 {
+		t.Fatalf("sample windows: first %v, second %v; want none, then 200000", reqs[0].ContextWindow, reqs[1].ContextWindow)
 	}
 	h, _, _ := aliasEnv(t, sampleRegistry)
 	stubRouteSync(h, "")
@@ -642,7 +688,7 @@ func TestAliasApplyShrinkIsRecheckedInsideTheWrite(t *testing.T) {
 	stubSessions(h, nil)
 	syncs := stubRouteSync(h, "")
 	var afterMutation string
-	// Approved: alias/a 262144 -> 131072, alias/b 262144 -> unknown. During
+	// Approved: alias/a 262144 -> 131072, alias/b 1000000 -> 262144 (default). During
 	// the question openrouter/small shrinks to 50000.
 	h.confirmRemove = func(string) (bool, error) {
 		b := strings.Replace(mustRead(t, path), "context_window = 131072", "context_window = 50000", 1)

@@ -386,13 +386,21 @@ syncs nothing.
 (`wt-model model add|edit --context-window N`; `0` on `edit` removes it; a
 negative is refused, and a hand-written value that is not a whole number reads
 as absent, it never fails the load). It is the only
-source of a model's window, local or cloud: an absent, `0` or malformed value
-is unknown, and no scorer's file is read for a window. A cloud
+source of a *stated* window, local or cloud: an absent, `0` or malformed value
+is not stated, and no scorer's file is read for a window. A window is a chain
+with provenance: the stated value (`set`), else for an alias the smallest over
+its targets (`derived`), else the default 262144 (`default`). A cloud
 row added by `wt-model cloud-sync`, or by `wt-model model add` without
-`--context-window`, has no window until you set one. The model server sends
-the window as the catalog row's `context`: the registry value when it is
-positive, else nothing (an alias row's is the smallest of its targets',
-withheld when any target has none). Claude Code reads it to declare
+`--context-window`, reads the default until you set one. The model server sends
+the window as the catalog row's `context` and its source as `context_source`
+(`set`, `derived` or `default`; additive, no schema bump): the registry value
+when it is positive, else 262144. An alias row's is the smallest of its
+targets', never withheld (a target on the default counts at 262144 and the
+alias reads `default`); an `[[aliases]]` entry may carry its own
+`context_window` (a positive whole number), which replaces the derived value
+(source `set`) and is written by `wt-model alias set <alias> --target ID... --context-window N`
+([the alias commands](#wt-model-alias)). A native row that states no
+window has none: no `context`, no `context_source`, `-` in the picker. Claude Code reads it to declare
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` ([claude-wt.md](wt-agents/claude-wt.md#context-window-of-a-gateway-model)).
 pi uses the same window for its `models.json` entries
 ([pi-wt.md](wt-agents/pi-wt.md)); the other agents do not use it.
@@ -489,15 +497,18 @@ hold several; `config.AliasFault`). An alias id never equals a model id, and pro
 ```bash
 wt-model alias list [--json]
 wt-model alias list --toml
-wt-model alias set <alias/name> --target ID[:ORDER]... [--accept-smaller-window] [--dry-run]
+wt-model alias set <alias/name> --target ID[:ORDER]... [--context-window N] [--accept-smaller-window] [--dry-run]
 wt-model alias apply <file> [--dry-run] [--accept-smaller-window]
 wt-model alias rename <alias/old> <alias/new> [--dry-run]
 wt-model alias rm <alias/name>... | --finished [--yes] [--force-in-use]
 ```
 
 `list` needs neither a model server nor the proxy: ALIAS, TARGETS
-(`order:model`), CONTEXT (the smallest window over all targets, `-` when any
-is unknown), SESSIONS (client sessions of the running model server; `-` when
+(`order:model`), CONTEXT (the window the alias declares: its own
+`context_window`, else the smallest over its targets, a target stating none
+reading the 262144 default; a `*` after the number says the window rests on
+that default, as in the picker's CTX column, and `-` means a target the
+registry cannot use), SESSIONS (client sessions of the running model server; `-` when
 no server record answers; a record that cannot be read, or one whose server
 is not running, is one note, `wt-model: note: could not read client sessions
 from the model server (<why>) — no alias is counted as in use`, and the
@@ -509,8 +520,11 @@ pair is not set or the database cannot be read). A **REDIRECT** column
 (`-> alias/new`) appears only while some alias is a redirect; a redirect's
 TARGETS are its target alias's. `--json` prints one
 document, [alias-list.sample.json](../../docs/contracts/alias-list.sample.json),
-with `null` for an unknown `context`, `sessions` or `routed`, and for
-`redirect_to` on an ordinary alias. An alias the
+with `null` for an unknown `sessions` or `routed` (and for a `context` no window can be worked out for, such as a target the registry cannot use; a target stating no window reads the 262144 default), and for
+`redirect_to` on an ordinary alias. `context_source` (`set`, the alias's own
+override; `derived`, the smallest of stated target windows; `default`, an
+answer resting on a target that states none) sits beside `context` and is left
+out when `context` is null. An alias the
 registry cannot use is listed with a warning. No output carries a route's
 parameters.
 
@@ -520,7 +534,7 @@ whose id is a registry model is read whole (an ollama tag such as
 colon is the order, split off only when what is left is a registry model id
 (#691: `ollama/qwen3:8` with no such model is refused as typed, `--target
 ollama/qwen3:8: not a registry model`, not read as order 8). It prints `set alias: <id>` or `no change: <id>`. A set
-that makes the alias's window smaller, or unknown where it was known, asks
+that makes the alias's window smaller asks
 y/N (default No) and names the client sessions using the alias (they keep the
 window they launched with); `--accept-smaller-window` answers yes. Without a
 terminal it refuses: `approval missing: pass --accept-smaller-window (there is
@@ -538,7 +552,28 @@ id, target, order and the 8-character hash `h8`, never the parameters),
 changes nothing and writes no row at all when no proxy pair is set. The rows
 and the targets left without one (a stopped local model, a Claude subscription
 model while its hazard check is blocked) come from the same planner as the
-write, so the preview says what the write does. When the database half cannot
+write, so the preview says what the write does.
+
+`--context-window N` gives the alias its own window in tokens (a whole number
+from 1; a negative or too large value is a plain error, exit 1), which replaces
+the smallest-of-targets window. `set` replaces the whole target list and needs
+at least one `--target`, so to change only the window read the current targets
+(`alias list`, or `alias list --toml`) and restate them. **Install gate:** an
+older `wt-model` freezes an alias holding a key it does not know, so install
+this build on every machine that reads the registry (and restart `wt-model
+serve`) before the first override is written. `0` removes the override. Left out, a set keeps
+the override the alias already holds, so re-pointing the targets never drops
+it. The shrink rule above compares effective windows, so lowering an override,
+or removing a 500000 one that leaves a 262144 window, asks. The dry run's
+`context: <old> -> <new>` line shows both windows, a `*` marking one that rests
+on the default. An override **above** the smallest target window is written
+(you may know better than the registry) and one stderr line says which target
+limits it: `wt-model: note: alias/x: 1,000,000 is above target openrouter/big
+at 262,144; a session may compact too late on it`, exit 0. When that target
+states no window (its 262,144 is the default), the note says so instead:
+`alias/x: 500,000 is above the default 262,144 that target m rests on (it states
+no window); if it holds more, set it with `wt-model model edit m
+--context-window N``. When the database half cannot
 run (the proxy does not answer, `store_model_in_db` is off) the preview says
 so instead of rows, in the write's own words.
 
@@ -599,7 +634,15 @@ window change and rows; `no change: <id>` for the others), then one `dry run:
 nothing was changed` line for the whole file, and changes nothing; it runs
 the write's own apply over a copy of the registry, so it refuses what the
 real run refuses (an alias `apply` cannot repair included) in the same words.
-When any window gets smaller, or unknown where it was known, **one** question
+A file entry may carry `context_window = N` (a positive whole number): it is
+written as `set --context-window N` is, and the entry is `no change` only when
+its targets and that number equal the registry's. An entry **without** the key
+keeps the override the registry holds (the dry run's `context:` line shows it
+unchanged); apply is additive and never removes one, so clearing is `alias set <alias>
+--target ID... --context-window 0`. The same override note is printed on stderr for each
+changed alias that earns one, and `list --toml` prints `context_window` after
+`targets` for an alias that has one, so `apply` of its output is a no-op.
+When any window gets smaller, **one** question
 names every such alias and asks y/N (default No); `--accept-smaller-window`
 answers yes, and without a terminal or on an answer of no it exits 3 with
 nothing changed. As with `set`, the window is checked again inside the write.
@@ -1059,7 +1102,7 @@ screen closes, as for the Models tab, and the tab shows `LiteLLM routes
 pending (sync on quit)` once it has written.
 
 The table: ALIAS, TARGETS (`1:model,2:model`, lowest order tried first), CONTEXT
-(the window the alias declares, `-` when a target's is unknown), ROUTED (`yes`
+(the window the alias declares: its own `context_window`, else the smallest over its targets, a target with none stated counting at 262144 and marked `*`; `-` only when none can be worked out, such as a target the registry cannot use), ROUTED (`yes`
 when LiteLLM's database has a row for it, `no`, `?` when the database was not
 read; a footer line says why) and SESSIONS (client sessions of the running
 model server using it; `-` with no server, `?` when a running server's
@@ -1081,17 +1124,33 @@ text).
 | `q`, `Ctrl+C` | quit; held until a write in flight has reported, so the route sync is not skipped |
 
 **The form** has an Alias field (an add only; `alias/` is supplied when left
-out) and one Targets field, written as `wt-model alias set --target` reads
+out), a Targets field, written as `wt-model alias set --target` reads
 it: `model[:order], model[:order]`, a model id that itself ends in `:<digits>`
-read whole. `Ctrl+S` saves; `Enter` on Targets does too; `Tab` and `Shift+Tab`
-move; `Esc` cancels. The targets are free text checked by the real rules, not
+read whole, and a Window field, the alias's own `context_window` in tokens
+(`wt-model alias set --context-window`). `Ctrl+S` saves; `Enter` on Targets or
+Window does too; `Tab` and `Shift+Tab`
+move; `Esc` cancels. The Window field is pre-filled with the override the alias
+holds (empty when it has none). A whole number from 1 sets it; `0` clears it;
+an empty field keeps the key as it is, except that a pre-filled field you empty
+clears it (the hint under the fields says which applies). Anything else (a
+word, a negative number, above 2147483647) is refused on the form in the
+command's words, `context window must be a whole number of tokens from 1; 0
+clears it`, with nothing written. A value above what the targets can hold
+(their smallest window) is saved and the status line adds the command's note,
+`alias/x: 500,000 is above target m at 131,072; a session may compact too late
+on it` (also shown on the shrink question below); a value below it is saved
+without a word. Any malformed alias (a hand-written `context_window` among its faults) is
+never `no change`: a save is refused with the registry writer's reason, which
+here says to set the window field (0 removes the key), and naming a window
+repairs it. The targets are free text checked by the real rules, not
 a picker: an unknown model, an alias or a native model as a target, two local
 targets, an order below 1 and a target given twice are each refused on the
 form, with nothing written. A save that changes nothing says `no change`. A
-save that makes the alias's window smaller, or unknown where it was known,
+save that makes the alias's window smaller
 asks first, in the command's sentence: `alias/x's context window would go from
 X to Y tokens; N client session(s) use it and keep the window they launched
-with. Set it anyway? [y/N]`. Only `y` writes; any other key goes back to the
+with. Set it anyway? [y/N]` (a window resting on the default carries a `*`, as in
+the dry run and the CONTEXT column). Only `y` writes; any other key goes back to the
 form. The write checks the request again under the registry lock, so a model
 another program removed since the tab read the registry is refused on the form.
 
