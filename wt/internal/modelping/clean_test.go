@@ -39,7 +39,7 @@ func TestCleanDropsControlsAndBidi(t *testing.T) {
 
 // TestClampScoreMatchesCleanBeforeTheCut pins that modelapi.ClampScore (which
 // cannot import this package) and Clean stay one algorithm: the clamp is
-// Clean's text cut to n runes.
+// Clean's text cut to n runes, minus a space the cut leaves at the end.
 func TestClampScoreMatchesCleanBeforeTheCut(t *testing.T) {
 	inputs := []string{
 		"S39",
@@ -58,8 +58,12 @@ func TestClampScoreMatchesCleanBeforeTheCut(t *testing.T) {
 			if len(want) > n {
 				want = want[:n]
 			}
-			if got := modelapi.ClampScore(s, n); got != string(want) {
-				t.Errorf("ClampScore(%q, %d) = %q, want %q", s, n, got, string(want))
+			wantS := string(want)
+			if len(want) > 0 && n < len([]rune(Clean(s))) {
+				wantS = strings.TrimRight(wantS, " ")
+			}
+			if got := modelapi.ClampScore(s, n); got != wantS {
+				t.Errorf("ClampScore(%q, %d) = %q, want %q", s, n, got, wantS)
 			}
 		}
 	}

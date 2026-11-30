@@ -109,10 +109,9 @@ func build(m config.Model, join scores.Joiner, q Query) (Candidate, bool) {
 		SubscriptionPeriod: m.Cost.SubscriptionPeriod,
 	}
 	if cell {
-		c.Label, c.ScoreDisplay = e.Label, e.Display
-	}
-	if j.Scored {
-		c.Confidence = e.Confidence
+		// Confidence goes with the displayed score, as on the model list
+		// (wireScore): a "-" entry gives neither a score nor a flag.
+		c.Label, c.ScoreDisplay, c.Confidence = e.Label, e.Display, e.Confidence
 	}
 	if !c.Rated {
 		c.Flags = append(c.Flags, "unrated")

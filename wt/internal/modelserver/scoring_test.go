@@ -138,6 +138,32 @@ func TestDefaultScoringReadsEachRequest(t *testing.T) {
 	}
 }
 
+// TestDefaultScoringTellsSessionsARefusedScoringSetting pins that a [scoring]
+// file the home config refuses (a wrong type) no longer vanishes: the default
+// scores file is used and the Result's Problem says so, in a sentence that
+// carries neither the host's config path nor the value.
+func TestDefaultScoringTellsSessionsARefusedScoringSetting(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "scores.toml")
+	t.Setenv(scores.Env, file)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	id := firstShippedIdentity(t)
+	writeFile(t, file, scoresFile(id))
+
+	if p := defaultScoring().Result.Info.Problem; p != "" {
+		t.Fatalf("no [scoring] table: problem %q, want none", p)
+	}
+	writeFile(t, filepath.Join(dir, "wt-model", "config.toml"), "[scoring]\nfile = 31337\n")
+	sc := defaultScoring()
+	if !sc.Result.Usable {
+		t.Errorf("the default scores file should still load: %+v", sc.Result.Info)
+	}
+	p := sc.Result.Info.Problem
+	if p != problemScoringSetting || strings.Contains(p, dir) || strings.Contains(p, "31337") {
+		t.Errorf("problem = %q, want the fixed path-free sentence", p)
+	}
+}
+
 // BenchmarkDefaultScoring measures one request's scoring read (the identity
 // catalog parsed afresh, a 40-entry scores file through its cache), the cost
 // that decides whether the identity load needs a cache of its own.

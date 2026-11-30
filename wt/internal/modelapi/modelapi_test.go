@@ -329,6 +329,7 @@ func TestClampScore(t *testing.T) {
 		{"control rune dropped", "S\x1b[31m9", 12, "S[31m9"},
 		{"newline is a space", "a\nb", 12, "a b"},
 		{"spaces collapse", "a   b", 12, "a b"},
+		{"cut never leaves a trailing space", "line one line two", 5, "line"},
 		{"max 0", "S39", 0, ""},
 		{"max negative", "S39", -1, ""},
 	}
