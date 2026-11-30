@@ -13,7 +13,7 @@ Every file here is a trimmed copy of a public download made on 2026-10-12, cut d
 | `catalog_calibrated.json` | Hand-written for the tests | This repository. `catalog.json` after the owner added an identity for the unmatched row: `gemma4-31b`, keyed `google/gemma-4-31b-it` (a key `modelsdev.json` has and nothing scores), `catalog_version` `fixture-2`. Read only by `tests/test_calibration.py`, which edits the golden inventory in memory so the `gemma4:31b-mlx` row names it. |
 | `vendors.toml` | Hand-written for the tests | This repository. The same shape as `src/modeltiers/data/vendors.toml`, with one lab at a made-up address. |
 | `aliases.toml` | Hand-written for the tests | This repository. The same shape as `src/modeltiers/data/aliases.toml`; its entries are chosen for the tests and are not calibration. |
-| `aliases_calibrated.toml` | Hand-written for the tests | This repository. `aliases.toml` after one calibration pass: one more ignore and two more aliases. Read only by `tests/test_calibration.py`. |
+| `aliases_calibrated.toml` | Hand-written for the tests | This repository. `aliases.toml` after one calibration pass: one more alias, a declared key marked `candidate = true` because no fixture-catalog identity carries it. Read only by `tests/test_calibration.py`. |
 | `contracts.toml` | Hand-written for the tests | This repository. The same shape as `src/modeltiers/data/contracts.toml`, with four sentinels that the golden fixtures satisfy. Its floors are not kept in step with the committed file's. |
 
 Changes made to the copies:

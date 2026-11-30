@@ -5,7 +5,10 @@ on:
     branches: [main]
     paths:
       - "modeltiers/**"
-      - "docs/contracts/tiers.sample.toml"
+      - "docs/contracts/scores.sample.toml"
+      # The identity fixtures modeltiers' tests read beside it.
+      - "docs/contracts/identity-list.sample.json"
+      - "docs/contracts/identity-catalog.toml"
       # The inventory fixture, shared with wt's contract test (wt-ci runs on
       # all of docs/contracts/).
       - "docs/contracts/model-list.sample.json"
@@ -17,7 +20,10 @@ on:
   pull_request:
     paths:
       - "modeltiers/**"
-      - "docs/contracts/tiers.sample.toml"
+      - "docs/contracts/scores.sample.toml"
+      # The identity fixtures modeltiers' tests read beside it.
+      - "docs/contracts/identity-list.sample.json"
+      - "docs/contracts/identity-catalog.toml"
       # The inventory fixture, shared with wt's contract test (wt-ci runs on
       # all of docs/contracts/).
       - "docs/contracts/model-list.sample.json"
