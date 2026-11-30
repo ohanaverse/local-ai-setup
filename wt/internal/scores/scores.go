@@ -43,7 +43,10 @@ const (
 	maxLabel   = 24
 	maxSummary = 120
 	maxVersion = 40
-	maxNotes   = 20
+	// maxIdentity caps identity_name and identity_family: the keys the join
+	// and the wire carry for every row.
+	maxIdentity = 80
+	maxNotes    = 20
 )
 
 // Path is the file wt reads: Env when it is set and not empty, else

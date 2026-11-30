@@ -23,6 +23,83 @@ const (
 
 const notePrefix = "scores: "
 
+// Bounds on what the TOML decoder is asked to read. The decoder has no limit
+// of its own: a value nested millions deep overflows the Go stack, which no
+// recover catches, and one dotted key of n parts costs n squared time.
+const (
+	maxNesting  = 64  // brackets and braces open at once
+	maxLineDots = 512 // dots outside strings and comments on one line
+)
+
+// nestingTooDeep scans the file's bytes once, with no allocation, for a
+// bracket or brace depth over maxNesting or a line with more than maxLineDots
+// dots, skipping strings of every kind and comments. It is deliberately
+// crude: a header's own brackets count, a closer with nothing open is
+// ignored, and a false positive only costs a hostile-looking file its
+// scores. A file a scorer writes stays far under both bounds.
+func nestingTooDeep(data []byte) bool {
+	depth, dots := 0, 0
+	for i := 0; i < len(data); i++ {
+		switch c := data[i]; c {
+		case '\n':
+			dots = 0
+		case '#':
+			for i+1 < len(data) && data[i+1] != '\n' {
+				i++
+			}
+		case '[', '{':
+			if depth++; depth > maxNesting {
+				return true
+			}
+		case ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case '.':
+			if dots++; dots > maxLineDots {
+				return true
+			}
+		case '"', '\'':
+			i = skipString(data, i)
+		}
+	}
+	return false
+}
+
+// skipString returns the index of the last byte of the string that starts at
+// data[i] (a quote). A single-line string ends before a newline, so an
+// unterminated one cannot hide the rest of the file.
+func skipString(data []byte, i int) int {
+	q := data[i]
+	if i+2 < len(data) && data[i+1] == q && data[i+2] == q {
+		for j := i + 3; j < len(data); j++ {
+			switch {
+			case q == '"' && data[j] == '\\':
+				j++
+			case data[j] == q && j+2 < len(data) && data[j+1] == q && data[j+2] == q:
+				j += 2
+				// up to two more quotes belong to the content before the delimiter
+				for k := 0; k < 2 && j+1 < len(data) && data[j+1] == q; k++ {
+					j++
+				}
+				return j
+			}
+		}
+		return len(data) - 1
+	}
+	for j := i + 1; j < len(data); j++ {
+		switch {
+		case data[j] == '\n':
+			return j - 1
+		case q == '"' && data[j] == '\\' && j+1 < len(data) && data[j+1] != '\n':
+			j++
+		case data[j] == q:
+			return j
+		}
+	}
+	return len(data) - 1
+}
+
 // rawEntry is an entry that passed its own rules, with its 1-based position
 // in the file's models array (the number a note names).
 type rawEntry struct {
@@ -38,10 +115,30 @@ type rawDoc struct {
 	fatal   bool
 	entries []rawEntry
 	notes   []string
+	extra   int
 }
 
+// note records one line. The list keeps at most maxNotes+1 of them (resolve
+// shows maxNotes and says how many more there were) and counts the rest, so
+// a file of a million bad entries builds no more strings than one of twenty.
 func (d *rawDoc) note(format string, args ...any) {
+	if len(d.notes) > maxNotes {
+		d.extra++
+		return
+	}
 	d.notes = append(d.notes, notePrefix+fmt.Sprintf(format, args...))
+}
+
+// clip is the first n runes of s, for a note: a hostile string can be as long
+// as the file.
+func clip(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }
 
 // Parse reads the text of a scores file against the identity catalog; there is
@@ -59,14 +156,11 @@ func resolve(raw rawDoc, cat *identity.Catalog) Result {
 	_ = cat // the catalog's rules (duplicates, supersedes, version) come with the join
 	res := Result{Info: raw.info, Usable: !raw.fatal}
 	res.Info.StaleSources = append([]string{}, raw.info.StaleSources...)
-	notes := raw.notes
-	if len(notes) > maxNotes {
-		more := len(notes) - maxNotes
-		notes = append(slices.Clone(notes[:maxNotes]), fmt.Sprintf("%s%d more notes not shown", notePrefix, more))
+	if total := len(raw.notes) + raw.extra; total > maxNotes {
+		res.Notes = append(slices.Clone(raw.notes[:maxNotes]), fmt.Sprintf("%s%d more notes not shown", notePrefix, total-maxNotes))
 	} else {
-		notes = slices.Clone(notes)
+		res.Notes = slices.Clone(raw.notes)
 	}
-	res.Notes = notes
 	if raw.fatal {
 		return res
 	}
@@ -85,6 +179,9 @@ func resolve(raw rawDoc, cat *identity.Catalog) Result {
 // and each entry against its own rules. Values are decoded as any, so only
 // syntax fails the decode and one odd key cannot unrate a model.
 func parseFile(data []byte) rawDoc {
+	if nestingTooDeep(data) {
+		return rawDoc{info: Info{Problem: problemSyntax}, fatal: true}
+	}
 	var doc map[string]any
 	if _, err := toml.Decode(string(data), &doc); err != nil {
 		return rawDoc{info: Info{Problem: problemSyntax}, fatal: true}
@@ -164,7 +261,7 @@ func (d *rawDoc) parseHeader(doc map[string]any) {
 	slices.Sort(names)
 	for _, name := range names {
 		if !printable(name) || utf8.RuneCountInString(name) > maxVersion {
-			d.note("source %q skipped: its name must be at most %d printable characters", name, maxVersion)
+			d.note("source %q skipped: its name must be at most %d printable characters", clip(name, maxVersion), maxVersion)
 			continue
 		}
 		src, _ := sources[name].(map[string]any)
@@ -226,10 +323,16 @@ func parseEntry(m map[string]any) (e Entry, reason string) {
 	if name == "" || !printable(name) {
 		return e, "identity_name is missing or not printable text"
 	}
+	if utf8.RuneCountInString(name) > maxIdentity {
+		return e, fmt.Sprintf("identity_name must be at most %d printable characters", maxIdentity)
+	}
 	e.IdentityName = name
 	if f, ok := m["identity_family"].(string); ok {
 		if !printable(f) {
-			return e, "identity_family is not printable text"
+			return Entry{}, "identity_family is not printable text"
+		}
+		if utf8.RuneCountInString(f) > maxIdentity {
+			return Entry{}, fmt.Sprintf("identity_family must be at most %d printable characters", maxIdentity)
 		}
 		e.IdentityFamily = f
 	}
