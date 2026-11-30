@@ -454,8 +454,8 @@ func aliasApplyCmd(h *host, rec servestate.Store) *cobra.Command {
 // order the file leaves out stays 0 (written without an order key, read as
 // the position). It refuses invalid TOML, any top-level key but aliases, an
 // entry that is not a table, a malformed alias, a redirect_to (apply sets
-// targets; `alias rename` makes a redirect), an id given twice and a file
-// with no alias. Its errors do not name the file; the caller adds it.
+// targets; `alias rename` makes a redirect), a context_window (read, but not
+// written by this build), an id given twice and a file with no alias. Its errors do not name the file; the caller adds it.
 func parseAliasFile(data []byte) ([]modeladmin.AliasRequest, error) {
 	doc, err := tomlw.Decode(data)
 	if err != nil {
@@ -493,6 +493,10 @@ func parseAliasFile(data []byte) ([]modeladmin.AliasRequest, error) {
 			return nil, fmt.Errorf("aliases[%d]: alias %q: %s", i, a.ID, a.Malformed)
 		case a.RedirectTo != "":
 			return nil, fmt.Errorf("aliases[%d]: alias %q: redirect_to is not accepted here: apply sets targets (`wt-model alias rename` makes a redirect)", i, a.ID)
+		case a.ContextWindow > 0:
+			// The reader accepts the key, but no request carries it yet: refuse
+			// rather than drop it (PR 2 of the context-window defaults writes it).
+			return nil, fmt.Errorf("aliases[%d]: %s: context_window is not written by this build; set it once a build with alias window overrides is installed", i, a.ID)
 		}
 		if j, dup := where[a.ID]; dup {
 			return nil, fmt.Errorf("alias %q is listed more than once (aliases[%d] and aliases[%d])", a.ID, j, i)
