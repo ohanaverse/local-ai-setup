@@ -18,6 +18,7 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/litellm"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/provider"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/removal"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/scores"
 )
 
 // TestMain stubs the live seams a cmd/wt-session test would otherwise hit
@@ -34,6 +35,12 @@ func TestMain(m *testing.M) {
 	// one in a temp directory or changes into a bare one to be outside any —
 	// gitenv.IsolateForTest carries the full rationale.
 	gitenv.IsolateForTest()
+	// No test may read the developer's scores.toml (or the one a
+	// WT_SCORES_FILE in their shell names): a session reads scores only from
+	// the model server's wire fields, so this keeps that true should a read
+	// ever creep in (scores.IsolateForTest; the import is the test binary's
+	// only).
+	scores.IsolateForTest()
 	// No test may read the developer's global or system git config: a global
 	// core.hooksPath would send a test's hook into the real hooks directory, a
 	// global commit.gpgsign or excludes file changes what the fixtures do.
