@@ -70,6 +70,12 @@ Any line that differs → [08-maintenance-and-troubleshooting.md](docs/guides/08
 
 Research notes: [`docs/minimal-agent-harnesses/`](docs/minimal-agent-harnesses/) (local-model engines and coding agents) and [`docs/benchmarking-tools-for-apple-silicon/`](docs/benchmarking-tools-for-apple-silicon/).
 
+## External tools (docs/tools/)
+
+Tools that are part of the setup but have no code in this repo.
+
+- [`ocr.md`](docs/tools/ocr.md) — Open Code Review (`ocr`): install + how it reviews through wt-model's gateway, including running it in a VM against the host's models
+
 ## Legacy
 
 One-off benchmark write-ups (legacy ad hoc scripts): [ornith-1.5](benchmarks/ornith-1.5-benchmark.md),
@@ -89,6 +95,7 @@ One-off benchmark write-ups (legacy ad hoc scripts): [ornith-1.5](benchmarks/orn
 │   ├── guides/         # user playbooks — index above
 │   ├── reference/      # backend-specific guides
 │   ├── minimal-agent-harnesses/, benchmarking-tools-for-apple-silicon/  # research notes
+│   ├── tools/          # external tools that are part of the setup but aren't code here (OCR)
 │   ├── contracts/      # cross-language config-format fixtures (read by wt Go and llmbench Python tests) + modeltiers' output sample
 │   ├── archive/        # superseded docs
 │   └── superpowers/    # plans + specs

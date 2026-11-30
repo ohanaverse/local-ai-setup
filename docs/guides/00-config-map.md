@@ -360,4 +360,5 @@ While the Ollama.app window is running, transient `application.com.electron.olla
 - Registry data model (wt consumer side): `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-14-model-registry-data-model-design.md`
 - oMLX backend reference: `~/github/ohanaverse/local-ai-setup/docs/reference/oMLX Download and Run.md`
 - Provider artifacts + llama.cpp re-enable procedure: `~/github/ohanaverse/local-ai-setup/docs/reference/provider-artifacts.md`
+- OCR review tool (external, no code in the repo): `~/github/ohanaverse/local-ai-setup/docs/tools/ocr.md`
 - Scores file (`scores.toml`), the two data files and the identity catalog behind it: [12-model-tiers](12-model-tiers.md)

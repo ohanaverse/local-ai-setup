@@ -81,6 +81,8 @@ token_file = "~/.config/agent-wt/remote-model-server.token"
 
 The host keeps its own `[model-server]` (use case 1) or none: a host command (`wt-model model add`, `wt-model cloud-sync`, `wt-model litellm …`) needs no server.
 
+The same one connection serves other gateway clients too — `ocr` (Open Code Review) run inside the VM reviews through this server with its own config, no `[model-server]` table: [docs/tools/ocr.md](../tools/ocr.md).
+
 ### 4. Use case 3 — two machines
 
 The same two halves as use case 2 over a LAN: `wt-model serve` on the machine that owns the models, listening on its LAN address; the session machine gets the token file and a `[model-server]` naming that address.
