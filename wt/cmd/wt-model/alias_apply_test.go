@@ -317,11 +317,10 @@ func TestAliasApplyIgnoresNotes(t *testing.T) {
 	}
 }
 
-// aliasRegistryTwoBig is aliasRegistry holding alias/a over openrouter/big
-// (window 262144) and alias/b over openrouter/huge (window 1000000, added so
-// that moving alias/b to a target with no stated window, which reads the
-// 262144 default, is still a shrink).
-const aliasRegistryTwoBig = aliasRegistry + `
+// aliasRegistryHuge is aliasRegistry plus openrouter/huge, a model stating a
+// window (1000000) above the 262144 default, so a move to a model with no
+// stated window is a shrink.
+const aliasRegistryHuge = aliasRegistry + `
 [[models]]
 id = "openrouter/huge"
 family = "f"
@@ -329,7 +328,13 @@ provider_id = "openrouter"
 model_name = "org/huge"
 tags = []
 context_window = 1000000
+`
 
+// aliasRegistryTwoBig is aliasRegistry holding alias/a over openrouter/big
+// (window 262144) and alias/b over openrouter/huge (window 1000000, added so
+// that moving alias/b to a target with no stated window, which reads the
+// 262144 default, is still a shrink).
+const aliasRegistryTwoBig = aliasRegistryHuge + `
 [[aliases]]
 id = "alias/a"
 targets = [{ model = "openrouter/big" }]

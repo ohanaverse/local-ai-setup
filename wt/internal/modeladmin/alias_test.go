@@ -412,6 +412,39 @@ func TestAliasWindowChange(t *testing.T) {
 	}
 }
 
+// TestAliasWindowChangeWithATargetTheRegistryCannotUse exercises the zero-window
+// terms of the shrink rule (`Old > 0`, `New <= 0`), which since the window chain
+// only cover a target the registry cannot use (here one id on two model rows,
+// which fails CheckModelRow and so has no window): moving an alias that had a
+// window onto such a target loses it and is a shrink, and an alias whose old
+// window is already 0 moving to a usable target is not.
+func TestAliasWindowChangeWithATargetTheRegistryCannotUse(t *testing.T) {
+	scratchRegistry(t, aliasRegistry)
+	for _, r := range []AliasRequest{
+		{ID: "alias/x", Targets: targets("openrouter/big", 1)},
+		{ID: "alias/y", Targets: targets("openrouter/small", 1)},
+	} {
+		if _, err := SetAlias(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := loadCfg(t)
+	for _, m := range cfg.Models {
+		if m.ID == "openrouter/small" {
+			cfg.Models = append(cfg.Models, m) // the same id on a second row
+			break
+		}
+	}
+	wc := AliasWindowChange(cfg, AliasRequest{ID: "alias/x", Targets: targets("openrouter/small", 1)})
+	if !wc.Shrinks || wc.Old != 262144 || wc.New != 0 {
+		t.Errorf("onto an unusable target: %+v, want a shrink, old 262144, new 0", wc)
+	}
+	wc = AliasWindowChange(cfg, AliasRequest{ID: "alias/y", Targets: targets("openrouter/big", 1)})
+	if wc.Shrinks || !wc.Had || wc.Old != 0 || wc.New != 262144 {
+		t.Errorf("off an unusable target: %+v, want no shrink, had, old 0, new 262144", wc)
+	}
+}
+
 // TestShrinkGuardAsksWhenADefaultWindowFallsToASmallerStatedOne pins that the
 // shrink guard reads a default window as a real one: an alias whose existing
 // target states no window reads the 262144 default (the old "unknown, so

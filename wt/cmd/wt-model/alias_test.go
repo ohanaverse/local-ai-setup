@@ -156,33 +156,38 @@ func TestAliasSetNoChange(t *testing.T) {
 }
 
 // TestAliasSetRefusesAShrinkWithoutTheFlag pins Review Focus 4 (decision 7):
-// a set whose window is smaller than the old one (a target with no stated
-// window reads the 262144 default) is refused with no terminal (exit 3, the registry unchanged,
-// the message naming --accept-smaller-window), and the note says how many
-// client sessions use the alias; with --accept-smaller-window it writes.
-// Running sessions keep the window they launched with, so a silent shrink
-// would make them compact too late.
+// a set whose window is smaller than the old one is refused with no terminal
+// (exit 3, the registry unchanged, the message naming --accept-smaller-window),
+// and the note says how many client sessions use the alias; with
+// --accept-smaller-window it writes. Two shrinks are checked: 262144 to a
+// stated 131072, and 1000000 to a target with no stated window (the 262144
+// default), so the default counts as a real window. Running sessions keep the
+// window they launched with, so a silent shrink would make them compact too
+// late.
 func TestAliasSetRefusesAShrinkWithoutTheFlag(t *testing.T) {
-	h, _, path := aliasEnv(t, aliasRegistry)
-	if _, _, err := execAlias(t, h, "alias", "set", "alias/x", "--target", "openrouter/big"); err != nil {
-		t.Fatal(err)
-	}
-	before := mustRead(t, path)
+	h, _, path := aliasEnv(t, aliasRegistryHuge)
 	h.confirmRemove = h.realConfirmRemove // testHost's openTTY fails: no terminal
 	stubSessions(h, map[string]int{"alias/x": 2})
-	for _, target := range []string{"openrouter/small"} {
-		_, errOut, err := execAlias(t, h, "alias", "set", "alias/x", "--target", target)
+	for _, tc := range []struct{ from, to string }{
+		{"openrouter/big", "openrouter/small"},
+		{"openrouter/huge", "openrouter/unknown"},
+	} {
+		if _, _, err := execAlias(t, h, "alias", "set", "alias/x", "--target", tc.from, "--accept-smaller-window"); err != nil {
+			t.Fatal(err)
+		}
+		before := mustRead(t, path)
+		_, errOut, err := execAlias(t, h, "alias", "set", "alias/x", "--target", tc.to)
 		want := "approval missing: pass --accept-smaller-window (there is no terminal to ask); nothing was changed"
 		if err == nil || err.Error() != want || exitcode.Of(err) != 3 {
-			t.Fatalf("%s: err %v (exit %d), want %q", target, err, exitcode.Of(err), want)
+			t.Fatalf("%s: err %v (exit %d), want %q", tc.to, err, exitcode.Of(err), want)
 		}
 		if !strings.Contains(errOut, "2 client session(s)") || mustRead(t, path) != before {
-			t.Fatalf("%s: stderr %q, registry changed %v", target, errOut, mustRead(t, path) != before)
+			t.Fatalf("%s: stderr %q, registry changed %v", tc.to, errOut, mustRead(t, path) != before)
 		}
-	}
-	out, _, err := execAlias(t, h, "alias", "set", "alias/x", "--target", "openrouter/small", "--accept-smaller-window")
-	if err != nil || !strings.HasPrefix(out, "set alias: alias/x\n") {
-		t.Fatalf("with the flag: err %v stdout %q", err, out)
+		out, _, err := execAlias(t, h, "alias", "set", "alias/x", "--target", tc.to, "--accept-smaller-window")
+		if err != nil || !strings.HasPrefix(out, "set alias: alias/x\n") {
+			t.Fatalf("%s with the flag: err %v stdout %q", tc.to, err, out)
+		}
 	}
 }
 

@@ -77,7 +77,8 @@ const KindAlias = "alias"
 // AliasTarget is one target of an alias row: a registry model id, its
 // LiteLLM deployment order (1 first; targets with equal order share the
 // requests; a lower order is tried first, measured on LiteLLM 1.109.1) and the
-// target row's provider, location, state and context window (0 unknown).
+// target row's provider, location, state and effective context window with its
+// source (ContextSource; both zero only when the target's row is missing or native).
 type AliasTarget struct {
 	ID         string `json:"id"`
 	Order      int    `json:"order"`
