@@ -118,6 +118,39 @@ func TestDerivedAndAlias(t *testing.T) {
 		t.Errorf("tie: Derived = (%+v, %q), want the first target", got, lim)
 	}
 
+	// A tie between a stated and a default window names the default target,
+	// the one that makes the result "default".
+	cfg.Models[1].ContextWindow = DefaultFloor
+	mixed := config.Alias{ID: "alias/mixed", Targets: []config.AliasTarget{{Model: "openrouter/t", Order: 1}, {Model: "ollama/b", Order: 2}}}
+	if got, lim := Derived(cfg, mixed); got != (Window{DefaultFloor, SourceDefault}) || lim != "ollama/b" {
+		t.Errorf("stated/default tie: Derived = (%+v, %q), want ({262144 default}, ollama/b)", got, lim)
+	}
+	cfg.Models[1].ContextWindow = 0
+
+	// Every window stated: the smallest sets it, and is named.
+	cfg.Models[1].ContextWindow = 200000
+	cfg.Models = append(cfg.Models, config.Model{ID: "openrouter/c", ProviderID: "openrouter", ModelName: "c", ContextWindow: 1000000})
+	stated := config.Alias{ID: "alias/s", Targets: []config.AliasTarget{{Model: "openrouter/a", Order: 1}, {Model: "openrouter/t", Order: 2}, {Model: "openrouter/c", Order: 3}}}
+	if got, lim := Derived(cfg, stated); got != (Window{200000, SourceDerived}) || lim != "openrouter/t" {
+		t.Errorf("stated minimum: Derived = (%+v, %q), want ({200000 derived}, openrouter/t)", got, lim)
+	}
+	cfg.Models[1].ContextWindow = 0
+
+	// A native target with no window gives none, and is named.
+	cfg.Models = append(cfg.Models, config.Model{ID: "claude/n", ProviderID: "claude", ModelName: "n", Native: true})
+	native := config.Alias{ID: "alias/n", Targets: []config.AliasTarget{{Model: "openrouter/a", Order: 1}, {Model: "claude/n", Order: 2}}}
+	if got, lim := Derived(cfg, native); got != (Window{}) || lim != "claude/n" {
+		t.Errorf("native target: Derived = (%+v, %q), want (zero, claude/n)", got, lim)
+	}
+
+	// A target id on two rows fails CheckModelRow: no window, the target named.
+	cfg.Models = append(cfg.Models, config.Model{ID: "openrouter/a", ProviderID: "ollama", ModelName: "a"})
+	dup := config.Alias{ID: "alias/d", Targets: []config.AliasTarget{{Model: "ollama/b", Order: 1}, {Model: "openrouter/a", Order: 2}}}
+	if got, lim := Derived(cfg, dup); got != (Window{}) || lim != "openrouter/a" {
+		t.Errorf("duplicate row: Derived = (%+v, %q), want (zero, openrouter/a)", got, lim)
+	}
+	cfg.Models = cfg.Models[:len(cfg.Models)-1]
+
 	a.ContextWindow = 500000
 	if got, lim := Alias(cfg, a); got != (Window{500000, SourceSet}) || lim != "openrouter/t" {
 		t.Errorf("Alias with an override = (%+v, %q), want ({500000 set}, openrouter/t)", got, lim)

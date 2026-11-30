@@ -79,12 +79,14 @@ func Smallest(ws ...Window) Window {
 }
 
 // Derived is the smallest effective window over every configured target of a
-// and the target that sets it (the first on a tie). A target that is missing,
+// and the target that sets it: on a tie, the first target whose own window
+// is a default (the one that makes the answer "default"), else the first. A target that is missing,
 // fails the row check or has no window gives the zero Window, naming that
 // target. An alias with no targets reads (Window{}, "").
 func Derived(cfg *config.Config, a config.Alias) (Window, string) {
 	var ws []Window
 	var limiting string
+	var limitingDefault bool
 	least := 0
 	for _, t := range cfg.AliasTargets(a) {
 		i := config.IndexModelByID(cfg.Models, t.Model)
@@ -96,8 +98,11 @@ func Derived(cfg *config.Config, a config.Alias) (Window, string) {
 			return Window{}, t.Model
 		}
 		ws = append(ws, w)
-		if limiting == "" || w.Tokens < least {
-			least, limiting = w.Tokens, t.Model
+		// On a tie the named target is a default one when there is one, so it
+		// is the target that makes Smallest's answer "default".
+		isDefault := w.Source == SourceDefault
+		if limiting == "" || w.Tokens < least || w.Tokens == least && isDefault && !limitingDefault {
+			least, limiting, limitingDefault = w.Tokens, t.Model, isDefault
 		}
 	}
 	return Smallest(ws...), limiting
