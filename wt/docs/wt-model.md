@@ -81,8 +81,8 @@ run, so an edit shows on the next listing; a `[scoring]` value that is not a
 string, or is blank, is one `scores:` warning line and the default file is used.
 A relative `[scoring] file` is opened as written: `wt-model model list`
 resolves it from its own working directory, while `wt-model serve` under
-launchd resolves it from the LaunchAgent's, finds no file there and serves no
-scores. Write an absolute path (or `~/...`).
+launchd resolves it from the LaunchAgent's and reads it as no scores file, so it
+serves no scores. Write an absolute path (or `~/...`).
 
 A row whose `fetch` or `draft` is malformed in the registry — the value is not
 a table, or its `repo` or `local_path` is not a string — is still listed, and
