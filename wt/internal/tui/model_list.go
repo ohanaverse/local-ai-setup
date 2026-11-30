@@ -57,8 +57,9 @@ type modelItem struct {
 	// for the highlighted row (costNote); "" for a row with no per-token
 	// price.
 	cost string
-	// window is the row's context window as the mode line names it ("ctx
-	// 262k", windowNote); "" when unknown or for a profile row.
+	// window is the row's context window as the mode line names it, with its
+	// source ("ctx 262k (default)", windowNote); "" when unknown or for a
+	// profile row, whose slot line takes the mode line's place.
 	window string
 	// tier is the row's score as the mode line names it for the highlighted
 	// row, longest form first (scoreView.notes: the scorer's label and
