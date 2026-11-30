@@ -219,6 +219,9 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
     inventory = inventory_mod.load_inventory(path=args.inventory, run_wt=deps.run_wt)
     _check_registry(inventory, dry_run=args.dry_run)
     catalog = catalog_mod.load_catalog(path=args.catalog, run_wt=deps.run_identity)
+    # An alias key the catalog has no identity for is refused here, still
+    # before any fetch: the bridge between the two hand-kept files.
+    aliases_mod.check_bridge(aliases, catalog)
     for note in catalog.notes:
         _warn(f"catalog: {note}")
     if not inventory.identity_keys:

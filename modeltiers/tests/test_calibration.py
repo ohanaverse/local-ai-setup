@@ -1,10 +1,10 @@
 """What calibration does to a run: the moves `docs/guides/12-model-tiers.md`
 describes, over the golden fixtures. `aliases_calibrated.toml` is the fixture
-`aliases.toml` after one pass: a declared key for the unresolved record, and
-an alias for a model the inventory no longer has (its inventory entries are
-not read: the catalog joins the rows). `catalog_calibrated.json` is the
-fixture catalog after the owner added an identity for the unmatched row; the
-golden inventory is edited in the test to name it, as wt would."""
+`aliases.toml` after one pass: a declared key for the unresolved record,
+marked `candidate = true` because no catalog identity carries it.
+`catalog_calibrated.json` is the fixture catalog after the owner added an
+identity for the unmatched row; the golden inventory is edited in the test to
+name it, as wt would."""
 
 import json
 import tomllib
@@ -134,13 +134,13 @@ def test_a_declared_key_becomes_a_candidate_with_both_gates_skipped(
     assert "open_weights" not in entry
 
 
-def test_an_alias_for_a_model_the_inventory_no_longer_has_is_silent(
+def test_the_calibrated_run_warns_only_of_the_catalog_and_the_probe(
     specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert cli.main([*RUN, "--dry-run"], deps=_deps(specs, good_answers)) == 0
     captured = capsys.readouterr()
-    # The fixture's catalog note, mtplx probe and catalog-key warnings: nothing
-    # about the unused alias.
+    # The fixture's catalog note, mtplx probe and catalog-key warnings, and
+    # nothing from the alias file itself.
     assert captured.err == CATALOG_NOTE_WARNING + MTPLX_WARNING + MEDGEMMA_WARNING
     assert "MTPLX" not in captured.out
 

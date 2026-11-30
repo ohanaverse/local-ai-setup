@@ -116,11 +116,11 @@ def test_the_three_sources_resolve_against_the_same_index(
     assert result.index.spelling("ZHIPUAI/GLM-5.3") == "zhipuai/glm-5.3"
 
 
-def test_the_inventory_half_of_aliases_toml_is_not_read(
+def test_alias_entries_change_no_row_outcome(
     inventory: Inventory, sources: Sources, fixture_aliases: Aliases, fixture_catalog: Catalog
 ) -> None:
-    # The fixture aliases name the deepseek and nomic rows; without them the
-    # catalog still joins both rows the same way.
+    # Rows join through the catalog alone; alias entries resolve benchmark
+    # records, so an empty alias file changes no row's outcome.
     def outcomes(aliases: Aliases) -> list[tuple[str, str | None]]:
         result = pipeline.resolve_all(inventory, sources, aliases, fixture_catalog)
         return [(r.state, r.canonical) for r in result.rows]
@@ -133,9 +133,7 @@ def test_the_inventory_half_of_aliases_toml_is_not_read(
 def test_an_unanchored_alias_is_a_config_error(
     inventory: Inventory, sources: Sources, fixture_catalog: Catalog
 ) -> None:
-    unanchored = aliases_mod.build(
-        [Alias("google/gemini-4-argon", inventory=(("ollama", "medgemma:27b"),))], []
-    )
+    unanchored = aliases_mod.build([Alias("google/gemini-4-argon")], [])
     with pytest.raises(ConfigError, match=r"\(google/gemini-4-argon\): canonical is not a models"):
         pipeline.resolve_all(inventory, sources, unanchored, fixture_catalog)
 

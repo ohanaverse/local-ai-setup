@@ -11,7 +11,6 @@ FIXTURE = Path(__file__).parent / "fixtures" / "aliases.toml"
 ALIAS = """
 [[alias]]
 canonical = "deepseek/deepseek-v4-pro-0813"
-inventory = [{ provider_id = "ollama", model_name = "deepseek-v4-pro:cloud" }]
 arena = ["DeepSeek V4 Pro (0813)"]
 """
 
@@ -23,25 +22,19 @@ def test_the_fixture_file_loads() -> None:
         Alias(
             canonical="deepseek/deepseek-v4-pro-0813",
             note="ollama :cloud and :0813-cloud shared digest 6ed7420bc3a4 on 2026-10-12",
-            inventory=(("ollama", "deepseek-v4-pro:cloud"),),
             arena=("DeepSeek V4 Pro (0813)",),
             epoch=("DeepSeek V4 Pro 0813",),
         ),
     )
     assert loaded.ignores == (
-        Ignore(reason="embedding model", inventory=("ollama", "nomic-embed-text:latest")),
         Ignore(
             reason="fixture: stands for a name no key will ever match", source="epoch", id="GPT-5"
         ),
     )
-    assert loaded.inventory_alias == {
-        ("ollama", "deepseek-v4-pro:cloud"): "deepseek/deepseek-v4-pro-0813"
-    }
     assert loaded.source_alias == {
         ("arena", "DeepSeek V4 Pro (0813)"): "deepseek/deepseek-v4-pro-0813",
         ("epoch", "DeepSeek V4 Pro 0813"): "deepseek/deepseek-v4-pro-0813",
     }
-    assert loaded.inventory_ignore == {("ollama", "nomic-embed-text:latest"): "embedding model"}
     assert loaded.source_ignore == {
         ("epoch", "GPT-5"): "fixture: stands for a name no key will ever match"
     }
@@ -98,37 +91,46 @@ def test_an_entry_built_in_code_loses_its_effort_parenthesis_too() -> None:
     ]
 
 
-def test_a_duplicate_inventory_pair_is_an_error() -> None:
-    text = (
-        ALIAS
-        + """
+def test_an_inventory_pair_in_an_alias_names_the_catalog() -> None:
+    text = """
 [[alias]]
-canonical = "deepseek/deepseek-v4-pro"
+canonical = "deepseek/deepseek-v4-pro-0813"
 inventory = [{ provider_id = "ollama", model_name = "deepseek-v4-pro:cloud" }]
 """
-    )
     with pytest.raises(ConfigError) as caught:
         aliases.parse_aliases(text)
     assert str(caught.value) == (
-        "aliases.toml: inventory pair ollama/deepseek-v4-pro:cloud is claimed twice: "
-        "by [[alias]] #1 (deepseek/deepseek-v4-pro-0813) "
-        "and by [[alias]] #2 (deepseek/deepseek-v4-pro)"
+        "aliases.toml: [[alias]] #1: inventory pairs moved to the identity catalog "
+        "(wt-model identity add); aliases.toml keeps source ids only"
     )
 
 
-def test_an_alias_and_an_ignore_for_one_pair_is_an_error() -> None:
-    text = (
-        ALIAS
-        + """
+def test_an_inventory_pair_in_an_ignore_names_the_catalog() -> None:
+    text = """
 [[ignore]]
-inventory = { provider_id = "ollama", model_name = "deepseek-v4-pro:cloud" }
-reason = "listed twice"
+inventory = { provider_id = "ollama", model_name = "nomic-embed-text:latest" }
+reason = "embedding model"
 """
-    )
-    with pytest.raises(
-        ConfigError, match=r"claimed twice: by \[\[alias\]\] #1 .* \[\[ignore\]\] #1"
-    ):
+    with pytest.raises(ConfigError) as caught:
         aliases.parse_aliases(text)
+    assert str(caught.value) == (
+        "aliases.toml: [[ignore]] #1: inventory pairs moved to the identity catalog "
+        "(wt-model identity add); aliases.toml keeps source ids only"
+    )
+
+
+def test_an_ignore_needs_a_source_and_an_id() -> None:
+    with pytest.raises(ConfigError) as caught:
+        aliases.parse_aliases('[[ignore]]\nreason = "embedding model"\n')
+    assert str(caught.value) == "aliases.toml: [[ignore]] #1: an ignore needs a source and an id"
+
+
+def test_candidate_defaults_to_false_and_must_be_a_boolean() -> None:
+    (entry,) = aliases.parse_aliases('[[alias]]\ncanonical = "a/b"\nepoch = ["GLM-5.3"]\n').aliases
+    assert entry.candidate is False
+    with pytest.raises(ConfigError) as caught:
+        aliases.parse_aliases('[[alias]]\ncanonical = "a/b"\ncandidate = "yes"\n')
+    assert str(caught.value) == "aliases.toml: [[alias]] #1 (a/b): candidate must be true or false"
 
 
 def test_a_duplicate_source_id_is_an_error() -> None:
@@ -171,9 +173,9 @@ def test_one_entry_that_lists_an_id_twice_is_an_error() -> None:
 @pytest.mark.parametrize(
     "entry",
     [
-        'inventory = { provider_id = "ollama", model_name = "nomic-embed-text:latest" }',
-        'inventory = { provider_id = "ollama", model_name = "x" }\nreason = ""',
-        'inventory = { provider_id = "ollama", model_name = "x" }\nreason = "  "',
+        'source = "epoch"\nid = "Mistral Large"',
+        'source = "epoch"\nid = "x"\nreason = ""',
+        'source = "epoch"\nid = "x"\nreason = "  "',
         'source = "epoch"\nid = "Mistral Large"\nreason = 7',
     ],
 )
@@ -196,29 +198,16 @@ def test_an_ignore_without_a_reason_is_an_error(entry: str) -> None:
         ("[[alias]]\ncanonical = 'a/b'\nepoch = ['']\n", "epoch is not a list of non-empty"),
         (
             "[[alias]]\ncanonical = 'a/b'\ninventory = { provider_id = 'p', model_name = 'm' }\n",
-            "inventory is not a list of pairs",
+            "inventory pairs moved to the identity catalog",
         ),
         (
             "[[alias]]\ncanonical = 'a/b'\ninventory = ['ollama/x']\n",
-            r"inventory\[0\]: expected \{ provider_id = ..., model_name = ... \}",
-        ),
-        (
-            "[[alias]]\ncanonical = 'a/b'\ninventory = [{ provider_id = 'p' }]\n",
-            r"inventory\[0\]: model_name is missing",
-        ),
-        (
-            "[[alias]]\ncanonical = 'a/b'\n"
-            "inventory = [{ provider_id = 'p', model_name = 'm', id = 'p/m' }]\n",
-            r"inventory\[0\]: unknown key 'id'",
-        ),
-        (
-            "[[ignore]]\nreason = 'r'\n",
-            r"\[\[ignore\]\] #1: give either inventory, or source and id",
+            "inventory pairs moved to the identity catalog",
         ),
         (
             "[[ignore]]\nreason = 'r'\nsource = 'epoch'\nid = 'x'\n"
             "inventory = { provider_id = 'p', model_name = 'm' }\n",
-            "give either inventory, or source and id",
+            "inventory pairs moved to the identity catalog",
         ),
         ("[[ignore]]\nreason = 'r'\nsource = 'epoch'\n", "#1: id is missing"),
         ("[[ignore]]\nreason = 'r'\nid = 'x'\n", "#1: source is missing"),
@@ -264,12 +253,6 @@ def test_a_missing_file_is_a_config_error(tmp_path: Path) -> None:
         (
             '[[alias]]\ncanonical = " zhipuai/glm-5.3"',
             "aliases.toml: [[alias]] #1: canonical ' zhipuai/glm-5.3' "
-            "has a space at its start or its end",
-        ),
-        (
-            '[[alias]]\ncanonical = "a/b"\n'
-            'inventory = [{ provider_id = "ollama ", model_name = "m" }]',
-            "aliases.toml: [[alias]] #1 (a/b) inventory[0]: provider_id 'ollama ' "
             "has a space at its start or its end",
         ),
         (

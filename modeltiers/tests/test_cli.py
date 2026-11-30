@@ -525,10 +525,7 @@ def test_an_invalid_aliases_file_exits_1_before_wt_and_before_any_fetch(
     specs: SourceSpecs, good_answers: Answers, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     bad = tmp_path / "aliases.toml"
-    bad.write_text(
-        "[[ignore]]\n"
-        'inventory = { provider_id = "ollama", model_name = "nomic-embed-text:latest" }\n'
-    )
+    bad.write_text('[[ignore]]\nsource = "epoch"\nid = "Mistral Large"\n')
     # No --inventory: _never_run_wt fails the test if wt is asked.
     deps, fetcher = _deps(specs, good_answers, aliases_path=bad)
     assert cli.main(["run", "--dry-run"], deps=deps) == 1
@@ -557,11 +554,7 @@ def test_an_unanchored_alias_exits_1_once_models_dev_is_parsed(
     specs: SourceSpecs, good_answers: Answers, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     unanchored = tmp_path / "aliases.toml"
-    unanchored.write_text(
-        "[[alias]]\n"
-        'canonical = "google/gemini-4-argon"\n'
-        'inventory = [{ provider_id = "ollama", model_name = "medgemma:27b" }]\n'
-    )
+    unanchored.write_text('[[alias]]\ncanonical = "google/gemini-4-argon"\ncandidate = true\n')
     deps, fetcher = _deps(specs, good_answers, aliases_path=unanchored)
     assert cli.main(DRY, deps=deps) == 1
     captured = capsys.readouterr()
@@ -650,6 +643,33 @@ def test_a_catalog_error_exits_1_before_any_fetch(
     assert capsys.readouterr().err.endswith(
         "ERROR: modeltiers run FAILED (exit 1): wt-model is not on PATH; install it "
         "(make install) or pass --catalog FILE; tiers.toml was not written.\n"
+    )
+    assert fetcher.calls == []
+
+
+def test_a_broken_bridge_exits_1_before_any_fetch(
+    specs: SourceSpecs, good_answers: Answers, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An alias whose key the catalog has no identity for, unmarked as a
+    # candidate: refused as soon as the catalog is read, before any fetch.
+    broken = tmp_path / "aliases.toml"
+    broken.write_text(
+        "[[alias]]\n"
+        'canonical = "zhipuai/glm-5.4"\n'
+        'note = "fixture: a key the fixture catalog has no identity for"\n'
+        'epoch = ["GLM 5.4"]\n'
+    )
+    deps, fetcher = _deps(specs, good_answers, aliases_path=broken)
+    assert cli.main(RUN, deps=deps) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.endswith(
+        failed(
+            1,
+            "aliases.toml: [[alias]] #1 (zhipuai/glm-5.4): no identity in the catalog "
+            "has this key; add one with wt-model identity add, or set candidate = true "
+            "on the entry when it is a leaderboard-only key with no inventory model",
+        )
     )
     assert fetcher.calls == []
 
