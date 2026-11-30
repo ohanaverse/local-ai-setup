@@ -59,27 +59,25 @@ unresolved: 1 at or above a standard floor (each needs an [[alias]] or an [[igno
 
 # The file's order: one identity after another, each identity's rows together.
 TABLE = """\
-T  tier      conf    model                         canonical
-S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
-S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
-S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
--  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
-Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
-unmapped: 1 (unrated until aliased or ignored)
+T  tier      conf    identity              models.dev key
+S  standard  high    glm-5.3               zhipuai/glm-5.3
+S  standard  high    deepseek-v4-pro-0813  deepseek/deepseek-v4-pro-0813
+S  standard  low     qwen3.8-27b           alibaba/qwen3.8-27b
+-  unrated   none    medgemma-27b          google/medgemma-27b  (no_votes)
+Q  quick     high    minimax-m3            minimax/MiniMax-M3
+unmatched: 1 (rows with no catalog identity; wt-model identity suggest)
   ollama/gemma4:31b-mlx
 """
 
-# `show` lists the rows by aligned score, highest first; `run` prints the file's order.
+# `show` lists the identities by aligned score, highest first; `run` prints the file's order.
 SHOWN_TABLE = """\
-T  tier      conf    model                         canonical
-S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
-S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
-Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
-S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
--  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
-unmapped: 1 (unrated until aliased or ignored)
+T  tier      conf    identity              models.dev key
+S  standard  high    glm-5.3               zhipuai/glm-5.3
+S  standard  high    deepseek-v4-pro-0813  deepseek/deepseek-v4-pro-0813
+Q  quick     high    minimax-m3            minimax/MiniMax-M3
+S  standard  low     qwen3.8-27b           alibaba/qwen3.8-27b
+-  unrated   none    medgemma-27b          google/medgemma-27b  (no_votes)
+unmatched: 1 (rows with no catalog identity; wt-model identity suggest)
   ollama/gemma4:31b-mlx
 """
 
@@ -245,11 +243,41 @@ def test_run_writes_the_installed_scorer_version(
     assert list(written)[:3] == ["schema", "scorer", "scorer_version"]
 
 
-def test_a_first_run_beside_an_old_tiers_file_is_no_previous_run(
+def test_a_stray_tiers_toml_beside_the_output_is_never_read_or_changed(
     specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # An older modeltiers' tiers.toml in the same directory is neither read
-    # (the change report says there is no existing file, exit 0) nor removed.
+    # An older modeltiers' tiers.toml beside the output file, in bytes no
+    # parser would take: it is neither read (the change report says there is
+    # no existing file, exit 0, with no warning naming it) nor removed.
+    out.parent.mkdir(parents=True)
+    stray = out.parent / "tiers.toml"
+    garbage = b"\xff\x00 not TOML, not UTF-8, never opened \xfe\n"
+    stray.write_bytes(garbage)
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    captured = capsys.readouterr()
+    assert f"changes: no existing file at {out}; the full table follows\n" in captured.out
+    assert stray.read_bytes() == garbage
+    assert "tiers.toml" not in captured.out
+    assert "tiers.toml" not in captured.err
+
+
+def test_a_first_run_with_no_previous_scores_file_exits_0_and_says_no_previous_run(
+    specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    captured = capsys.readouterr()
+    assert f"changes: no existing file at {out}; the full table follows\n" in captured.out
+    assert out.exists()
+    # A missing previous file is no warning (decision 18): stderr holds only
+    # the fixtures' own warnings, none of them about the output file.
+    assert captured.err == CATALOG_NOTE_WARNING + MTPLX_WARNING + MEDGEMMA_WARNING
+
+
+def test_a_readable_tiers_toml_beside_the_output_is_not_the_baseline(
+    specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A well-formed tiers.toml an older modeltiers left beside the output is
+    # still never opened as the previous file: the report is the first run's.
     old = out.parent / "tiers.toml"
     old.parent.mkdir(parents=True)
     old.write_text('generated_at = "2026-01-01T00:00:00Z"\n[[models]]\nprovider_id = "x"\n')
@@ -309,13 +337,13 @@ def test_a_tier_that_moved_is_reported_old_to_new(
     capsys.readouterr()
     cli.main(DRY, deps=_deps(specs, good_answers, now=T1)[0])
     report = capsys.readouterr().out
-    assert "  tier: ollama/minimax-m3:cloud standard -> quick\n" in report
+    assert "  tier: minimax-m3 standard -> quick\n" in report
     assert "no model changed tier" not in report
     # --dry-run left the edited file alone.
     assert 'tier = "standard"\ncode = "Q"' in out.read_text()
 
 
-def test_an_existing_file_from_an_older_version_is_compared_and_replaced(
+def test_a_scores_file_in_another_schema_is_compared_by_what_it_has_and_replaced(
     specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out.parent.mkdir()
@@ -332,8 +360,11 @@ def test_an_existing_file_from_an_older_version_is_compared_and_replaced(
     assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
     report = capsys.readouterr().out
     assert "changes since an undated file:\n" in report
-    assert "  tier: ollama/glm-5.3:cloud deep -> standard\n" in report
-    assert "  removed: ollama/retired:cloud (was ?)\n" in report
+    # The old rows name no identity: they read as removed, every identity as
+    # added, and the old file's rows are counted as 0 unmatched against 1.
+    assert "  removed: ? (was ?)\n" in report
+    assert "  added: glm-5.3 standard\n" in report
+    assert "  unmatched rows: 1 (was 0)\n" in report
     assert without_timestamps(out.read_text()) == without_timestamps(SAMPLE.read_text())
 
 
@@ -990,7 +1021,7 @@ def test_show_prints_the_age_the_table_and_the_attribution(
     assert cli.main(["show"], deps=_reader_deps(T1)) == 0
     captured = capsys.readouterr()
     assert captured.out == (
-        "tiers.toml generated 2026-10-12T15:58:00Z (7 days old), contracts fixture-1\n"
+        "scores.toml generated 2026-10-12T15:58:00Z (7 days old), contracts fixture-1\n"
         + SHOWN_TABLE
         + "candidates: 2 (list them with --candidates)\n"
         + ATTRIBUTION
@@ -1005,7 +1036,7 @@ def test_show_candidates_lists_them_and_warns_past_fourteen_days(
     assert cli.main(["show", "--candidates"], deps=_reader_deps(T0 + timedelta(days=15))) == 0
     captured = capsys.readouterr()
     assert captured.out == (
-        "tiers.toml generated 2026-10-12T15:58:00Z (15 days old), contracts fixture-1\n"
+        "scores.toml generated 2026-10-12T15:58:00Z (15 days old), contracts fixture-1\n"
         + SHOWN_TABLE
         + "candidates: 2 (scored by a source, not in the inventory)\n"
         + "M  marathon  high    anthropic/claude-opus-5-5\n"
@@ -1013,7 +1044,7 @@ def test_show_candidates_lists_them_and_warns_past_fourteen_days(
         + ATTRIBUTION
     )
     assert captured.err == (
-        "warning: tiers.toml is 15 days old; run `modeltiers run` to refresh it\n"
+        "warning: scores.toml is 15 days old; run `modeltiers run` to refresh it\n"
     )
 
 
@@ -1027,15 +1058,15 @@ def test_show_sort_and_wide_reorder_and_widen_the_table(
         "T  tier      conf    open   context     intel     arena       eci    coding   agentic"
     )
     assert [line.split()[12] for line in lines[2:5]] == [
-        "ollama/deepseek-v4-pro:cloud",
-        "ollama/glm-5.3:cloud",
-        "ollama/medgemma:27b",
+        "deepseek-v4-pro-0813",
+        "glm-5.3",
+        "medgemma-27b",
     ]
     # Without --wide the sorted table has today's columns.
     assert cli.main(["show", "--sort", "intelligence_index"], deps=_reader_deps(T0)) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[1:3] == TABLE.splitlines()[:2]
-    assert lines[4].split()[3] == "ollama/qwen3.8:27b-mlx"
+    assert lines[4].split()[3] == "deepseek-v4-pro-0813"
 
 
 @pytest.mark.usefixtures("written")
@@ -1048,13 +1079,13 @@ def test_show_html_writes_the_page_and_prints_only_where(
     captured = capsys.readouterr()
     assert captured.out == f"wrote {target}\n"
     assert captured.err == (
-        "warning: tiers.toml is 15 days old; run `modeltiers run` to refresh it\n"
+        "warning: scores.toml is 15 days old; run `modeltiers run` to refresh it\n"
     )
     text = target.read_text(encoding="utf-8")
     assert text.startswith("<!doctype html>")
     assert "(15 days old), contracts fixture-1" in text
     assert '"sort": "eci"' in text
-    assert "ollama/glm-5.3:cloud" in text
+    assert "glm-5.3" in text
     assert "anthropic/claude-opus-5-5" in text  # the candidates are always there
     assert [p.name for p in target.parent.iterdir()] == ["tiers.html"]
 
@@ -1162,10 +1193,13 @@ def test_show_and_explain_with_a_file_that_is_not_toml_exit_1(
 def test_explain_a_model_by_pair_and_by_key(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["explain", "ollama/minimax-m3:cloud"], deps=_reader_deps(T0)) == 0
     assert capsys.readouterr().out == (
-        "ollama/minimax-m3:cloud\n"
+        "minimax-m3\n"
         "  identity:    minimax/MiniMax-M3\n"
+        "  rows:        ollama/minimax-m3:cloud\n"
+        "  chosen:      ollama/minimax-m3:cloud\n"
         "  tier:        quick (Q)\n"
         "  confidence:  high, basis measured\n"
+        "  summary:     score 35 (2 sources) · high confidence\n"
         "  votes:       arena_agent quick, eci quick\n"
         "  scores:      arena_agent -0.0695, arena_agent_ci_lower -0.0786, eci 146.95\n"
         "  aligned:     34.7 (arena_agent -0.0695 as 34.7; eci 146.95 as 34.8)\n"
@@ -1177,11 +1211,11 @@ def test_explain_a_model_by_pair_and_by_key(capsys: pytest.CaptureFixture[str]) 
         "arena: Arena (arena.ai), dataset lmarena-ai/leaderboard-dataset, CC BY 4.0\n"
         "epoch: Epoch AI, 'Capabilities & benchmarking', https://epoch.ai/benchmarks, CC BY 4.0\n"
     )
-    # A key, in another case: both inventory rows that resolved to it.
+    # A key, in another case: the identity it belongs to, both rows listed.
     assert cli.main(["explain", "ZHIPUAI/GLM-5.3"], deps=_reader_deps(T0)) == 0
     by_key = capsys.readouterr().out
-    assert by_key.startswith("ollama/glm-5.3:cloud\n")
-    assert "\nopenrouter/z-ai/glm-5.3\n" in by_key
+    assert by_key.startswith("glm-5.3\n")
+    assert "  rows:        ollama/glm-5.3:cloud, openrouter/z-ai/glm-5.3\n" in by_key
     # A key with no inventory row: the candidate.
     assert cli.main(["explain", "anthropic/claude-fable-5"], deps=_reader_deps(T0)) == 0
     assert capsys.readouterr().out.startswith("candidate anthropic/claude-fable-5\n")
@@ -1193,10 +1227,13 @@ def test_explain_a_local_build_shows_the_tier_it_inherited(
 ) -> None:
     assert cli.main(["explain", "ollama/qwen3.8:27b-mlx"], deps=_reader_deps(T0)) == 0
     assert capsys.readouterr().out == (
-        "ollama/qwen3.8:27b-mlx\n"
+        "qwen3.8-27b\n"
         "  identity:    alibaba/qwen3.8-27b\n"
+        "  rows:        ollama/qwen3.8:27b-mlx\n"
+        "  chosen:      ollama/qwen3.8:27b-mlx\n"
         "  tier:        standard (S)\n"
         "  confidence:  low, basis inherited\n"
+        "  summary:     score 34 (1 source) · low confidence\n"
         "  votes:       intelligence_index standard\n"
         "  scores:      intelligence_index 33.7, coding_index 68.1, agentic_index 45.8\n"
         "  aligned:     33.7 (intelligence_index 33.7)\n"
@@ -1212,18 +1249,54 @@ def test_explain_a_local_build_shows_the_tier_it_inherited(
 
 
 @pytest.mark.usefixtures("written")
-def test_explain_an_unmapped_row_and_a_name_that_matches_nothing(
+def test_explain_an_unmatched_row_and_a_name_that_matches_nothing(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert cli.main(["explain", "ollama/gemma4:31b-mlx"], deps=_reader_deps(T0)) == 0
-    assert capsys.readouterr().out.startswith("ollama/gemma4:31b-mlx is unmapped: ")
+    assert capsys.readouterr().out.startswith("ollama/gemma4:31b-mlx is unmatched: ")
     assert cli.main(["explain", "ollama/absent:cloud"], deps=_reader_deps(T0)) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
-        "modeltiers: no model or canonical key 'ollama/absent:cloud' in the file generated "
+        "modeltiers: no model or canonical key 'ollama/absent:cloud' in scores.toml generated "
         "2026-10-12T15:58:00Z\n"
     )
+
+
+@pytest.mark.usefixtures("written")
+def test_show_and_explain_name_scores_toml_in_their_messages(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # show's age line and its staleness warning name the scores file...
+    assert cli.main(["show"], deps=_reader_deps(T0 + timedelta(days=15))) == 0
+    captured = capsys.readouterr()
+    assert "scores.toml generated 2026-10-12T15:58:00Z (15 days old)" in captured.out
+    assert captured.err == (
+        "warning: scores.toml is 15 days old; run `modeltiers run` to refresh it\n"
+    )
+    # ...and explain's no-match message names it. Neither ever says tiers.toml.
+    assert cli.main(["explain", "no/such-model"], deps=_reader_deps(T0)) == 1
+    captured = capsys.readouterr()
+    assert "in scores.toml generated 2026-10-12T15:58:00Z" in captured.err
+    assert "tiers.toml" not in captured.out + captured.err
+
+
+def test_ladder_reads_no_catalog_no_scores_file_and_runs_no_wt(
+    specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # One dry run seeds the snapshots and writes no scores file. From there
+    # `ladder` reads the snapshots alone: _deps's run_wt and run_identity
+    # raise AssertionError when called, no answer is queued for its fetcher,
+    # and the output file does not exist.
+    assert cli.main(DRY, deps=_deps(specs, good_answers)[0]) == 0
+    capsys.readouterr()
+    assert not out.exists()
+    deps, fetcher = _deps(specs, {})
+    assert cli.main(["ladder", "eci"], deps=deps) == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("modelsdev: stale, 12 records")
+    assert "epoch: stale, 6 records" in captured.out
+    assert fetcher.calls == []
 
 
 # --- card links and the redirects behind them -----------------------------------
@@ -1337,7 +1410,7 @@ def test_show_orders_the_rows_by_aligned_score_unless_told_otherwise(
 
     by_aligned = names(["show"])
     assert by_aligned == names(["show", "--sort", "aligned"])
-    assert by_aligned[:2] == ["ollama/glm-5.3:cloud", "openrouter/z-ai/glm-5.3"]
+    assert by_aligned[:2] == ["glm-5.3", "deepseek-v4-pro-0813"]
     assert names(["show", "--sort", "model"]) == sorted(by_aligned, key=str.lower)
     assert names(["show", "--sort", "model"]) != by_aligned
 

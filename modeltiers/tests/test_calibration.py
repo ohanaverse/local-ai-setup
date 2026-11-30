@@ -155,7 +155,7 @@ def test_a_row_the_catalog_gains_is_reported_added_with_its_tier(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # A file from before the catalog knew gemma4: the row is unmapped.
+    # A file from before the catalog knew gemma4: the row is unmatched.
     assert cli.main(RUN, deps=_deps(specs, good_answers)) == 0
     assert [u["model_name"] for u in _written(out)["unmatched"]] == ["gemma4:31b-mlx"]
     capsys.readouterr()
@@ -163,11 +163,12 @@ def test_a_row_the_catalog_gains_is_reported_added_with_its_tier(
     later = T0 + timedelta(days=1)
     assert cli.main(_calibrated_run(tmp_path), deps=_deps(specs, good_answers, now=later)) == 0
     report = capsys.readouterr().out
-    # The per-row change report still words a row that left [[unmapped]]
-    # "newly resolved"; its tier follows.
+    # The change report keys on identity_name: the new identity reads as
+    # added with its tier, and the row leaving the unmatched list is a count.
     assert (
         "changes since 2026-10-12T15:58:00Z:\n"
-        "  newly resolved: ollama/gemma4:31b-mlx unrated\n"
+        "  added: gemma4-31b unrated\n"
+        "  unmatched rows: 0 (was 1)\n"
         "  confidence only: 0\n"
         "  candidates: 0 added, 0 removed, 0 changed tier\n"
         "  sources: modelsdev ok, openrouter ok, arena ok, epoch ok\n"

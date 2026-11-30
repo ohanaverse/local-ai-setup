@@ -64,7 +64,7 @@ One module per stage (`inventory`, `fetch`, `snapshots`, `sources/*`, `loader`, 
 
 ## Identity
 
-Canonical key is `vendor/model` in models.dev's spelling, compared in lower case; an alias declaring a key that reads the same as another (`anthropic/claude-opus-5.5` beside `anthropic/claude-opus-5-5`) is refused. Order: alias, host row, normalization (`resolved_by` records which); normalization answers only when exactly one key has the name's token sequence, and a `-latest` key is never in that index. Rows resolved by normalization go on the review list. An inventory row is in exactly one state: resolved, ignored or unmapped (`RowIdentity` raises `ValueError` otherwise); a local row has `basis == "inherited"`. Host-row lookup, tie-keeping and unresolved-record rules: [internals, Identity](docs/internals.md#identity).
+Canonical key is `vendor/model` in models.dev's spelling, compared in lower case; an alias declaring a key that reads the same as another (`anthropic/claude-opus-5.5` beside `anthropic/claude-opus-5-5`) is refused. Order: alias, host row, normalization (`resolved_by` records which); normalization answers only when exactly one key has the name's token sequence, and a `-latest` key is never in that index. Rows resolved by normalization go on the review list. An inventory row is in exactly one state: keyed, keyless or unmatched (`RowIdentity` raises `ValueError` otherwise); a local row has `basis == "inherited"`. Host-row lookup, tie-keeping and unresolved-record rules: [internals, Identity](docs/internals.md#identity).
 
 ## Assignment
 
@@ -103,7 +103,7 @@ Both are package data under `src/modeltiers/data/`, loaded with `importlib.resou
 `docs/contracts/tiers.sample.toml` is the contract: what `run` writes from the test fixtures and the inventory contract, compared by two tests apart from timestamps. wt's `wt/internal/tiers/contract_test.go` parses it too (model picker TIER column), so a renamed or retyped `[[models]]` key fails wt-ci as well. Regenerate it after a deliberate format change with `MODELTIERS_OUT` and `MODELTIERS_CACHE` at scratch paths; never hand-edit it. Table layout, omitted-when-unknown keys and aligned-score reconstruction: [internals, Output file](docs/internals.md#output-file-format-notes).
 
 - Scores are written as the source gave them; `show`, `explain` and the page round to four places for display only.
-- **Contract for readers:** a model absent from the file, or in `[[unmapped]]`, is `unrated`; a file that cannot be parsed is treated as absent. `run` applies the same rule to the existing file for the change report.
+- **Contract for readers:** a model absent from the file, or in `[[unmatched]]`, is `unrated`; a file that cannot be parsed is treated as absent. `run` applies the same rule to the existing file for the change report.
 
 ## Testing patterns
 

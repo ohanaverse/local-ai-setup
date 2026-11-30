@@ -17,10 +17,6 @@ from modeltiers.identity import Index, Match, RowIdentity, SourceIdentity, shown
 from modeltiers.loader import Sources
 from modeltiers.records import Inventory, ModelsDev, ModelsDevRow, ScoreRecord
 
-# How an [[ignore]]d row's reason was written into an entry's `notes` by the
-# alias resolution this join replaced; the change report still matches on it.
-IGNORED_NOTE = "ignored: "
-
 
 @dataclass(frozen=True)
 class Identity:
@@ -174,7 +170,7 @@ class Candidate(Rated):
 
 @dataclass(frozen=True)
 class Assignment:
-    """Everything `tiers.toml` is built from."""
+    """Everything `scores.toml` is built from."""
 
     identity: Identity
     contracts: Contracts

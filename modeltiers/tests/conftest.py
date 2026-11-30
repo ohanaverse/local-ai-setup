@@ -1,7 +1,6 @@
 """Shared fixtures: the guards that keep the suite off the network, off wt and
 out of the real config and cache directories, plus the fixture-file helpers."""
 
-import copy
 import io
 import json
 import re
@@ -18,7 +17,7 @@ import pytest
 from fakes import FakeFetcher, Sleeps
 
 from modeltiers import aliases as aliases_mod
-from modeltiers import cards, fetch, loader, output, pipeline, show
+from modeltiers import cards, fetch, loader, output, pipeline
 from modeltiers import catalog as catalog_mod
 from modeltiers import contracts as contracts_mod
 from modeltiers import inventory as inventory_mod
@@ -60,17 +59,6 @@ def without_timestamps(text: str) -> str:
     and the `scorer_version` line, which follows the installed package, left
     out: the two things a run writes that the fixtures do not decide."""
     return _STAMPS.sub(r'\1 = "<time>"', _SCORER_VERSION.sub("", text))
-
-
-def per_row(doc: dict[str, Any]) -> dict[str, Any]:
-    """Transitional, until the readers read the identity-keyed file: a
-    `scores.toml` document as the per-row document `show`, the page and the
-    change report read it through `show.entries` (one entry per row, the
-    unmatched rows under `unmapped`). A deep copy: a test may edit it."""
-    found = {key: value for key, value in doc.items() if key not in ("models", "unmatched")}
-    found["models"] = show.entries(doc, "models")
-    found["unmapped"] = show.entries(doc, "unmapped")
-    return copy.deepcopy(found)
 
 
 def scaled_openrouter(body: bytes, factor: float) -> bytes:

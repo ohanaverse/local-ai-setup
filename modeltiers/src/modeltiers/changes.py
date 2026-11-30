@@ -1,16 +1,15 @@
 """The change report: the new document against the existing output file,
-keyed on (provider_id, model_name). Both sides are plain documents, so a file
-written by an older version is compared by whatever fields it has."""
+keyed on `identity_name`. Both sides are plain documents, so a file written
+by an older version is compared by whatever fields it has."""
 
 from pathlib import Path
 
 from modeltiers.contracts import SOURCES
-from modeltiers.pipeline import IGNORED_NOTE
 from modeltiers.show import (
-    UNMAPPED,
     Document,
     candidate_name,
     entries,
+    model_entries,
     model_name,
     table,
     table_lines,
@@ -18,23 +17,16 @@ from modeltiers.show import (
 
 
 def _states(doc: Document) -> dict[str, tuple[str, str]]:
-    """name -> (tier or "unmapped", confidence), in file order."""
-    states = {
-        model_name(m): (str(m.get("tier", "?")), str(m.get("confidence", "?")))
-        for m in entries(doc, "models")
+    """identity name -> (tier, confidence), in file order. An entry that names
+    no identity (a file another scorer wrote) reads as `?`."""
+    return {
+        model_name(entry): (str(entry.get("tier", "?")), str(entry.get("confidence", "?")))
+        for entry in model_entries(doc)
     }
-    states.update({model_name(entry): (UNMAPPED, "") for entry in entries(doc, "unmapped")})
-    return states
 
 
-def _ignored(doc: Document) -> dict[str, str]:
-    """name -> the reason, for every `[[models]]` entry an [[ignore]] covers."""
-    reasons = {}
-    for model in entries(doc, "models"):
-        for note in model.get("notes", []):
-            if str(note).startswith(IGNORED_NOTE):
-                reasons[model_name(model)] = str(note)[len(IGNORED_NOTE) :]
-    return reasons
+def _unmatched(doc: Document) -> int:
+    return len(entries(doc, "unmatched"))
 
 
 def _candidates(doc: Document) -> dict[str, str]:
@@ -58,7 +50,6 @@ def change_lines(old: Document | None, new: Document, path: Path) -> list[str]:
     if old is None:
         return [f"changes: no existing file at {path}; the full table follows", *table_lines(new)]
     before, after = _states(old), _states(new)
-    ignored = _ignored(new)
     lines = [f"changes since {old.get('generated_at', 'an undated file')}:"]
     confidence_only = 0
     for name, (tier, confidence) in after.items():
@@ -68,18 +59,14 @@ def change_lines(old: Document | None, new: Document, path: Path) -> list[str]:
         was, was_confidence = before[name]
         if tier == was:
             confidence_only += confidence != was_confidence
-        elif tier == UNMAPPED:
-            lines.append(f"  newly unmapped: {name} (was {was})")
-        elif was == UNMAPPED and name in ignored:
-            # It left the unmapped list without being resolved to anything.
-            lines.append(f"  now ignored: {name} ({ignored[name]})")
-        elif was == UNMAPPED:
-            lines.append(f"  newly resolved: {name} {tier}")
         else:
             lines.append(f"  tier: {name} {was} -> {tier}")
     lines.extend(
         f"  removed: {name} (was {was})" for name, (was, _) in before.items() if name not in after
     )
+    unmatched, was_unmatched = _unmatched(new), _unmatched(old)
+    if unmatched != was_unmatched:
+        lines.append(f"  unmatched rows: {unmatched} (was {was_unmatched})")
     if len(lines) == 1:
         lines.append("  no model changed tier, was added or was removed")
     old_candidates, new_candidates = _candidates(old), _candidates(new)

@@ -115,14 +115,13 @@ After a `changes:` line the same fixture run prints the table, which is also
 what `show` prints (illustrative example from the test fixtures):
 
 ```text
-T  tier      conf    model                         canonical
-S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
-S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
-S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
--  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
-Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
-unmapped: 1 (unrated until aliased or ignored)
+T  tier      conf    identity              models.dev key
+S  standard  high    glm-5.3               zhipuai/glm-5.3
+S  standard  high    deepseek-v4-pro-0813  deepseek/deepseek-v4-pro-0813
+S  standard  low     qwen3.8-27b           alibaba/qwen3.8-27b
+-  unrated   none    medgemma-27b          google/medgemma-27b  (no_votes)
+Q  quick     high    minimax-m3            minimax/MiniMax-M3
+unmatched: 1 (rows with no catalog identity; wt-model identity suggest)
   ollama/gemma4:31b-mlx
 candidates: 2 (list them with --candidates)
 ```
@@ -232,10 +231,13 @@ Illustrative example from the test fixtures: what `explain` prints for one
 fixture row, before its attribution lines.
 
 ```text
-ollama/minimax-m3:cloud
+minimax-m3
   identity:    minimax/MiniMax-M3
+  rows:        ollama/minimax-m3:cloud
+  chosen:      ollama/minimax-m3:cloud
   tier:        quick (Q)
   confidence:  high, basis measured
+  summary:     score 35 (2 sources) · high confidence
   votes:       arena_agent quick, eci quick
   scores:      arena_agent -0.0695, arena_agent_ci_lower -0.0786, eci 146.95
   aligned:     34.7 (arena_agent -0.0695 as 34.7; eci 146.95 as 34.8)

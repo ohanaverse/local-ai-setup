@@ -14,8 +14,8 @@ from modeltiers.contracts import CI_LOWER, RANK, SIGNAL_SOURCE, SOURCES, STAMP
 STALE_AFTER_DAYS = 14
 
 Document = Mapping[str, Any]
-# What a row under `[[unmapped]]` is called where a tier or a reason goes.
-UNMAPPED = "unmapped"
+# What a row under `[[unmatched]]` is called where a tier or a reason goes.
+UNMATCHED = "unmatched"
 
 # Which source each score in an entry came from, for the attribution lines:
 # the signal's source, plus the record fields the signal's source adds. A
@@ -36,8 +36,14 @@ SCORE_COLUMNS: Mapping[str, str] = {
 
 
 def model_name(entry: Mapping[str, Any]) -> str:
-    """`provider_id/model_name`, the name a `[[models]]` or `[[unmapped]]`
-    entry is listed and looked up by."""
+    """The identity a `[[models]]` entry is listed and looked up by, `?` for
+    one that names none (a file another scorer wrote)."""
+    name = entry.get("identity_name")
+    return name if isinstance(name, str) and name else "?"
+
+
+def pair_name(entry: Mapping[str, Any]) -> str:
+    """`provider_id/model_name`, the name an `[[unmatched]]` row is listed by."""
     return f"{entry.get('provider_id', '?')}/{entry.get('model_name', '?')}"
 
 
@@ -48,47 +54,48 @@ def _tables(doc: Document, name: str) -> list[Mapping[str, Any]]:
     return [entry for entry in value if isinstance(entry, dict)]
 
 
-def _per_row(entry: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Transitional, until the readers read the identity-keyed file: one
-    per-row entry, in the shape the readers know, for each row of a
-    `[[models]]` identity entry (`details.rows`), each carrying the
-    identity's chosen-row fields. An entry without `details` is a per-row
-    entry from an older file and is kept as it is."""
-    details = entry.get("details")
-    if not isinstance(details, dict):
-        return [entry]
-    rows = details.get("rows")
-    shared: dict[str, Any] = {
-        key: value
-        for key, value in details.items()
-        if key not in ("models_dev_key", "rows", "chosen_row")
-    }
-    if "models_dev_key" in details:
-        shared["canonical"] = details["models_dev_key"]
-    assessment, attributes = table(entry.get("assessment")), table(entry.get("attributes"))
-    if "confidence" in assessment:
-        shared["confidence"] = assessment["confidence"]
-    shared.update({k: attributes[k] for k in ("open_weights", "tool_call") if k in attributes})
-    found: list[Mapping[str, Any]] = []
-    for row in rows if isinstance(rows, list) else []:
-        provider_id, _, model = str(row).partition("/")
-        found.append({"provider_id": provider_id, "model_name": model, **shared})
-    return found
-
-
 def entries(doc: Document, name: str) -> list[Mapping[str, Any]]:
     """The `[[name]]` array as a list of tables. A file that holds a single
     table, or a list of non-tables, where an array belongs is compared by
-    whatever it has instead: those read as absent. Transitional, until the
-    readers read the identity-keyed file: `models` reads each identity entry
-    as one entry per row (`_per_row`) and `unmapped` reads `[[unmatched]]`
-    too, so `show`, `explain`, the page and the change report read
-    `scores.toml` and an older per-row file alike."""
-    if name == "models":
-        return [row for entry in _tables(doc, name) for row in _per_row(entry)]
-    if name == UNMAPPED:
-        return _tables(doc, UNMAPPED) + _tables(doc, "unmatched")
+    whatever it has instead: those read as absent."""
     return _tables(doc, name)
+
+
+def model_entries(doc: Document) -> list[Mapping[str, Any]]:
+    """The flat view of `[[models]]` every reader uses: each identity entry
+    with its `details` spread over it, plus `identity_name`,
+    `identity_family`, `display` and `sort` from the entry itself, `canonical`
+    (its `details.models_dev_key`), `confidence` and `summary` from its
+    `assessment`, `rows` (its `details.rows`) and `open_weights`/`tool_call`
+    from its `attributes`. `tier` falls back to `assessment.label` when
+    `details.tier` is absent, so a file another scorer wrote prints what it
+    has and `?` for the rest: a field no source gives is simply not a key of
+    the entry."""
+    found: list[Mapping[str, Any]] = []
+    for value in _tables(doc, "models"):
+        details = table(value.get("details"))
+        assessment = table(value.get("assessment"))
+        attributes = table(value.get("attributes"))
+        entry: dict[str, Any] = dict(details)
+        entry.update(
+            {
+                key: value[key]
+                for key in ("identity_name", "identity_family", "display", "sort")
+                if key in value
+            }
+        )
+        if "models_dev_key" in details:
+            entry["canonical"] = details["models_dev_key"]
+        entry.update(
+            {key: assessment[key] for key in ("confidence", "summary") if key in assessment}
+        )
+        if "tier" not in entry and "label" in assessment:
+            entry["tier"] = assessment["label"]
+        entry.update(
+            {key: attributes[key] for key in ("open_weights", "tool_call") if key in attributes}
+        )
+        found.append(entry)
+    return found
 
 
 def table(value: Any) -> Mapping[str, Any]:
@@ -110,7 +117,7 @@ def age_line(doc: Document, now: datetime) -> str:
     days = age_days(doc, now)
     age = "of unknown age" if days is None else f"{days} days old"
     return (
-        f"tiers.toml generated {doc.get('generated_at', '?')} ({age}), "
+        f"scores.toml generated {doc.get('generated_at', '?')} ({age}), "
         f"contracts {doc.get('contracts_version', '?')}"
     )
 
@@ -120,7 +127,7 @@ def stale_warning(doc: Document, now: datetime) -> str | None:
     days = age_days(doc, now)
     if days is None or days <= STALE_AFTER_DAYS:
         return None
-    return f"tiers.toml is {days} days old; run `modeltiers run` to refresh it"
+    return f"scores.toml is {days} days old; run `modeltiers run` to refresh it"
 
 
 def number(value: Any) -> float | None:
@@ -235,19 +242,21 @@ def candidate_name(entry: Mapping[str, Any]) -> str:
 def table_lines(
     doc: Document, *, candidates: bool = False, sort: str | None = None, wide: bool = False
 ) -> list[str]:
-    """The tier table: one line per `[[models]]` entry, the unmapped rows,
-    and with `candidates` one line per `[[candidates]]` entry. The models and
-    the candidates are each in file order, or in `sort` order (a name from
+    """The tier table: one line per `[[models]]` identity, the unmatched rows,
+    and with `candidates` one line per `[[candidates]]` entry. The identities
+    and the candidates are each in file order, or in `sort` order (a name from
     SORT_COLUMNS). `wide` adds open weights, context, the scores, the aligned
     score and the number of scores it rests on."""
-    models = ordered(entries(doc, "models"), sort, model_name)
-    unmapped = entries(doc, "unmapped")
-    width = max([len(model_name(m)) for m in models] + [len("model")])
+    models = ordered(model_entries(doc), sort, model_name)
+    unmatched = entries(doc, "unmatched")
+    width = max([len(model_name(m)) for m in models] + [len("identity")])
     extra = _wide_heading() if wide else ""
-    lines = [f"T  {'tier':<8}  {'conf':<6}  {extra}{'model':<{width}}  canonical"]
+    lines = [f"T  {'tier':<8}  {'conf':<6}  {extra}{'identity':<{width}}  models.dev key"]
     lines.extend(_row(m, model_name(m), width, m.get("canonical", "-"), wide) for m in models)
-    lines.append(f"unmapped: {len(unmapped)} (unrated until aliased or ignored)")
-    lines.extend(f"  {model_name(entry)}" for entry in unmapped)
+    lines.append(
+        f"unmatched: {len(unmatched)} (rows with no catalog identity; wt-model identity suggest)"
+    )
+    lines.extend(f"  {pair_name(entry)}" for entry in unmatched)
     found = entries(doc, "candidates")
     if candidates:
         lines.append(f"candidates: {len(found)} (scored by a source, not in the inventory)")
@@ -325,18 +334,30 @@ def _entry_lines(title: str, entry: Mapping[str, Any], alignment: Any) -> list[s
         identity = str(entry["canonical"])
         if "resolved_by" in entry:  # a candidate, or a model in a file from before the catalog
             identity += f", resolved by {entry['resolved_by']}"
-    lines = [
-        title,
-        f"  identity:    {identity}",
-        f"  tier:        {tier}",
-        f"  confidence:  {entry.get('confidence', '?')}{basis}",
-        f"  votes:       {_pairs(entry.get('votes', {}))}",
-        f"  scores:      {_pairs(entry.get('scores', {}))}",
-        f"  aligned:     {_aligned(entry, alignment)}",
-        f"  efforts:     {_pairs(entry.get('efforts', {}))}",
-        f"  tool_call:   {str(entry['tool_call']).lower() if 'tool_call' in entry else 'unknown'}",
-        f"  context:     {entry.get('context', 'unknown')}",
-    ]
+    lines = [title, f"  identity:    {identity}"]
+    rows = entry.get("rows")
+    if isinstance(rows, list) and rows:
+        lines.append(f"  rows:        {', '.join(str(row) for row in rows)}")
+    if isinstance(entry.get("chosen_row"), str):
+        lines.append(f"  chosen:      {entry['chosen_row']}")
+    lines.extend(
+        [
+            f"  tier:        {tier}",
+            f"  confidence:  {entry.get('confidence', '?')}{basis}",
+        ]
+    )
+    if "summary" in entry:
+        lines.append(f"  summary:     {entry['summary']}")
+    lines.extend(
+        [
+            f"  votes:       {_pairs(entry.get('votes', {}))}",
+            f"  scores:      {_pairs(entry.get('scores', {}))}",
+            f"  aligned:     {_aligned(entry, alignment)}",
+            f"  efforts:     {_pairs(entry.get('efforts', {}))}",
+            f"  tool_call:   {str(entry['tool_call']).lower() if 'tool_call' in entry else 'unknown'}",
+            f"  context:     {entry.get('context', 'unknown')}",
+        ]
+    )
     if "open_weights" in entry:
         lines.append(f"  open_weights: {str(entry['open_weights']).lower()}")
     lines.extend(f"  note:        {note}" for note in entry.get("notes", []))
@@ -360,16 +381,24 @@ def _has_key(entry: Mapping[str, Any], key: str) -> bool:
     return "canonical" in entry and str(entry["canonical"]).lower() == key.lower()
 
 
+def _rows(entry: Mapping[str, Any]) -> list[str]:
+    """The `provider_id/model_name` pairs an entry's `details.rows` lists."""
+    rows = entry.get("rows")
+    return [row for row in rows if isinstance(row, str)] if isinstance(rows, list) else []
+
+
 def explain_lines(doc: Document, name: str) -> list[str] | None:
-    """Everything the file says about one model, or None when nothing
-    matches. `name` is tried as an exact `provider_id/model_name` first, then
-    as a canonical key without regard to case: every `[[models]]` entry that
-    resolved to it, or else the candidate. A row still under `[[unmapped]]`
-    says it needs an alias, after the key searches missed."""
-    models = entries(doc, "models")
-    found = [(model_name(m), m) for m in models if model_name(m) == name]
+    """Everything the file says about one identity, or None when nothing
+    matches. `name` is tried as an exact `provider_id/model_name` in a
+    `details.rows`, then as an exact `identity_name`, then as a models.dev key
+    in any case (every identity with it, else the candidate), and finally as
+    an `[[unmatched]]` row, which says it has no catalog identity."""
+    models = model_entries(doc)
+    found = [(model_name(entry), entry) for entry in models if name in _rows(entry)]
     if not found:
-        found = [(model_name(m), m) for m in models if _has_key(m, name)]
+        found = [(model_name(entry), entry) for entry in models if model_name(entry) == name]
+    if not found:
+        found = [(model_name(entry), entry) for entry in models if _has_key(entry, name)]
     if not found:
         found = [
             (f"candidate {c['canonical']}", c)
@@ -377,13 +406,12 @@ def explain_lines(doc: Document, name: str) -> list[str] | None:
             if _has_key(c, name)
         ]
     if not found:
-        for entry in entries(doc, "unmapped"):
-            if model_name(entry) == name:
+        for entry in entries(doc, "unmatched"):
+            if pair_name(entry) == name:
                 return [
-                    f"{name} is unmapped: no alias, host row or name match gave it a "
-                    "canonical key, so it is unrated.",
-                    "Add an [[alias]] or an [[ignore]] for it in aliases.toml and run "
-                    "`modeltiers run`.",
+                    f"{name} is unmatched: it has no catalog identity, so it is unrated.",
+                    "Add it with `wt-model identity add` (wt-model identity suggest lists "
+                    "candidates) and run `modeltiers run`.",
                 ]
         return None
     lines: list[str] = []

@@ -224,7 +224,6 @@ def test_a_keyless_identity_is_written_nowhere_and_an_unmatched_row_is_listed(
     assert "nomic-embed-text" not in names
     assert not [name for name in names if name.startswith("gemma4")]
     assert document["unmatched"] == [{"provider_id": "ollama", "model_name": "gemma4:31b-mlx"}]
-    assert "unmapped" not in document
     # One entry per keyed identity: glm-5.3's two rows are one entry.
     assert names == ["glm-5.3", "deepseek-v4-pro-0813", "qwen3.8-27b", "medgemma-27b", "minimax-m3"]
 

@@ -338,7 +338,7 @@ def _explain(args: argparse.Namespace, deps: Deps) -> int:
     lines = show.explain_lines(document, args.model)
     if lines is None:
         print(
-            f"modeltiers: no model or canonical key {args.model!r} in the file generated "
+            f"modeltiers: no model or canonical key {args.model!r} in scores.toml generated "
             f"{document.get('generated_at', 'at an unknown time')}",
             file=sys.stderr,
         )
