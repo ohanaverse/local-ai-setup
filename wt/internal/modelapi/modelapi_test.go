@@ -285,3 +285,58 @@ func TestStoppableIDs(t *testing.T) {
 		t.Errorf("StoppableIDs(nil) = %v, want nil", got)
 	}
 }
+
+func TestClampScore(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{"short", "S39", 12, "S39"},
+		{"cut at max runes", "abcdefghijklm", 12, "abcdefghijkl"},
+		{"CJK counted in runes", "一二三四五六七八九十一二", 12, "一二三四五六七八九十一二"},
+		{"CJK cut in runes", "一二三四五六七八九十一二三", 12, "一二三四五六七八九十一二"},
+		{"control rune dropped", "S\x1b[31m9", 12, "S[31m9"},
+		{"newline is a space", "a\nb", 12, "a b"},
+		{"spaces collapse", "a   b", 12, "a b"},
+		{"max 0", "S39", 0, ""},
+		{"max negative", "S39", -1, ""},
+	}
+	for _, c := range cases {
+		if got := ClampScore(c.in, c.max); got != c.want {
+			t.Errorf("%s: ClampScore(%q, %d) = %q, want %q", c.name, c.in, c.max, got, c.want)
+		}
+	}
+}
+
+// TestScoreFieldsOmitWhenEmptyAndScoresIsAlwaysPresent pins the optional score
+// keys (absent when empty) and the one always-present key, scores.
+func TestScoreFieldsOmitWhenEmptyAndScoresIsAlwaysPresent(t *testing.T) {
+	b, err := json.Marshal(Row{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"identity_name", "identity_family", "score_display", "score_sort", "score_label", "score_summary", "score_rated", "score_inherited"} {
+		if strings.Contains(string(b), `"`+k+`"`) {
+			t.Errorf("empty Row carries %q: %s", k, b)
+		}
+	}
+	for name, v := range map[string]any{"Catalog": Catalog{}, "CandidateList": CandidateList{}} {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `"scores":{}`) {
+			t.Errorf("%s lacks scores:{}: %s", name, b)
+		}
+	}
+	zero := 0.0
+	b, err = json.Marshal(Row{ID: "a", ScoreSort: &zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"score_sort":0`) {
+		t.Errorf("score_sort 0 not marshalled: %s", b)
+	}
+}

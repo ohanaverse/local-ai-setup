@@ -82,7 +82,7 @@ func TestCandidatesWithoutTiersFileOmitsGenerated(t *testing.T) {
 		d.TiersFile = func() (tiers.Index, tiers.Freshness, bool) { return nil, tiers.Freshness{}, false }
 	})
 	_, b := call(t, ts, "GET", "/control/v1/candidates", "")
-	if string(b) != `{"stale_sources":[],"candidates":[]}`+"\n" {
+	if string(b) != `{"scores":{},"stale_sources":[],"candidates":[]}`+"\n" {
 		t.Errorf("body = %s", b)
 	}
 }

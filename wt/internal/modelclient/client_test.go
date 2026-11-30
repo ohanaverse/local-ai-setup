@@ -1007,6 +1007,77 @@ func TestEveryDecodedStringIsCleaned(t *testing.T) {
 	}
 }
 
+// TestScoreStringsAreCleanedAndCapped pins the client wall for the score
+// fields: hostile text comes back as one printable line, and a 300-rune string
+// is cut to its cap (display 12, label 24, summary 120, scores problem 200,
+// scorer and stale source names 40), on the catalog, resolve and candidates.
+func TestScoreStringsAreCleanedAndCapped(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	mkRow := func(s string) modelapi.Row {
+		return modelapi.Row{ID: "a", IdentityName: s, IdentityFamily: s, Confidence: s,
+			ScoreDisplay: s, ScoreLabel: s, ScoreSummary: s}
+	}
+	mkScores := func(s string) modelapi.ScoresInfo {
+		return modelapi.ScoresInfo{Scorer: s, GeneratedAt: s, Problem: s}
+	}
+	for name, s := range map[string]string{"hostile": hostile, "long": long} {
+		f := newFixture(t)
+		f.mux.HandleFunc("GET /control/v1/catalog", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, 200, modelapi.Catalog{Schema: modelapi.SchemaVersion, Rows: []modelapi.Row{mkRow(s)}, Scores: mkScores(s)})
+		})
+		f.mux.HandleFunc("GET /control/v1/resolve", func(w http.ResponseWriter, _ *http.Request) { writeJSONBody(w, 200, mkRow(s)) })
+		f.mux.HandleFunc("GET /control/v1/candidates", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, 200, modelapi.CandidateList{Scores: mkScores(s), StaleSources: []string{s},
+				Candidates: []modelapi.Candidate{{ID: "a", Label: s, ScoreDisplay: s, Flags: []string{}}}})
+		})
+		c := f.client()
+		cat, err1 := c.Catalog(ctx())
+		row, err2 := c.Resolve(ctx(), "a")
+		cl, err3 := c.Candidates(ctx(), CandidateQuery{})
+		for i, err := range []error{err1, err2, err3} {
+			if err != nil {
+				t.Fatalf("%s: call %d: %v", name, i, err)
+			}
+		}
+		type field struct {
+			what string
+			got  string
+			max  int // 0: only the one-line check
+		}
+		check := func(r modelapi.Row, where string) []field {
+			return []field{
+				{where + ".IdentityName", r.IdentityName, 0}, {where + ".IdentityFamily", r.IdentityFamily, 0},
+				{where + ".Confidence", r.Confidence, 0},
+				{where + ".ScoreDisplay", r.ScoreDisplay, modelapi.MaxScoreDisplay},
+				{where + ".ScoreLabel", r.ScoreLabel, modelapi.MaxScoreLabel},
+				{where + ".ScoreSummary", r.ScoreSummary, modelapi.MaxScoreSummary},
+			}
+		}
+		fields := append(check(cat.Rows[0], "catalog row"), check(row, "resolve")...)
+		fields = append(fields,
+			field{"catalog Scores.Scorer", cat.Scores.Scorer, modelapi.MaxScoresName},
+			field{"catalog Scores.GeneratedAt", cat.Scores.GeneratedAt, modelapi.MaxScoresName},
+			field{"catalog Scores.Problem", cat.Scores.Problem, modelapi.MaxScoresProblem},
+			field{"candidates Scores.Scorer", cl.Scores.Scorer, modelapi.MaxScoresName},
+			field{"candidates Scores.GeneratedAt", cl.Scores.GeneratedAt, modelapi.MaxScoresName},
+			field{"candidates Scores.Problem", cl.Scores.Problem, modelapi.MaxScoresProblem},
+			field{"candidates StaleSources", cl.StaleSources[0], modelapi.MaxScoresName},
+			field{"candidate Label", cl.Candidates[0].Label, modelapi.MaxScoreLabel},
+			field{"candidate ScoreDisplay", cl.Candidates[0].ScoreDisplay, modelapi.MaxScoreDisplay},
+		)
+		for _, fl := range fields {
+			if !isOneLine(fl.got) {
+				t.Errorf("%s: %s is not one printable line: %q", name, fl.what, fl.got)
+			}
+			if name == "long" && fl.max > 0 {
+				if n := len([]rune(fl.got)); n != fl.max {
+					t.Errorf("long: %s has %d runes, want %d", fl.what, n, fl.max)
+				}
+			}
+		}
+	}
+}
+
 // TestClientWithBadCAFileNeverDials proves a CA file that went bad after
 // ResolveEndpoint checked it (removed, or replaced by bytes holding no
 // certificate) fails every request of New's client with the CA file error:

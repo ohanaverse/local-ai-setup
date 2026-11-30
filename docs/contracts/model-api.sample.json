@@ -15,7 +15,8 @@
       {"id": "alias/coder", "gateway_id": "alias/coder", "order": 7, "routed": true, "family": "alias", "provider_id": "alias", "model_name": "coder", "location": "cloud", "tags": [], "registered": true, "discovered": false, "state": "running", "action": "launch", "context": 131072, "protocols": ["openai"], "sessions": 1, "kind": "alias", "targets": [{"id": "openrouter/minimax-m2.5", "order": 1, "provider_id": "openrouter", "location": "cloud", "state": "stopped", "context": 200000}, {"id": "omlx/qwen3.8-35b", "order": 2, "provider_id": "omlx", "location": "local", "state": "running", "context": 131072}]},
       {"id": "alias/old-coder", "gateway_id": "alias/old-coder", "order": 8, "routed": true, "family": "alias", "provider_id": "alias", "model_name": "old-coder", "location": "cloud", "tags": [], "registered": true, "discovered": false, "state": "running", "action": "launch", "context": 131072, "protocols": ["openai"], "sessions": 0, "kind": "alias", "targets": [{"id": "openrouter/minimax-m2.5", "order": 1, "provider_id": "openrouter", "location": "cloud", "state": "stopped", "context": 200000}, {"id": "omlx/qwen3.8-35b", "order": 2, "provider_id": "omlx", "location": "local", "state": "running", "context": 131072}], "redirect_to": "alias/coder"}
     ],
-    "pricing": {"updated": "2026-11-12T08:30:00Z"}
+    "pricing": {"updated": "2026-11-12T08:30:00Z"},
+    "scores": {"scorer": "modeltiers", "generated_at": "2026-11-29T12:00:00Z"}
   },
   "job": {
     "id": "job-0001",
@@ -62,6 +63,7 @@
   },
   "candidates": {
     "tiers_generated": "2026-11-10T08:00:00Z",
+    "scores": {"scorer": "modeltiers", "generated_at": "2026-11-29T12:00:00Z"},
     "stale_sources": ["lmarena"],
     "candidates": [
       {"id": "omlx/qwen3.8-35b", "provider": "omlx", "location": "local", "tier": "strong", "confidence": "high", "score": 82.5, "rated": true, "open_weights": true, "context": 131072, "flags": []},

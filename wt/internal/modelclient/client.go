@@ -248,9 +248,14 @@ func (c *Client) Candidates(ctx context.Context, q CandidateQuery) (modelapi.Can
 		return out, err
 	}
 	out.TiersGenerated = clean(out.TiersGenerated)
-	cleanAll(out.StaleSources)
+	cleanScores(&out.Scores)
+	for i, s := range out.StaleSources {
+		out.StaleSources[i] = cleanCapped(s, modelapi.MaxScoresName)
+	}
 	for i := range out.Candidates {
 		cd := &out.Candidates[i]
+		cd.Label = cleanCapped(cd.Label, modelapi.MaxScoreLabel)
+		cd.ScoreDisplay = cleanCapped(cd.ScoreDisplay, modelapi.MaxScoreDisplay)
 		cd.ID, cd.Provider, cd.Location = clean(cd.ID), clean(cd.Provider), clean(cd.Location)
 		cd.Tier, cd.Confidence, cd.SubscriptionPeriod = clean(cd.Tier), clean(cd.Confidence), clean(cd.SubscriptionPeriod)
 		cleanAll(cd.Flags)
@@ -433,6 +438,10 @@ func cleanRow(r *modelapi.Row) {
 	r.State, r.Action, r.BlockReason = clean(r.State), clean(r.Action), clean(r.BlockReason)
 	r.Tier, r.TierCode, r.Confidence = clean(r.Tier), clean(r.TierCode), clean(r.Confidence)
 	r.Kind, r.RedirectTo = clean(r.Kind), clean(r.RedirectTo)
+	r.IdentityName, r.IdentityFamily = clean(r.IdentityName), clean(r.IdentityFamily)
+	r.ScoreDisplay = cleanCapped(r.ScoreDisplay, modelapi.MaxScoreDisplay)
+	r.ScoreLabel = cleanCapped(r.ScoreLabel, modelapi.MaxScoreLabel)
+	r.ScoreSummary = cleanCapped(r.ScoreSummary, modelapi.MaxScoreSummary)
 	cleanAll(r.Tags)
 	cleanAll(r.Protocols)
 	for i := range r.Targets {
@@ -457,6 +466,7 @@ func cleanCatalog(c *modelapi.Catalog) {
 	if c.Pricing != nil {
 		c.Pricing.Updated = clean(c.Pricing.Updated)
 	}
+	cleanScores(&c.Scores)
 }
 
 func cleanJob(js *modelapi.JobStatus) {
