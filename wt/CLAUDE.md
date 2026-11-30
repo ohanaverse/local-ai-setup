@@ -64,7 +64,7 @@ Read [docs/internals/launch-flow.md](docs/internals/launch-flow.md) before chang
 
 ## Docs
 
-`docs/`: [style-guide.md](docs/style-guide.md) (**the CLI and TUI standard for every wt tool** — message prefixes, prompts, exit codes, JSON, layout, keys, look; read it before adding a command, a message or a screen, and cite rule IDs in review), `wt-*.md` command references, `wt-agents/` per-agent reference (`README.md`: LiteLLM routes and post-exit order; `profiles.md`, `slot-profiles.md`), `configuration.md`, `internals/` (code-level notes, one page per section below), `superpowers/` (specs and plans). `../CLAUDE.md`: monorepo commands and config ownership (the module's `wt-model` is the only writer of `registry.toml`; `wt` owns `~/.config/agent-wt/config.toml`).
+`docs/`: [style-guide.md](docs/style-guide.md) (**the CLI and TUI standard for every wt tool** — message prefixes, prompts, exit codes, JSON, layout, keys, look; read it before adding a command, a message or a screen, and cite rule IDs in review), `wt-*.md` command references, `wt-agents/` per-agent reference (`README.md`: LiteLLM routes and post-exit order; `profiles.md`, `slot-profiles.md`), `configuration.md`, `internals/` (code-level notes, one page per topic; the package rules themselves sit in the nested `CLAUDE.md` files listed under "Package notes"), `superpowers/` (specs and plans). `../CLAUDE.md`: monorepo commands and config ownership (the module's `wt-model` is the only writer of `registry.toml`; `wt` owns `~/.config/agent-wt/config.toml`).
 
 ## Go tests
 
@@ -144,7 +144,7 @@ Details and pinned tests: [docs/internals/local-models.md](docs/internals/local-
 
 ## Package notes (nested CLAUDE.md)
 
-These sections moved, word for word, into a `CLAUDE.md` beside the code. A session loads one only when it works under that directory, so **read the file before changing its package** (a change from outside, e.g. `internal/removal` or `internal/rescue`, still needs the cleanup file):
+These sections moved, word for word, into a `CLAUDE.md` beside the code. A session loads one only when it works under that directory, so **read the file before changing its package** (a change from outside, e.g. `internal/removal` or `internal/rescue`, still needs the cleanup file). Backticked paths inside them keep their meaning from here: relative to `wt/` unless they start with `../`:
 
 - [`internal/config/CLAUDE.md`](internal/config/CLAUDE.md) — Registry
 - [`internal/lifecycle/CLAUDE.md`](internal/lifecycle/CLAUDE.md) — Lifecycle (`internal/lifecycle`)
@@ -157,7 +157,7 @@ These sections moved, word for word, into a `CLAUDE.md` beside the code. A sessi
 - [`internal/worktree/CLAUDE.md`](internal/worktree/CLAUDE.md) — Worktree (Go)
 - [`internal/cleanup/CLAUDE.md`](internal/cleanup/CLAUDE.md) — Cleanup classifier and removal (`wt worktrees`, alias `wt worktree`; `wt remove`, `wt rescue`, `wt restore-root`)
 - [`internal/depcheck/CLAUDE.md`](internal/depcheck/CLAUDE.md) — Import graph ratchet (`internal/depcheck`)
-- [`cmd/wt-model/CLAUDE.md`](cmd/wt-model/CLAUDE.md) — wt-model (`cmd/wt-model`)
+- [`cmd/wt-model/CLAUDE.md`](cmd/wt-model/CLAUDE.md) — wt-model (`cmd/wt-model`); also read it before changing `internal/modelapi` (the wire-type, page and fixture rule), `internal/modeladmin`, `internal/modelserver`, `internal/usagereport`, `internal/identity` or `internal/servestate`, which have no file of their own
 
 ## Verification commands
 

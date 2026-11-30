@@ -49,7 +49,7 @@ One gate and two screens sit beside the launcher phases above (`internal/tui`).
 
 ## Detail moved from wt/CLAUDE.md
 
-The full text of rules that [CLAUDE.md](../../CLAUDE.md) now keeps as one-line summaries.
+The full text of rules that [internal/tui/CLAUDE.md](../../internal/tui/CLAUDE.md) now keeps as one-line summaries.
 
 - **The replace-confirm dialog also asks about other providers' models** (#412): a start job's `modelapi.Problem` lists them under `Also loaded, by other providers:` with Cancel (default), keep, and stop (only when something is `Stoppable`, and only while the question shows in full, `syncStopChoice`; Stop carries exactly the stoppable ids shown); the answer starts the job again. `--others` reaches `Run` like `allowReplace` and answers for the pinned row only.
 
