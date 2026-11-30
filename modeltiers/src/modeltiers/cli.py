@@ -156,7 +156,9 @@ def _parser() -> argparse.ArgumentParser:
     explain = commands.add_parser(
         "explain", help="print how one model was identified and why it has its tier"
     )
-    explain.add_argument("model", help="provider_id/model_name, or a canonical key")
+    explain.add_argument(
+        "model", help="provider_id/model_name, an identity name, or a canonical key"
+    )
     rungs = commands.add_parser(
         "ladder",
         help=(
@@ -338,8 +340,8 @@ def _explain(args: argparse.Namespace, deps: Deps) -> int:
     lines = show.explain_lines(document, args.model)
     if lines is None:
         print(
-            f"modeltiers: no model or canonical key {args.model!r} in scores.toml generated "
-            f"{document.get('generated_at', 'at an unknown time')}",
+            f"modeltiers: no model, identity name or canonical key {args.model!r} "
+            f"in scores.toml generated {document.get('generated_at', 'at an unknown time')}",
             file=sys.stderr,
         )
         return EXIT_ERROR

@@ -25,7 +25,6 @@ NO_VOTES = "no_votes"
 BELOW_FLOOR = "below_floor"
 GATE_TOOL_CALL = "gate_tool_call"
 GATE_CONTEXT = "gate_context"
-NOT_APPLICABLE = "not_applicable"
 
 # Where a `context` came from (Facts.context_basis, written as
 # `context_basis`): the model's own host row, or the largest of the key's

@@ -188,6 +188,7 @@ def test_check_contract_flags_a_file_over_the_cap() -> None:
     assert check_contract(GOOD, text="x" * MAX_BYTES) == ["the file is 16 MiB or more"]
 
 
+# The test equates "keyed" with "reached by a row" (it checks only `models_dev_key`); they coincide in the fixture because the catalog is aligned with the inventory — a future keyed-but-unreached fixture identity would make the test demand an entry the writer must omit.
 def test_the_sample_has_one_entry_per_identity_with_a_key_reached_by_a_row() -> None:
     catalog = json.loads(CATALOG.read_text())
     keyed = [i["identity_name"] for i in catalog["identities"] if i["models_dev_key"]]

@@ -51,14 +51,16 @@ CATALOG = FIXTURES / "catalog.json"
 SAMPLE = CONTRACTS_DIR / "scores.sample.toml"
 _STAMPS = re.compile(r'^(generated_at|fetched_at) = "[^"]*"$', re.MULTILINE)
 # The installed package's version, which `run` writes and the sample leaves out.
-_SCORER_VERSION = re.compile(r'^scorer_version = "[^"]*"\n', re.MULTILINE)
+# Anchored to the head: only the line right after the `scorer` line, never a
+# same-named key anywhere else in the file.
+_SCORER_VERSION = re.compile(r'^(scorer = "[^"]*"\n)scorer_version = "[^"]*"\n', re.MULTILINE)
 
 
 def without_timestamps(text: str) -> str:
     """`scores.toml` text with every timestamp replaced by one placeholder
     and the `scorer_version` line, which follows the installed package, left
     out: the two things a run writes that the fixtures do not decide."""
-    return _STAMPS.sub(r'\1 = "<time>"', _SCORER_VERSION.sub("", text))
+    return _STAMPS.sub(r'\1 = "<time>"', _SCORER_VERSION.sub(r"\1", text))
 
 
 def scaled_openrouter(body: bytes, factor: float) -> bytes:

@@ -1260,8 +1260,8 @@ def test_explain_an_unmatched_row_and_a_name_that_matches_nothing(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
-        "modeltiers: no model or canonical key 'ollama/absent:cloud' in scores.toml generated "
-        "2026-10-12T15:58:00Z\n"
+        "modeltiers: no model, identity name or canonical key 'ollama/absent:cloud' "
+        "in scores.toml generated 2026-10-12T15:58:00Z\n"
     )
 
 

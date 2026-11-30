@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class InventoryRow:
-    """One model wt reported. The join key is (provider_id, model_name)."""
+    """One model wt reported. It joins the catalog by `identity_name`; (`provider_id`, `model_name`) names it in output and lookups."""
 
     provider_id: str
     model_name: str
