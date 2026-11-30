@@ -406,9 +406,21 @@ func TestCatalogAliasWindowSource(t *testing.T) {
 	if r = build(cfg); r.Context != 262144 || r.ContextSource != "default" {
 		t.Errorf("set 300000 + default: window = %d/%q, want 262144/default", r.Context, r.ContextSource)
 	}
+	// A redirect to alias/x derives as alias/x does while it has no override.
+	cfg.Aliases = append(cfg.Aliases, config.Alias{ID: "alias/old", RedirectTo: "alias/x"})
+	old := func() modelapi.Row {
+		return rowByID(t, BuildCatalog(cfg, aliasSnap(true), nil, testSessions(), nil, testNow, CatalogOptions{}), "alias/old")
+	}
+	if r = old(); r.Context != 262144 || r.ContextSource != "default" {
+		t.Errorf("redirect, no override: window = %d/%q, want 262144/default", r.Context, r.ContextSource)
+	}
 	cfg.Aliases[0].ContextWindow = 500000
 	if r = build(cfg); r.Context != 500000 || r.ContextSource != "set" {
 		t.Errorf("alias override: window = %d/%q, want 500000/set", r.Context, r.ContextSource)
+	}
+	// The redirect carries its target alias's override.
+	if r = old(); r.Context != 500000 || r.ContextSource != "set" {
+		t.Errorf("redirect to an overridden alias: window = %d/%q, want 500000/set", r.Context, r.ContextSource)
 	}
 	if r = build(aliasCfg()); r.Context != 131072 || r.ContextSource != "derived" || r.Targets[0].ContextSource != "set" || r.Targets[1].ContextSource != "set" {
 		t.Errorf("all set: window = %d/%q targets %+v, want 131072/derived", r.Context, r.ContextSource, r.Targets)

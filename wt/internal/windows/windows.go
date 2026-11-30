@@ -109,12 +109,21 @@ func Derived(cfg *config.Config, a config.Alias) (Window, string) {
 }
 
 // Alias is the window an alias declares: its own override when set
-// (SourceSet), else Derived. The string is always Derived's limiting target,
-// so a caller can say which target an override would have to respect.
+// (SourceSet), else Derived. A redirect holds no override of its own and
+// carries its target alias's, found one hop away as Config.AliasTargets finds
+// its targets. The string is always Derived's limiting target, so a caller
+// can say which target an override would have to respect.
 func Alias(cfg *config.Config, a config.Alias) (Window, string) {
 	w, limiting := Derived(cfg, a)
-	if a.ContextWindow > 0 {
-		return Window{a.ContextWindow, SourceSet}, limiting
+	override := a.ContextWindow
+	if a.RedirectTo != "" {
+		override = 0
+		if t, ok := cfg.AliasByID(a.RedirectTo); ok && t.RedirectTo == "" {
+			override = t.ContextWindow
+		}
+	}
+	if override > 0 {
+		return Window{override, SourceSet}, limiting
 	}
 	return w, limiting
 }

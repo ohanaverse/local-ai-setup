@@ -151,9 +151,23 @@ func TestDerivedAndAlias(t *testing.T) {
 	}
 	cfg.Models = cfg.Models[:len(cfg.Models)-1]
 
+	// A redirect reads its target alias (one hop, as Config.AliasTargets):
+	// with no override there it derives over that alias's targets.
+	cfg.Aliases = []config.Alias{a, {ID: "alias/old", RedirectTo: "alias/x"}}
+	redirect := cfg.Aliases[1]
+	if got, lim := Alias(cfg, redirect); got != (Window{DefaultFloor, SourceDefault}) || lim != "openrouter/t" {
+		t.Errorf("redirect, no override = (%+v, %q), want ({262144 default}, openrouter/t)", got, lim)
+	}
+
 	a.ContextWindow = 500000
 	if got, lim := Alias(cfg, a); got != (Window{500000, SourceSet}) || lim != "openrouter/t" {
 		t.Errorf("Alias with an override = (%+v, %q), want ({500000 set}, openrouter/t)", got, lim)
+	}
+	// The redirect carries the override of the alias it points at: a session
+	// still on the old name declares the owner's cap, not a larger window.
+	cfg.Aliases[0] = a
+	if got, lim := Alias(cfg, redirect); got != (Window{500000, SourceSet}) || lim != "openrouter/t" {
+		t.Errorf("redirect to an alias with an override = (%+v, %q), want ({500000 set}, openrouter/t)", got, lim)
 	}
 
 	missing := config.Alias{ID: "alias/m", Targets: []config.AliasTarget{{Model: "openrouter/a", Order: 1}, {Model: "ollama/ghost", Order: 2}}}
