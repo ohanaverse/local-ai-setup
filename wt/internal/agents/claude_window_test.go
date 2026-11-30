@@ -185,8 +185,9 @@ func aliasModel(name, loc string, context int, targets ...modelapi.AliasTarget) 
 // alias: the slot's model variable carries the alias id (the gateway routes
 // it to the alias's database rows), its _NAME the alias's bare name, and the
 // declared window is the alias's (the server's minimum over its targets)
-// under the unchanged slot rule; an alias whose window the server withholds
-// (a target unknown) declares nothing as the default slot. Over-declaring
+// under the unchanged slot rule; an alias the server sends no window for (a
+// missing or native target, or an older server's unknown one) declares
+// nothing as the default slot. Over-declaring
 // would make Claude Code compact too late on the smaller target.
 func TestClaudeSlotWithAliasDeclaresItsWindow(t *testing.T) {
 	t.Setenv(claudeContextVar, "")
@@ -246,9 +247,10 @@ func TestClaudeSlotWithTwoAliasesDeclaresTheMinimum(t *testing.T) {
 	}
 }
 
-// TestWindowNote pins #689's launch-time note: only claude and pi, only a
-// non-native gateway model with no window, naming the fix; an alias names the
-// target that has none.
+// TestWindowNote pins #689's launch-time note for an unknown window (what an
+// older server, before the window chain, sends as context 0): only claude and
+// pi, only a non-native gateway model with no window, naming the fix; an alias
+// names the target that has none.
 func TestWindowNote(t *testing.T) {
 	known := config.Model{ID: "ollama/a:cloud", HostContext: 1000}
 	unknown := config.Model{ID: "omlx/b", GatewayID: "omlx/b"}

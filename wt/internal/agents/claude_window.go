@@ -19,11 +19,12 @@ const claudeContextVar = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
 
 // claudeWindow is the context window, in tokens, of every one of models, the
 // smallest of them: each model's HostContext, the window the model server
-// reports for it (its registry context_window and nothing else, #626, #405,
-// #470; for an alias, the minimum over its targets, #596). It reports false
-// when any model is native (Claude Code
-// knows those) or has no HostContext: a window for some of the models says
-// nothing about the others, which may be smaller.
+// reports for it (the windows chain: its registry context_window, else the
+// default 262144, never a scorer's file, #626, #405, #470; for an alias, its
+// own context_window, else the minimum over its targets, #596). It reports
+// false when any model is native (Claude Code knows those) or has no
+// HostContext (an older server's unknown window): a window for some of the
+// models says nothing about the others, which may be smaller.
 func claudeWindow(models ...config.Model) (int, bool) {
 	window := 0
 	for _, m := range models {
@@ -41,12 +42,13 @@ func claudeWindow(models ...config.Model) (int, bool) {
 // the default slot's (claudeActiveModels, strict as claudeWindow is), lowered
 // to the smallest window of any other slot that has one, since /model can move
 // the session onto any slot and the variable is one value per session. A slot
-// with no window of its own (a model with no registry window, a native model)
-// is ignored, not a veto: requiring all four would withdraw the declaration
-// from every profile with one local slot and return it to Claude Code's
-// assumed 200K. Such a slot can still run past a smaller declared value;
-// the profile's own env is the escape hatch. A profile's explicit `context`
-// (#689) replaces the derivation altogether.
+// with no registry window has the server's default 262144 and counts at it; a
+// slot with no window at all (a native model, or an older server's unknown
+// one) is ignored, not a veto, so one such slot does not withdraw the
+// declaration and return the session to Claude Code's assumed 200K. A
+// default can sit above what the model serves, so the session can still run
+// past it; the profile's own env or `context` key is the escape hatch. A
+// profile's explicit `context` (#689) replaces the derivation altogether.
 func claudeSlotWindow(in profiles.SlotBuildInput) (int, bool) {
 	if in.Context > 0 {
 		return in.Context, true // the profile's own `context` key (#689) wins over the derived minimum

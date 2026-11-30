@@ -178,6 +178,10 @@ Branch `ctx-window-alias-writers`, stacked on `ctx-window-chain`. Not to be used
 - [ ] **Step 4:** `go test ./internal/modeladmin ./internal/config` — PASS.
 - [ ] **Step 5: Commit** `feat(modeladmin): an alias may carry a context window override`.
 
+**Deferred from PR 1's final review (fix in this task, with tests):**
+- (a) `alias rename` (`modeladmin.RenameAlias`, `RegistryDoc.RedirectAlias` in `internal/config/registry_doc.go` ~690-702): the redirect row must not keep `context_window` (a redirect holds none; today the real run fails closed with `a redirect holds no context_window` while the dry run says it works). `RedirectAlias` deletes the key from the redirect row and `RenameAlias` sets it on the new alias. Test with a hand-written alias that holds the key: the dry run and the real run agree, the new alias carries the override, the redirect has no key, and the redirect's window (`windows.Alias`, which reads the target alias's override since PR 1) is unchanged.
+- (b) `ConfigWithAlias` (`modeladmin/alias.go` ~79-89) must carry `ContextWindow` into the "after" alias, so `alias set` on an alias with an existing override does not report a false shrink (`context: 500000 -> 262144 (smaller…)` while the file keeps 500000). Fix it in `ConfigWithAlias`, not only in the comparison; test that a target change on an overridden alias is not a shrink and the dry run's `context:` line keeps the override.
+
 ### Task 10: `wt-model alias set|apply|list` and the fixtures
 
 **Files:**
@@ -193,6 +197,11 @@ Branch `ctx-window-alias-writers`, stacked on `ctx-window-chain`. Not to be used
 - [ ] **Step 3: Implement**; add the key to both fixtures and the docs.
 - [ ] **Step 4:** `go test ./cmd/wt-model -count=1` (background) — PASS.
 - [ ] **Step 5: Commit** `feat(wt-model): alias set --context-window, and apply and list carry it`.
+
+**Deferred from PR 1's final review (fix in this task, with tests):**
+- (c) Replace PR 1's refusal in `parseAliasFile` (`aliases[N]: alias/x: context_window is not written by this build; …`, pinned by `TestAliasApplyRefusesAContextWindow`) with real handling: the file's `context_window` reaches `AliasRequest.ContextWindow`; rewrite that test to the new behaviour.
+- (d) `alias list` text and `--json` show provenance: a `context_source` key (`set|derived|default`) and a `*` on a window resting on the default, and the dry run's `context:` line does too; update `docs/contracts/alias-list.sample.json` and `wt/docs/wt-model.md`.
+- (e) Fix the stale help text in `cmd/wt-model/alias.go` (~65 `- when any target's window is unknown`, ~139, ~413 "nothing else": an alias holds `context_window` too; an alias's window is never unknown for a missing stated window any more).
 
 ### Task 11: the Aliases tab field
 

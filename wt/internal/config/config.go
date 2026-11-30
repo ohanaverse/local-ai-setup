@@ -477,8 +477,11 @@ type Model struct {
 	PricingUpdatedAt any  `toml:"pricing_updated_at,omitempty"`
 	Native           bool `toml:"-"` // derived: provider auth.type == "native"; not persisted
 	// HostContext is the model's context window as the wt-model server
-	// reports it (a registry context_window, an alias's minimum over its
-	// targets, withheld when one has none); 0 when unknown.
+	// reports it (the windows chain: a registry context_window, else the
+	// default 262144 for a non-native model; an alias's own context_window,
+	// else its minimum over its targets); 0 when the server sends none (a
+	// native model with no window, an alias with a missing or native target,
+	// or a server older than the chain).
 	// Session-side only, never persisted.
 	HostContext int `toml:"-"`
 	// HostContextSource is where HostContext came from, as the server says:

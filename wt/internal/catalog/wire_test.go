@@ -44,9 +44,10 @@ func TestToModelCarriesGatewayID(t *testing.T) {
 
 // TestToModelKeepsALocalRowsContext pins that the server's context window
 // becomes HostContext for every row, local and alias rows included: the
-// server now sends a local row's window only from the registry's
-// context_window (#626), and an alias's is the minimum over its targets, so
-// a session that dropped it would leave claude on its assumed 200K window.
+// server sends a local row's window from the registry's context_window, else
+// the default 262144 (#626, the window chain), and an alias's is its own
+// context_window, else the minimum over its targets, so a session that dropped
+// it would leave claude on its assumed 200K window.
 func TestToModelKeepsALocalRowsContext(t *testing.T) {
 	for _, r := range []modelapi.Row{
 		{Location: "cloud", Context: 1000},
