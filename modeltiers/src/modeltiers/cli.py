@@ -237,10 +237,12 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
         warn=_warn,
     )
     labs = _vendor_links(vendors, cache, deps, offline=args.offline)
-    identity = pipeline.resolve_all(inventory, sources, aliases)
+    identity = pipeline.resolve_all(inventory, sources, aliases, catalog)
     for line in identity.warnings:
         _warn(line)
     assignment = pipeline.assign_all(identity, contracts, min_shared=deps.align_min, vendors=labs)
+    for line in report.disagreement_lines(assignment):  # each already begins `warning: `
+        print(line, file=sys.stderr)
     for line in report.alignment_warnings(assignment):
         _warn(line)
     print(

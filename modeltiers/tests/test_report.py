@@ -2,6 +2,7 @@ from dataclasses import replace
 
 from modeltiers import assign, identity, pipeline, report
 from modeltiers.aliases import Aliases
+from modeltiers.catalog import Catalog, CatalogIdentity
 from modeltiers.contracts import Contracts, Sentinel
 from modeltiers.identity import RowIdentity, SourceIdentity
 from modeltiers.loader import Sources
@@ -23,30 +24,75 @@ def _identity(*rows: RowIdentity) -> Identity:
     )
 
 
+def _entry(name: str, key: str) -> CatalogIdentity:
+    return CatalogIdentity(
+        identity_name=name,
+        identity_family=name,
+        vendor="",
+        models_dev_key=key,
+        supersedes=(),
+        checked_on="2026-11-29",
+        evidence="fixture",
+        source="shipped",
+        rows=(),
+    )
+
+
+QWEN = _entry("qwen3.8-27b", "alibaba/qwen3.8-27b")
+REMEDY = (
+    "unmatched: {} (each needs an identity: wt-model identity add, or wt-model identity suggest)"
+)
+
+
 def test_an_empty_inventory_still_prints_every_section() -> None:
     assert report.identity_lines(_identity()) == [
-        "identity: 0 rows: 0 resolved, 0 ignored, 0 unmapped",
-        "unmapped: 0 (each needs an [[alias]] or an [[ignore]] in aliases.toml, "
-        "or is left open until evidence identifies it)",
-        "review: 0 matched by name alone (check each)",
+        "identity: 0 rows: 0 with a models.dev key, 0 without a key, 0 unmatched",
+        REMEDY.format(0),
     ]
 
 
-def test_the_name_column_is_as_wide_as_the_longest_name() -> None:
-    short = RowIdentity(InventoryRow("omlx", "m", "local", True))
+def test_the_identity_section_counts_keyed_keyless_and_unmatched_rows(
+    assignment: Assignment,
+) -> None:
+    assert report.identity_lines(assignment.identity) == [
+        "identity: 8 rows: 6 with a models.dev key, 1 without a key, 1 unmatched",
+        "  ollama/glm-5.3:cloud            glm-5.3 -> zhipuai/glm-5.3",
+        "  ollama/deepseek-v4-pro:cloud    deepseek-v4-pro-0813 -> deepseek/deepseek-v4-pro-0813",
+        "  openrouter/z-ai/glm-5.3         glm-5.3 -> zhipuai/glm-5.3",
+        "  ollama/qwen3.8:27b-mlx          qwen3.8-27b -> alibaba/qwen3.8-27b [inherited]",
+        "  ollama/medgemma:27b             medgemma-27b -> google/medgemma-27b [inherited]",
+        "  ollama/minimax-m3:cloud         minimax-m3 -> minimax/MiniMax-M3",
+        "  ollama/nomic-embed-text:latest  nomic-embed-text  (no models.dev key)",
+        "  ollama/gemma4:31b-mlx           unmatched",
+        REMEDY.format(1),
+        "  ollama/gemma4:31b-mlx",
+    ]
+
+
+def test_an_unmatched_row_is_listed_with_the_remedy() -> None:
+    row = InventoryRow("omlx", "m", "local", True, "gone")
+    unmatched = RowIdentity(row, notes=("catalog has no identity 'gone'",))
     long = RowIdentity(
         InventoryRow("mtplx", "Youssofal/Qwen3.8-27B-MTPLX-Optimized-Quality", "local", True),
+        entry=QWEN,
         canonical="alibaba/qwen3.8-27b",
-        resolved_by="alias",
     )
-    lines = report.identity_lines(_identity(short, long))
-    assert lines[1] == "  omlx/m" + " " * 45 + "  unmapped"
-    assert lines[2] == (
-        "  mtplx/Youssofal/Qwen3.8-27B-MTPLX-Optimized-Quality  alias       "
-        "alibaba/qwen3.8-27b  [inherited]"
-    )
-    # An alias-resolved row is not on the review list; only name matches are.
-    assert lines[5] == "review: 0 matched by name alone (check each)"
+    lines = report.identity_lines(_identity(unmatched, long))
+    assert lines == [
+        "identity: 2 rows: 1 with a models.dev key, 0 without a key, 1 unmatched",
+        # The name column is as wide as the longest name.
+        "  omlx/m" + " " * 45 + "  unmatched [catalog has no identity 'gone']",
+        "  mtplx/Youssofal/Qwen3.8-27B-MTPLX-Optimized-Quality  "
+        "qwen3.8-27b -> alibaba/qwen3.8-27b [inherited]",
+        REMEDY.format(1),
+        "  omlx/m",
+    ]
+
+
+def test_the_review_list_is_gone(assignment: Assignment) -> None:
+    lines = report.identity_lines(assignment.identity)
+    assert not [line for line in lines if line.startswith("review:")]
+    assert not [line for line in lines if "normalized" in line]
 
 
 def test_unresolved_records_at_a_floor_are_named_and_the_rest_counted(
@@ -68,11 +114,17 @@ def test_sentinels_that_hold_are_one_line(assignment: Assignment) -> None:
 
 
 def test_a_failed_check_prints_every_sentinel_with_scores_votes_and_pins(
-    inventory: Inventory, sources: Sources, fixture_aliases: Aliases, rule: Contracts
+    inventory: Inventory,
+    sources: Sources,
+    fixture_aliases: Aliases,
+    fixture_catalog: Catalog,
+    rule: Contracts,
 ) -> None:
     scaled = tuple(replace(r, score=r.score * 0.8) for r in sources.openrouter.data)
     drifted = replace(sources, openrouter=replace(sources.openrouter, data=scaled))
-    result = pipeline.assign_all(pipeline.resolve_all(inventory, drifted, fixture_aliases), rule)
+    result = pipeline.assign_all(
+        pipeline.resolve_all(inventory, drifted, fixture_aliases, fixture_catalog), rule
+    )
     lines = report.sentinel_lines(result)
     assert lines[0] == "sentinels: 2 of 4 FAILED"
     # Fable 5: the vote moved, the tier did not.
@@ -114,6 +166,7 @@ def test_a_line_per_fitted_signal_and_a_warning_per_refused_one(
     inventory: Inventory,
     sources: Sources,
     fixture_aliases: Aliases,
+    fixture_catalog: Catalog,
     rule: Contracts,
 ) -> None:
     assert report.alignment_lines(assignment) == [
@@ -121,7 +174,9 @@ def test_a_line_per_fitted_signal_and_a_warning_per_refused_one(
         "alignment: eci on 3 shared models, typical miss 1.1 points",
     ]
     assert report.alignment_warnings(assignment) == []
-    unfitted = pipeline.assign_all(pipeline.resolve_all(inventory, sources, fixture_aliases), rule)
+    unfitted = pipeline.assign_all(
+        pipeline.resolve_all(inventory, sources, fixture_aliases, fixture_catalog), rule
+    )
     assert report.alignment_lines(unfitted) == []
     assert report.alignment_warnings(unfitted) == [
         "alignment: arena_agent is in no aligned score: 3 models have both it and "

@@ -43,10 +43,9 @@ def test_a_row_per_model_unmapped_row_and_candidate_in_file_order(
         ("model", "ollama/deepseek-v4-pro:cloud", "standard"),
         ("model", "openrouter/z-ai/glm-5.3", "standard"),
         ("model", "ollama/qwen3.8:27b-mlx", "standard"),
-        ("model", "ollama/minimax-m3:cloud", "quick"),
-        ("model", "ollama/nomic-embed-text:latest", "unrated"),
-        ("model", "ollama/gemma4:31b-mlx", "unrated"),
         ("model", "ollama/medgemma:27b", "unrated"),
+        ("model", "ollama/minimax-m3:cloud", "quick"),
+        ("model", "ollama/gemma4:31b-mlx", "unrated"),
         ("candidate", "anthropic/claude-opus-5-5", "marathon"),
         ("candidate", "anthropic/claude-fable-5", "deep"),
     ]
@@ -75,14 +74,14 @@ def test_a_row_has_every_column_with_none_for_what_the_file_does_not_give(
         "aligned_score": 44.3,
         "aligned_sources": 3,
     }
-    # An ignored row: no key, no flag, no score.
-    assert rows["ollama/nomic-embed-text:latest"] == {
+    # A key models.dev lacks and nothing scored: no flag, no link, no score.
+    assert rows["ollama/medgemma:27b"] == {
         "kind": "model",
-        "name": "ollama/nomic-embed-text:latest",
-        "canonical": None,
+        "name": "ollama/medgemma:27b",
+        "canonical": "google/medgemma-27b",
         "tier": "unrated",
         "confidence": "none",
-        "reason": "not_applicable",
+        "reason": "no_votes",
         "open_weights": None,
         "context": None,
         "card_kind": None,
@@ -96,7 +95,7 @@ def test_a_row_has_every_column_with_none_for_what_the_file_does_not_give(
         "aligned_sources": None,
     }
     # An unmapped row is unrated, and says why.
-    unmapped = rows["ollama/medgemma:27b"]
+    unmapped = rows["ollama/gemma4:31b-mlx"]
     assert (unmapped["tier"], unmapped["reason"]) == ("unrated", "unmapped")
     assert unmapped["confidence"] is None
     # A candidate is named by its key.
@@ -236,8 +235,8 @@ def test_a_row_has_its_aligned_score_and_how_many_scores_it_rests_on(
     assert (glm["aligned_score"], glm["aligned_sources"]) == (44.3, 3)
     deepseek = rows["ollama/deepseek-v4-pro:cloud"]
     assert (deepseek["aligned_score"], deepseek["aligned_sources"]) == (43.5, 2)
-    ignored = rows["ollama/nomic-embed-text:latest"]
-    assert (ignored["aligned_score"], ignored["aligned_sources"]) == (None, None)
+    unscored = rows["ollama/medgemma:27b"]
+    assert (unscored["aligned_score"], unscored["aligned_sources"]) == (None, None)
     odd = page.page_rows(
         {
             "models": [

@@ -92,21 +92,17 @@ modelsdev: ok, 12 records, fetched 2026-10-12T15:58:00Z
 openrouter: ok, 6 records, fetched 2026-10-12T15:58:00Z
 arena: ok, 6 records, fetched 2026-10-12T15:58:00Z
 epoch: ok, 6 records, fetched 2026-10-12T15:58:00Z
-identity: 8 rows: 6 resolved, 1 ignored, 1 unmapped
-  ollama/glm-5.3:cloud            host        zhipuai/glm-5.3
-  ollama/deepseek-v4-pro:cloud    alias       deepseek/deepseek-v4-pro-0813
-  openrouter/z-ai/glm-5.3         host        zhipuai/glm-5.3
-  ollama/qwen3.8:27b-mlx          normalized  alibaba/qwen3.8-27b  [inherited]
-  ollama/medgemma:27b             unmapped
-  ollama/minimax-m3:cloud         normalized  minimax/MiniMax-M3  [host row has no canonical id; matched by name]
-  ollama/nomic-embed-text:latest  ignored     embedding model
-  ollama/gemma4:31b-mlx           normalized  google/gemma-4-31b-it  [inherited]
-unmapped: 1 (each needs an [[alias]] or an [[ignore]] in aliases.toml, or is left open until evidence identifies it)
-  ollama/medgemma:27b
-review: 3 matched by name alone (check each)
-  ollama/qwen3.8:27b-mlx -> alibaba/qwen3.8-27b
-  ollama/minimax-m3:cloud -> minimax/MiniMax-M3
-  ollama/gemma4:31b-mlx -> google/gemma-4-31b-it
+identity: 8 rows: 6 with a models.dev key, 1 without a key, 1 unmatched
+  ollama/glm-5.3:cloud            glm-5.3 -> zhipuai/glm-5.3
+  ollama/deepseek-v4-pro:cloud    deepseek-v4-pro-0813 -> deepseek/deepseek-v4-pro-0813
+  openrouter/z-ai/glm-5.3         glm-5.3 -> zhipuai/glm-5.3
+  ollama/qwen3.8:27b-mlx          qwen3.8-27b -> alibaba/qwen3.8-27b [inherited]
+  ollama/medgemma:27b             medgemma-27b -> google/medgemma-27b [inherited]
+  ollama/minimax-m3:cloud         minimax-m3 -> minimax/MiniMax-M3
+  ollama/nomic-embed-text:latest  nomic-embed-text  (no models.dev key)
+  ollama/gemma4:31b-mlx           unmatched
+unmatched: 1 (each needs an identity: wt-model identity add, or wt-model identity suggest)
+  ollama/gemma4:31b-mlx
 unresolved: 1 at or above a standard floor (each needs an [[alias]] or an [[ignore]] in aliases.toml, or is left open until evidence identifies it)
   arena  Qwen3.8 Max  0.0235
   openrouter: 1 of 6 records unresolved, 0 ignored, 4 keys resolved
@@ -119,16 +115,15 @@ After a `changes:` line the same fixture run prints the table, which is also
 what `show` prints (illustrative example from the test fixtures):
 
 ```text
-T  tier      conf    model                           canonical
-S  standard  high    ollama/glm-5.3:cloud            zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud    deepseek/deepseek-v4-pro-0813
-S  standard  high    openrouter/z-ai/glm-5.3         zhipuai/glm-5.3
-S  standard  low     ollama/qwen3.8:27b-mlx          alibaba/qwen3.8-27b
-Q  quick     high    ollama/minimax-m3:cloud         minimax/MiniMax-M3
--  unrated   none    ollama/nomic-embed-text:latest  -  (not_applicable)
--  unrated   none    ollama/gemma4:31b-mlx           google/gemma-4-31b-it  (no_votes)
+T  tier      conf    model                         canonical
+S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
+S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
+S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
+S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
+-  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
+Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
 unmapped: 1 (unrated until aliased or ignored)
-  ollama/medgemma:27b
+  ollama/gemma4:31b-mlx
 candidates: 2 (list them with --candidates)
 ```
 
@@ -238,7 +233,7 @@ fixture row, before its attribution lines.
 
 ```text
 ollama/minimax-m3:cloud
-  identity:    minimax/MiniMax-M3, resolved by normalized
+  identity:    minimax/MiniMax-M3
   tier:        quick (Q)
   confidence:  high, basis measured
   votes:       arena_agent quick, eci quick
@@ -248,7 +243,6 @@ ollama/minimax-m3:cloud
   tool_call:   true
   context:     512000
   open_weights: true
-  note:        host row has no canonical id; matched by name
 ```
 
 - `identity` is the canonical key (models.dev's spelling) and how the row reached it: `alias` (you said so in `aliases.toml`), `host` (models.dev lists the host's own id beside the key) or `normalized` (the name alone matched exactly one key).

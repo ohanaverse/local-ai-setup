@@ -282,7 +282,9 @@ def _entry_lines(title: str, entry: Mapping[str, Any], alignment: Any) -> list[s
     basis = f", basis {entry['basis']}" if "basis" in entry else ""
     identity = "not resolved (listed under [[ignore]])"
     if "canonical" in entry:
-        identity = f"{entry['canonical']}, resolved by {entry.get('resolved_by', '?')}"
+        identity = str(entry["canonical"])
+        if "resolved_by" in entry:  # a candidate, or a model in a file from before the catalog
+            identity += f", resolved by {entry['resolved_by']}"
     lines = [
         title,
         f"  identity:    {identity}",

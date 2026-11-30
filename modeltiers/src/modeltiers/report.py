@@ -1,10 +1,14 @@
 """What `run` prints from the pipeline's own results: how every inventory row
-resolved, the unmapped list, the review list, the unresolved records and the
-sentinel check. The change report is `changes.py`; the table is `show.py`."""
+joined the catalog, the unmatched list, the identities whose rows disagree,
+the unresolved records and the sentinel check. The change report is
+`changes.py`; the table is `show.py`."""
 
-from modeltiers.identity import INHERITED, RowIdentity
-from modeltiers.pipeline import Assignment, Identity
+from modeltiers.identity import INHERITED, RowIdentity, shown
+from modeltiers.pipeline import Assignment, Identity, ModelResult
 from modeltiers.show import short
+
+# The most rows a disagreement line names; the rest are counted.
+DISAGREEMENT_ROWS = 4
 
 
 def _name(entry: RowIdentity) -> str:
@@ -12,38 +16,59 @@ def _name(entry: RowIdentity) -> str:
 
 
 def _outcome(entry: RowIdentity) -> str:
-    if entry.ignore_reason is not None:
-        return f"{'ignored':<10}  {entry.ignore_reason}"
-    if entry.canonical is None:
-        return "unmapped"
-    extras = [INHERITED] if entry.basis == INHERITED else []
-    extras.extend(entry.notes)
-    tail = f"  [{'; '.join(extras)}]" if extras else ""
-    return f"{entry.resolved_by:<10}  {entry.canonical}{tail}"
+    extras = list(entry.notes)
+    if entry.entry is None:
+        outcome = "unmatched"
+    elif entry.canonical is None:
+        outcome = f"{entry.entry.identity_name}  (no models.dev key)"
+    else:
+        outcome = f"{entry.entry.identity_name} -> {entry.canonical}"
+        if entry.basis == INHERITED:
+            extras.insert(0, INHERITED)
+    return f"{outcome} [{'; '.join(extras)}]" if extras else outcome
 
 
 def identity_lines(result: Identity) -> list[str]:
     """The identity section of the report, one string per line: a row per
-    inventory model in wt's order, then the unmapped list and the review list
-    (rows matched by name alone)."""
+    inventory model in wt's order (its identity and key, its identity alone,
+    or unmatched), then the unmatched list."""
     rows = result.rows
-    resolved = sum(1 for r in rows if r.canonical is not None)
-    ignored = sum(1 for r in rows if r.ignore_reason is not None)
-    unmapped = result.unmapped
-    review = result.review
+    keyed = sum(1 for r in rows if r.canonical is not None)
+    unmatched = result.unmatched
     width = max((len(_name(r)) for r in rows), default=0)
     lines = [
-        f"identity: {len(rows)} rows: {resolved} resolved, {ignored} ignored, "
-        f"{len(unmapped)} unmapped"
+        f"identity: {len(rows)} rows: {keyed} with a models.dev key, "
+        f"{len(result.keyless)} without a key, {len(unmatched)} unmatched"
     ]
     lines.extend(f"  {_name(r):<{width}}  {_outcome(r)}" for r in rows)
     lines.append(
-        f"unmapped: {len(unmapped)} (each needs an [[alias]] or an [[ignore]] "
-        "in aliases.toml, or is left open until evidence identifies it)"
+        f"unmatched: {len(unmatched)} (each needs an identity: wt-model identity add, "
+        "or wt-model identity suggest)"
     )
-    lines.extend(f"  {_name(r)}" for r in unmapped)
-    lines.append(f"review: {len(review)} matched by name alone (check each)")
-    lines.extend(f"  {_name(r)} -> {r.canonical}" for r in review)
+    lines.extend(f"  {_name(r)}" for r in unmatched)
+    return lines
+
+
+def disagreement_lines(assignment: Assignment) -> list[str]:
+    """One stderr line per identity whose rows end in different tiers: the
+    first rows with their tiers, and the tier written for the identity."""
+
+    def row(model: ModelResult) -> str:
+        return f"{shown(_name(model.identity))} {model.verdict.tier}"
+
+    lines = []
+    for found in assignment.identities:
+        if not found.disagree:
+            continue
+        named = [row(model) for model in found.rows[:DISAGREEMENT_ROWS]]
+        rest = len(found.rows) - DISAGREEMENT_ROWS
+        if rest > 0:
+            named.append(f"and {rest} more")
+        tier = found.chosen.verdict.tier
+        lines.append(
+            f"warning: identity {shown(found.entry.identity_name)}: rows disagree "
+            f"({', '.join(named)}); the lowest, {tier}, is written"
+        )
     return lines
 
 

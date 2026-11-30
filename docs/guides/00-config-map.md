@@ -84,7 +84,6 @@ provider_id = "ollama"
 model_name = "glm-5.3:cloud"
 registered = true
 canonical = "zhipuai/glm-5.3"
-resolved_by = "host"
 tier = "standard"
 code = "S"
 confidence = "high"

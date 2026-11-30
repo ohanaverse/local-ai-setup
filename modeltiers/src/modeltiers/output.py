@@ -63,17 +63,16 @@ def _rating(rated: Rated, contracts: Contracts, *, basis: str | None = None) -> 
 
 
 def _model(model: ModelResult, contracts: Contracts) -> Document:
+    """One keyed inventory row. Transitional: the file keeps one entry per
+    row until it is written per identity."""
     found = model.identity
     entry: Document = {
         "provider_id": found.row.provider_id,
         "model_name": found.row.model_name,
         "registered": found.row.registered,
+        "canonical": found.canonical,
     }
-    if found.canonical is not None:  # an ignored row has neither
-        entry["canonical"] = found.canonical
-        entry["resolved_by"] = found.resolved_by
-    notes = (*found.notes, *model.verdict.notes)
-    return {**entry, **_rating(model, contracts, basis=found.basis), "notes": list(notes)}
+    return {**entry, **_rating(model, contracts, basis=found.basis)}
 
 
 def _candidate(candidate: Candidate, contracts: Contracts) -> Document:
@@ -128,7 +127,8 @@ def build_document(
 ) -> Document:
     """The whole of `tiers.toml`. An array with no entries is left out: an
     absent `[[unmapped]]` is an empty one. So is `[alignment]` when no signal
-    was fitted."""
+    was fitted. `[[unmapped]]` holds the rows that joined no catalog
+    identity; a row of a key-less identity is written nowhere."""
     contracts = assignment.contracts
     doc: Document = {
         "generated_at": now.strftime(STAMP),
@@ -144,7 +144,7 @@ def build_document(
         "candidates": [_candidate(c, contracts) for c in assignment.candidates],
         "unmapped": [
             {"provider_id": entry.row.provider_id, "model_name": entry.row.model_name}
-            for entry in assignment.identity.unmapped
+            for entry in assignment.identity.unmatched
         ],
         "unresolved": [
             {"source": record.source, "id": record.source_id, "score": record.score}

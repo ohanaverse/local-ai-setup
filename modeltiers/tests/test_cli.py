@@ -22,7 +22,6 @@ from fakes import FakeFetcher, FakeResolver, Sleeps
 from modeltiers import catalog as catalog_mod
 from modeltiers import cli, fetch, snapshots
 from modeltiers.errors import CatalogError, FetchError, InventoryError
-from modeltiers.identity import HOST_NOTE
 from modeltiers.loader import SourceSpecs
 
 T1 = T0 + timedelta(days=7)
@@ -32,28 +31,24 @@ RUN = ["run", "--inventory", str(INVENTORY), "--catalog", str(CATALOG)]
 DRY = [*RUN, "--dry-run"]
 Answers = dict[str, list[bytes | Exception]]
 
-HEAD = f"""\
+HEAD = """\
 inventory: 8 models (1 native rows dropped), registry /home/owner/.config/local-ai/registry.toml
 catalog: fixture-1, 6 identities (5 with a models.dev key)
 modelsdev: ok, 12 records, fetched 2026-10-12T15:58:00Z
 openrouter: ok, 6 records, fetched 2026-10-12T15:58:00Z
 arena: ok, 6 records, fetched 2026-10-12T15:58:00Z
 epoch: ok, 6 records, fetched 2026-10-12T15:58:00Z
-identity: 8 rows: 6 resolved, 1 ignored, 1 unmapped
-  ollama/glm-5.3:cloud            host        zhipuai/glm-5.3
-  ollama/deepseek-v4-pro:cloud    alias       deepseek/deepseek-v4-pro-0813
-  openrouter/z-ai/glm-5.3         host        zhipuai/glm-5.3
-  ollama/qwen3.8:27b-mlx          normalized  alibaba/qwen3.8-27b  [inherited]
-  ollama/medgemma:27b             unmapped
-  ollama/minimax-m3:cloud         normalized  minimax/MiniMax-M3  [{HOST_NOTE}]
-  ollama/nomic-embed-text:latest  ignored     embedding model
-  ollama/gemma4:31b-mlx           normalized  google/gemma-4-31b-it  [inherited]
-unmapped: 1 (each needs an [[alias]] or an [[ignore]] in aliases.toml, or is left open until evidence identifies it)
-  ollama/medgemma:27b
-review: 3 matched by name alone (check each)
-  ollama/qwen3.8:27b-mlx -> alibaba/qwen3.8-27b
-  ollama/minimax-m3:cloud -> minimax/MiniMax-M3
-  ollama/gemma4:31b-mlx -> google/gemma-4-31b-it
+identity: 8 rows: 6 with a models.dev key, 1 without a key, 1 unmatched
+  ollama/glm-5.3:cloud            glm-5.3 -> zhipuai/glm-5.3
+  ollama/deepseek-v4-pro:cloud    deepseek-v4-pro-0813 -> deepseek/deepseek-v4-pro-0813
+  openrouter/z-ai/glm-5.3         glm-5.3 -> zhipuai/glm-5.3
+  ollama/qwen3.8:27b-mlx          qwen3.8-27b -> alibaba/qwen3.8-27b [inherited]
+  ollama/medgemma:27b             medgemma-27b -> google/medgemma-27b [inherited]
+  ollama/minimax-m3:cloud         minimax-m3 -> minimax/MiniMax-M3
+  ollama/nomic-embed-text:latest  nomic-embed-text  (no models.dev key)
+  ollama/gemma4:31b-mlx           unmatched
+unmatched: 1 (each needs an identity: wt-model identity add, or wt-model identity suggest)
+  ollama/gemma4:31b-mlx
 unresolved: 1 at or above a standard floor (each needs an [[alias]] or an [[ignore]] in aliases.toml, or is left open until evidence identifies it)
   arena  Qwen3.8 Max  0.0235
   openrouter: 1 of 6 records unresolved, 0 ignored, 4 keys resolved
@@ -62,30 +57,28 @@ unresolved: 1 at or above a standard floor (each needs an [[alias]] or an [[igno
 """
 
 TABLE = """\
-T  tier      conf    model                           canonical
-S  standard  high    ollama/glm-5.3:cloud            zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud    deepseek/deepseek-v4-pro-0813
-S  standard  high    openrouter/z-ai/glm-5.3         zhipuai/glm-5.3
-S  standard  low     ollama/qwen3.8:27b-mlx          alibaba/qwen3.8-27b
-Q  quick     high    ollama/minimax-m3:cloud         minimax/MiniMax-M3
--  unrated   none    ollama/nomic-embed-text:latest  -  (not_applicable)
--  unrated   none    ollama/gemma4:31b-mlx           google/gemma-4-31b-it  (no_votes)
+T  tier      conf    model                         canonical
+S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
+S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
+S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
+S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
+-  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
+Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
 unmapped: 1 (unrated until aliased or ignored)
-  ollama/medgemma:27b
+  ollama/gemma4:31b-mlx
 """
 
 # `show` lists the rows by aligned score, highest first; `run` prints the file's order.
 SHOWN_TABLE = """\
-T  tier      conf    model                           canonical
-S  standard  high    ollama/glm-5.3:cloud            zhipuai/glm-5.3
-S  standard  high    openrouter/z-ai/glm-5.3         zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud    deepseek/deepseek-v4-pro-0813
-Q  quick     high    ollama/minimax-m3:cloud         minimax/MiniMax-M3
-S  standard  low     ollama/qwen3.8:27b-mlx          alibaba/qwen3.8-27b
--  unrated   none    ollama/nomic-embed-text:latest  -  (not_applicable)
--  unrated   none    ollama/gemma4:31b-mlx           google/gemma-4-31b-it  (no_votes)
+T  tier      conf    model                         canonical
+S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
+S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
+S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
+Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
+S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
+-  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
 unmapped: 1 (unrated until aliased or ignored)
-  ollama/medgemma:27b
+  ollama/gemma4:31b-mlx
 """
 
 ATTRIBUTION = """\
@@ -111,6 +104,12 @@ MTPLX_WARNING = (
 CATALOG_NOTE_WARNING = (
     "warning: catalog: identity: overlay /Users/user_name/.config/wt-model/identity.toml: "
     'entry "clef": evidence needs a date\n'
+)
+
+# The fixture catalog keys medgemma to a key the fixture models.dev lacks.
+MEDGEMMA_WARNING = (
+    "warning: catalog key google/medgemma-27b (identity medgemma-27b) is not a models.dev key "
+    "in this run's data; its entry is written without a score\n"
 )
 
 
@@ -178,8 +177,9 @@ def test_run_writes_the_contract_sample_and_reports(
     assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
     captured = capsys.readouterr()
     assert captured.out == first_report(out, f"wrote {out}\n")
-    # The fixture catalog's note, then the fixture's mtplx probe "partial".
-    assert captured.err == CATALOG_NOTE_WARNING + MTPLX_WARNING
+    # The fixture catalog's note, the fixture's mtplx probe "partial", then
+    # the catalog key models.dev lacks.
+    assert captured.err == CATALOG_NOTE_WARNING + MTPLX_WARNING + MEDGEMMA_WARNING
     assert without_timestamps(out.read_text()) == without_timestamps(SAMPLE.read_text())
     assert [p.name for p in out.parent.iterdir()] == ["tiers.toml"]
 
@@ -193,6 +193,7 @@ def test_a_signal_too_few_models_share_is_warned_about_and_left_out(
     assert captured.err == (
         CATALOG_NOTE_WARNING
         + MTPLX_WARNING
+        + MEDGEMMA_WARNING
         + "warning: alignment: arena_agent is in no aligned score: 3 models have both it and "
         "intelligence_index, under the minimum of 4\n"
         + "warning: alignment: eci is in no aligned score: 3 models have both it and "
@@ -307,6 +308,7 @@ def test_an_existing_file_that_is_not_toml_is_treated_as_absent_and_replaced(
     assert captured.err == (
         CATALOG_NOTE_WARNING
         + MTPLX_WARNING
+        + MEDGEMMA_WARNING
         + f"warning: {out} cannot be read as TOML; it is treated as absent\n"
     )
     assert without_timestamps(out.read_text()) == without_timestamps(SAMPLE.read_text())
@@ -585,13 +587,14 @@ def test_a_stale_alias_id_is_a_warning_and_the_run_goes_on(
     assert cli.main(DRY, deps=deps) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith(HEAD)
+    # The stale id first, then the catalog's warning.
     assert captured.err.endswith(
         "warning: alias for zhipuai/glm-5.3 names arena id 'GLM 5.2', "
-        "which is not in this run's arena data\n"
+        "which is not in this run's arena data\n" + MEDGEMMA_WARNING
     )
 
 
-def test_with_no_aliases_every_row_falls_to_the_rules(
+def test_with_no_aliases_the_rows_join_the_same_and_only_the_sources_move(
     specs: SourceSpecs, good_answers: Answers, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     empty = tmp_path / "aliases.toml"
@@ -599,18 +602,11 @@ def test_with_no_aliases_every_row_falls_to_the_rules(
     deps, _ = _deps(specs, good_answers, aliases_path=empty)
     assert cli.main(DRY, deps=deps) == 0
     out = capsys.readouterr().out
-    assert "identity: 8 rows: 6 resolved, 0 ignored, 2 unmapped\n" in out
-    # Joined by name to the April key, and listed for review with its note.
-    assert (
-        "  ollama/deepseek-v4-pro:cloud    normalized  deepseek/deepseek-v4-pro  "
-        f"[{HOST_NOTE}]\n" in out
-    )
-    assert "  ollama/deepseek-v4-pro:cloud -> deepseek/deepseek-v4-pro\n" in out
-    assert "unmapped: 2 (each needs" in out
-    assert "  ollama/nomic-embed-text:latest\n" in out
+    # The catalog, not aliases.toml, joins the inventory rows.
+    identity = HEAD[HEAD.index("identity: ") : HEAD.index("unresolved: ")]
+    assert identity in out
+    # Only the source half moves: GPT-5 is no longer ignored.
     assert "  epoch: 1 of 6 records unresolved, 0 ignored, 5 keys resolved\n" in out
-    # The April key has no record: the row is rated on nothing.
-    assert "-  unrated   none    ollama/deepseek-v4-pro:cloud" in out
 
 
 # --- run: the catalog ----------------------------------------------------------
@@ -684,10 +680,40 @@ def test_an_inventory_saved_before_the_catalog_warns(
     saved.write_text(json.dumps(doc))
     argv = ["run", "--inventory", str(saved), "--catalog", str(CATALOG), "--dry-run"]
     assert cli.main(argv, deps=_deps(specs, good_answers)[0]) == 0
+    captured = capsys.readouterr()
     assert (
         "warning: the inventory has no identity_name on any row; every row will be unmatched\n"
-        in capsys.readouterr().err
+        in captured.err
     )
+    # And so it is: no row is joined, every one is listed.
+    assert "identity: 8 rows: 0 with a models.dev key, 0 without a key, 8 unmatched\n" in (
+        captured.out
+    )
+    assert "unmatched: 8 (each needs an identity" in captured.out
+    assert MEDGEMMA_WARNING not in captured.err
+
+
+def test_rows_of_one_identity_that_disagree_are_a_warning_on_stderr(
+    specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Ollama's cloud serves GLM-5.3 with 64000 tokens: under standard's minimum.
+    host = '"glm-5.3": {"id": "glm-5.3", "name": "GLM-5.3", "tool_call": true, '
+    body = (FIXTURES / "modelsdev.json").read_text()
+    assert body.count(host + '"open_weights": true, "limit": {"context": 1048576') == 1
+    shrunk = body.replace(
+        host + '"open_weights": true, "limit": {"context": 1048576',
+        host + '"open_weights": true, "limit": {"context": 64000',
+    )
+    good_answers[fetch.MODELSDEV_URL] = [shrunk.encode()]
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    captured = capsys.readouterr()
+    assert captured.err.endswith(
+        MEDGEMMA_WARNING + "warning: identity glm-5.3: rows disagree (ollama/glm-5.3:cloud quick, "
+        "openrouter/z-ai/glm-5.3 standard); the lowest, quick, is written\n"
+    )
+    # The file still has one entry per row, each with its own tier.
+    tiers = {m["model_name"]: m["tier"] for m in tomllib.loads(out.read_text())["models"]}
+    assert (tiers["glm-5.3:cloud"], tiers["z-ai/glm-5.3"]) == ("quick", "standard")
 
 
 # --- run: the redirected registry ---------------------------------------------
@@ -739,6 +765,7 @@ def test_dry_run_with_a_redirected_registry_reports_and_warns(
         "and exits 1. Set MODELTIERS_OUT to write somewhere else\n"
         + CATALOG_NOTE_WARNING
         + MTPLX_WARNING
+        + MEDGEMMA_WARNING
     )
     assert not default.exists()
 
@@ -938,8 +965,8 @@ def test_show_sort_and_wide_reorder_and_widen_the_table(
     )
     assert [line.split()[12] for line in lines[2:5]] == [
         "ollama/deepseek-v4-pro:cloud",
-        "ollama/gemma4:31b-mlx",
         "ollama/glm-5.3:cloud",
+        "ollama/medgemma:27b",
     ]
     # Without --wide the sorted table has today's columns.
     assert cli.main(["show", "--sort", "intelligence_index"], deps=_reader_deps(T0)) == 0
@@ -1073,7 +1100,7 @@ def test_explain_a_model_by_pair_and_by_key(capsys: pytest.CaptureFixture[str]) 
     assert cli.main(["explain", "ollama/minimax-m3:cloud"], deps=_reader_deps(T0)) == 0
     assert capsys.readouterr().out == (
         "ollama/minimax-m3:cloud\n"
-        "  identity:    minimax/MiniMax-M3, resolved by normalized\n"
+        "  identity:    minimax/MiniMax-M3\n"
         "  tier:        quick (Q)\n"
         "  confidence:  high, basis measured\n"
         "  votes:       arena_agent quick, eci quick\n"
@@ -1083,7 +1110,6 @@ def test_explain_a_model_by_pair_and_by_key(capsys: pytest.CaptureFixture[str]) 
         "  tool_call:   true\n"
         "  context:     512000\n"
         "  open_weights: true\n"
-        "  note:        host row has no canonical id; matched by name\n"
         "modelsdev: models.dev (https://models.dev), MIT\n"
         "arena: Arena (arena.ai), dataset lmarena-ai/leaderboard-dataset, CC BY 4.0\n"
         "epoch: Epoch AI, 'Capabilities & benchmarking', https://epoch.ai/benchmarks, CC BY 4.0\n"
@@ -1105,7 +1131,7 @@ def test_explain_a_local_build_shows_the_tier_it_inherited(
     assert cli.main(["explain", "ollama/qwen3.8:27b-mlx"], deps=_reader_deps(T0)) == 0
     assert capsys.readouterr().out == (
         "ollama/qwen3.8:27b-mlx\n"
-        "  identity:    alibaba/qwen3.8-27b, resolved by normalized\n"
+        "  identity:    alibaba/qwen3.8-27b\n"
         "  tier:        standard (S)\n"
         "  confidence:  low, basis inherited\n"
         "  votes:       intelligence_index standard\n"
@@ -1126,8 +1152,8 @@ def test_explain_a_local_build_shows_the_tier_it_inherited(
 def test_explain_an_unmapped_row_and_a_name_that_matches_nothing(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert cli.main(["explain", "ollama/medgemma:27b"], deps=_reader_deps(T0)) == 0
-    assert capsys.readouterr().out.startswith("ollama/medgemma:27b is unmapped: ")
+    assert cli.main(["explain", "ollama/gemma4:31b-mlx"], deps=_reader_deps(T0)) == 0
+    assert capsys.readouterr().out.startswith("ollama/gemma4:31b-mlx is unmapped: ")
     assert cli.main(["explain", "ollama/absent:cloud"], deps=_reader_deps(T0)) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -1179,6 +1205,7 @@ def test_a_catalog_that_moved_is_followed_written_and_kept_for_the_next_run(
         CATALOG_NOTE_WARNING
         + MTPLX_WARNING
         + f"warning: vendor link anthropic: {ANTHROPIC_FIXTURE_URL} moved to {ANTHROPIC_MOVED_URL}\n"
+        + MEDGEMMA_WARNING
     )
     kept = tomllib.loads((tmp_path / "cache" / "vendor-links.toml").read_text())
     assert kept == {"anthropic": {"from": ANTHROPIC_FIXTURE_URL, "url": ANTHROPIC_MOVED_URL}}

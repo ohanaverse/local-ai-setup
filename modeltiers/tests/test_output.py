@@ -11,6 +11,7 @@ from conftest import SAMPLE, T0, without_timestamps
 from modeltiers import aliases as aliases_mod
 from modeltiers import output, pipeline
 from modeltiers.aliases import Alias, Aliases
+from modeltiers.catalog import Catalog
 from modeltiers.contracts import Contracts
 from modeltiers.errors import OutputFileError
 from modeltiers.loader import Sources
@@ -79,7 +80,6 @@ def test_a_rated_model_entry_has_every_field(document: dict[str, Any]) -> None:
         "model_name": "glm-5.3:cloud",
         "registered": True,
         "canonical": "zhipuai/glm-5.3",
-        "resolved_by": "host",
         "tier": "standard",
         "code": "S",
         "confidence": "high",
@@ -113,7 +113,6 @@ def test_a_rated_model_entry_has_every_field(document: dict[str, Any]) -> None:
         "model_name",
         "registered",
         "canonical",
-        "resolved_by",
         "tier",
         "code",
         "confidence",
@@ -144,13 +143,13 @@ def test_optional_fields_are_absent_when_unknown(document: dict[str, Any]) -> No
     assert by_name["minimax-m3:cloud"]["efforts"] == {}
     # reason only on an unrated entry; context absent for a local build.
     assert "reason" not in by_name["glm-5.3:cloud"]
-    local = by_name["gemma4:31b-mlx"]
-    assert (local["tier"], local["code"], local["reason"]) == ("unrated", "-", "no_votes")
+    local = by_name["qwen3.8:27b-mlx"]
     assert (local["basis"], local["tool_call"]) == ("inherited", True)
     assert "context" not in local
-    # The identity note comes before the gate's.
-    assert by_name["minimax-m3:cloud"]["notes"] == ["host row has no canonical id; matched by name"]
-    assert by_name["gemma4:31b-mlx"]["registered"] is False
+    # A cloud row served at its host's context needs no note; no row carries
+    # an identity note any more.
+    assert by_name["minimax-m3:cloud"]["notes"] == []
+    assert "resolved_by" not in by_name["minimax-m3:cloud"]
 
 
 def test_a_local_build_is_written_with_its_keys_tier_votes_and_tool_call(
@@ -164,7 +163,6 @@ def test_a_local_build_is_written_with_its_keys_tier_votes_and_tool_call(
         "model_name": "qwen3.8:27b-mlx",
         "registered": True,
         "canonical": "alibaba/qwen3.8-27b",
-        "resolved_by": "normalized",
         "tier": "standard",
         "code": "S",
         "confidence": "low",
@@ -188,43 +186,32 @@ def test_a_local_build_is_written_with_its_keys_tier_votes_and_tool_call(
         (m["model_name"], m["tier"]) for m in sample["models"] if m["basis"] == "inherited"
     ] == [
         ("qwen3.8:27b-mlx", "standard"),
-        ("nomic-embed-text:latest", "unrated"),
-        ("gemma4:31b-mlx", "unrated"),
+        ("medgemma:27b", "unrated"),
     ]
 
 
-def test_an_ignored_row_is_in_models_as_not_applicable(document: dict[str, Any]) -> None:
-    ignored = next(m for m in document["models"] if m["model_name"] == "nomic-embed-text:latest")
-    assert ignored == {
-        "provider_id": "ollama",
-        "model_name": "nomic-embed-text:latest",
-        "registered": True,
-        "tier": "unrated",
-        "code": "-",
-        "reason": "not_applicable",
-        "confidence": "none",
-        "basis": "inherited",
-        "votes": {},
-        "efforts": {},
-        "notes": ["ignored: embedding model"],
-        "scores": {},
-    }
-    assert document["unmapped"] == [{"provider_id": "ollama", "model_name": "medgemma:27b"}]
+def test_a_keyless_row_is_written_nowhere_and_an_unmatched_row_is_unmapped(
+    document: dict[str, Any],
+) -> None:
+    names = [m["model_name"] for m in document["models"]]
+    assert "nomic-embed-text:latest" not in names
+    assert "gemma4:31b-mlx" not in names
+    assert document["unmapped"] == [{"provider_id": "ollama", "model_name": "gemma4:31b-mlx"}]
+    assert len(names) == 6  # one entry per keyed row
 
 
 def test_a_model_has_open_weights_when_its_key_has_models_dev_rows(
     document: dict[str, Any],
 ) -> None:
-    """True when any models.dev row of the key says so; left out for an
-    ignored row, which has no key to ask about."""
+    """True when any models.dev row of the key says so; left out for a key
+    with no models.dev rows to ask."""
     assert [(m["model_name"], m.get("open_weights")) for m in document["models"]] == [
         ("glm-5.3:cloud", True),
         ("deepseek-v4-pro:cloud", True),
         ("z-ai/glm-5.3", True),
         ("qwen3.8:27b-mlx", True),
+        ("medgemma:27b", None),
         ("minimax-m3:cloud", True),
-        ("nomic-embed-text:latest", None),
-        ("gemma4:31b-mlx", True),
     ]
     glm = document["models"][0]
     assert list(glm)[list(glm).index("basis") + 1] == "open_weights"
@@ -271,10 +258,23 @@ def test_a_candidate_has_open_weights_and_no_inventory_fields(document: dict[str
 
 
 def test_a_key_with_no_models_dev_rows_has_no_tool_call_or_open_weights(
-    inventory: Inventory, sources: Sources, rule: Contracts
+    document: dict[str, Any],
+    inventory: Inventory,
+    sources: Sources,
+    fixture_catalog: Catalog,
+    rule: Contracts,
 ) -> None:
+    # The catalog keys medgemma to a key the fixture models.dev lacks.
+    medgemma = next(m for m in document["models"] if m["model_name"] == "medgemma:27b")
+    assert medgemma["canonical"] == "google/medgemma-27b"
+    assert (medgemma["tier"], medgemma["reason"]) == ("unrated", "no_votes")
+    assert not {"tool_call", "open_weights", "context", "context_basis"} & set(medgemma)
+    assert not {"aligned_score", "card_url"} & set(medgemma)
+    # So does a key an alias declares, as a candidate.
     declared = aliases_mod.build([Alias("alibaba/qwen3.8-max", arena=("Qwen3.8 Max",))], [])
-    assignment = pipeline.assign_all(pipeline.resolve_all(inventory, sources, declared), rule)
+    assignment = pipeline.assign_all(
+        pipeline.resolve_all(inventory, sources, declared, fixture_catalog), rule
+    )
     document = output.build_document(assignment, inventory, sources, T0)
     (entry,) = [c for c in document["candidates"] if c["canonical"] == "alibaba/qwen3.8-max"]
     assert not {"tool_call", "open_weights", "context", "context_basis"} & set(entry)
@@ -366,12 +366,15 @@ def test_an_entry_with_nothing_to_align_has_neither_field_and_no_fit_means_no_ta
     inventory: Inventory,
     sources: Sources,
     fixture_aliases: Aliases,
+    fixture_catalog: Catalog,
     rule: Contracts,
 ) -> None:
     document = output.build_document(assignment, inventory, sources, T0)
-    ignored = next(m for m in document["models"] if m["model_name"] == "nomic-embed-text:latest")
-    assert not {"aligned_score", "aligned_sources"} & set(ignored)
-    unfitted = pipeline.assign_all(pipeline.resolve_all(inventory, sources, fixture_aliases), rule)
+    unscored = next(m for m in document["models"] if m["model_name"] == "medgemma:27b")
+    assert not {"aligned_score", "aligned_sources"} & set(unscored)
+    unfitted = pipeline.assign_all(
+        pipeline.resolve_all(inventory, sources, fixture_aliases, fixture_catalog), rule
+    )
     bare = output.build_document(unfitted, inventory, sources, T0)
     assert "alignment" not in bare
     assert "[alignment" not in output.render(bare)

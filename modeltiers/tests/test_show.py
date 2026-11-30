@@ -19,16 +19,15 @@ ATTRIBUTION = [
 ]
 
 TABLE = [
-    "T  tier      conf    model                           canonical",
-    "S  standard  high    ollama/glm-5.3:cloud            zhipuai/glm-5.3",
-    "S  standard  high    ollama/deepseek-v4-pro:cloud    deepseek/deepseek-v4-pro-0813",
-    "S  standard  high    openrouter/z-ai/glm-5.3         zhipuai/glm-5.3",
-    "S  standard  low     ollama/qwen3.8:27b-mlx          alibaba/qwen3.8-27b",
-    "Q  quick     high    ollama/minimax-m3:cloud         minimax/MiniMax-M3",
-    "-  unrated   none    ollama/nomic-embed-text:latest  -  (not_applicable)",
-    "-  unrated   none    ollama/gemma4:31b-mlx           google/gemma-4-31b-it  (no_votes)",
+    "T  tier      conf    model                         canonical",
+    "S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3",
+    "S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813",
+    "S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3",
+    "S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b",
+    "-  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)",
+    "Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3",
     "unmapped: 1 (unrated until aliased or ignored)",
-    "  ollama/medgemma:27b",
+    "  ollama/gemma4:31b-mlx",
 ]
 
 
@@ -94,7 +93,7 @@ def test_attribution_lines_for_every_source_or_for_some(document: dict[str, Any]
 
 GLM_CLOUD = [
     "ollama/glm-5.3:cloud",
-    "  identity:    zhipuai/glm-5.3, resolved by host",
+    "  identity:    zhipuai/glm-5.3",
     "  tier:        standard (S)",
     "  confidence:  high, basis measured",
     "  votes:       intelligence_index standard, arena_agent standard, eci standard",
@@ -128,11 +127,11 @@ def test_explain_by_canonical_key_prints_every_model_that_resolved_to_it(
 def test_a_pair_that_looks_like_a_key_is_tried_as_a_pair_first(document: dict[str, Any]) -> None:
     doc = copy.deepcopy(document)
     # An inventory row whose provider_id/model_name spells another row's key.
-    doc["models"][4].update(provider_id="zhipuai", model_name="glm-5.3")
+    doc["models"][5].update(provider_id="zhipuai", model_name="glm-5.3")
     lines = show.explain_lines(doc, "zhipuai/glm-5.3")
     assert lines is not None
     assert [line for line in lines if not line.startswith("  ")][0] == "zhipuai/glm-5.3"
-    assert "  identity:    minimax/MiniMax-M3, resolved by normalized" in lines
+    assert "  identity:    minimax/MiniMax-M3" in lines
 
 
 def test_an_unmapped_pair_does_not_shadow_the_canonical_key(
@@ -167,20 +166,19 @@ def test_explain_a_candidate_by_its_key_in_any_case(document: dict[str, Any]) ->
 def test_explain_shows_the_reason_the_notes_and_only_the_sources_used(
     document: dict[str, Any],
 ) -> None:
-    # No votes: models.dev identified it and nothing scored it.
-    assert show.explain_lines(document, "ollama/gemma4:31b-mlx") == [
-        "ollama/gemma4:31b-mlx",
-        "  identity:    google/gemma-4-31b-it, resolved by normalized",
+    # No votes: the catalog keyed it to a key models.dev lacks and nothing scored it.
+    assert show.explain_lines(document, "ollama/medgemma:27b") == [
+        "ollama/medgemma:27b",
+        "  identity:    google/medgemma-27b",
         "  tier:        unrated (-), reason no_votes",
         "  confidence:  none, basis inherited",
         "  votes:       none",
         "  scores:      none",
         "  aligned:     none",
         "  efforts:     none",
-        "  tool_call:   true",
+        "  tool_call:   unknown",
         "  context:     unknown",
-        "  open_weights: true",
-        "  note:        local build: served context unknown; context gate skipped",
+        "  note:        key has no models.dev rows; tool-calling and context gates skipped",
         ATTRIBUTION[0],
     ]
     # Two votes, neither from OpenRouter.
@@ -192,7 +190,7 @@ def test_explain_shows_the_reason_the_notes_and_only_the_sources_used(
 def test_explain_a_local_build_rated_through_inheritance(document: dict[str, Any]) -> None:
     assert show.explain_lines(document, "ollama/qwen3.8:27b-mlx") == [
         "ollama/qwen3.8:27b-mlx",
-        "  identity:    alibaba/qwen3.8-27b, resolved by normalized",
+        "  identity:    alibaba/qwen3.8-27b",
         "  tier:        standard (S)",
         "  confidence:  low, basis inherited",
         "  votes:       intelligence_index standard",
@@ -208,8 +206,26 @@ def test_explain_a_local_build_rated_through_inheritance(document: dict[str, Any
     ]
 
 
-def test_explain_an_ignored_row(document: dict[str, Any]) -> None:
-    assert show.explain_lines(document, "ollama/nomic-embed-text:latest") == [
+def test_explain_an_ignored_row_of_an_older_file(document: dict[str, Any]) -> None:
+    # A file written before the catalog join lists an [[ignore]]d row as a model.
+    doc = copy.deepcopy(document)
+    doc["models"].append(
+        {
+            "provider_id": "ollama",
+            "model_name": "nomic-embed-text:latest",
+            "registered": True,
+            "tier": "unrated",
+            "code": "-",
+            "reason": "not_applicable",
+            "confidence": "none",
+            "basis": "inherited",
+            "votes": {},
+            "efforts": {},
+            "notes": ["ignored: embedding model"],
+            "scores": {},
+        }
+    )
+    assert show.explain_lines(doc, "ollama/nomic-embed-text:latest") == [
         "ollama/nomic-embed-text:latest",
         "  identity:    not resolved (listed under [[ignore]])",
         "  tier:        unrated (-), reason not_applicable",
@@ -225,11 +241,13 @@ def test_explain_an_ignored_row(document: dict[str, Any]) -> None:
 
 
 def test_explain_an_unmapped_row_says_it_needs_an_alias(document: dict[str, Any]) -> None:
-    assert show.explain_lines(document, "ollama/medgemma:27b") == [
-        "ollama/medgemma:27b is unmapped: no alias, host row or name match gave it a "
+    assert show.explain_lines(document, "ollama/gemma4:31b-mlx") == [
+        "ollama/gemma4:31b-mlx is unmapped: no alias, host row or name match gave it a "
         "canonical key, so it is unrated.",
         "Add an [[alias]] or an [[ignore]] for it in aliases.toml and run `modeltiers run`.",
     ]
+    # A key-less row is in the file nowhere.
+    assert show.explain_lines(document, "ollama/nomic-embed-text:latest") is None
 
 
 def test_explain_with_no_match_is_none(document: dict[str, Any]) -> None:
@@ -241,9 +259,10 @@ def test_explain_with_no_match_is_none(document: dict[str, Any]) -> None:
 def test_an_entry_from_an_older_file_prints_question_marks() -> None:
     old = {"models": [{"provider_id": "ollama", "model_name": "m", "canonical": "v/m"}]}
     assert show.table_lines(old)[1] == "?  ?         ?       ollama/m  v/m"
+    # `resolved_by` is optional: a model entry from the catalog join has none.
     assert show.explain_lines(old, "v/M") == [
         "ollama/m",
-        "  identity:    v/m, resolved by ?",
+        "  identity:    v/m",
         "  tier:        ? (?)",
         "  confidence:  ?",
         "  votes:       none",
@@ -320,9 +339,8 @@ def test_sorting_by_a_score_puts_the_highest_first_and_the_unscored_last(
         "openrouter/z-ai/glm-5.3",  # 44.8: a tie keeps the file's order
         "ollama/qwen3.8:27b-mlx",  # 33.7
         "ollama/deepseek-v4-pro:cloud",  # no index: the file's order from here
+        "ollama/medgemma:27b",
         "ollama/minimax-m3:cloud",
-        "ollama/nomic-embed-text:latest",
-        "ollama/gemma4:31b-mlx",
     ]
     assert _models(show.table_lines(document, sort="eci"))[:2] == [
         "ollama/glm-5.3:cloud",  # 155.61
@@ -335,10 +353,9 @@ def test_sorting_by_model_is_alphabetical_and_by_context_is_largest_first(
 ) -> None:
     assert _models(show.table_lines(document, sort="model")) == [
         "ollama/deepseek-v4-pro:cloud",
-        "ollama/gemma4:31b-mlx",
         "ollama/glm-5.3:cloud",
+        "ollama/medgemma:27b",
         "ollama/minimax-m3:cloud",
-        "ollama/nomic-embed-text:latest",
         "ollama/qwen3.8:27b-mlx",
         "openrouter/z-ai/glm-5.3",
     ]
@@ -362,9 +379,8 @@ def test_sorting_by_tier_puts_the_highest_rank_first(document: dict[str, Any]) -
         "standard",
         "standard",
         "standard",
-        "quick",
         "unrated",
-        "no",
+        "no",  # the quick minimax row, reversed to the front and renamed
     ]
 
 
@@ -442,11 +458,11 @@ def test_sorting_by_model_ignores_case_and_candidates_follow_the_score() -> None
 
 WIDE = [
     "T  tier      conf    open   context     intel     arena       eci    coding   agentic"
-    "   aligned  src  model                           canonical",
+    "   aligned  src  model                         canonical",
     "S  standard  high    T      1048576      44.8    0.0215    155.61      74.8      53.1"
-    "      44.3    3  ollama/glm-5.3:cloud            zhipuai/glm-5.3",
+    "      44.3    3  ollama/glm-5.3:cloud          zhipuai/glm-5.3",
     "S  standard  high    T      1048576         -    0.0134    155.31         -         -"
-    "      43.5    2  ollama/deepseek-v4-pro:cloud    deepseek/deepseek-v4-pro-0813",
+    "      43.5    2  ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813",
 ]
 
 
@@ -455,10 +471,11 @@ def test_the_wide_table_adds_open_weights_context_and_the_scores(
 ) -> None:
     lines = show.table_lines(document, candidates=True, wide=True)
     assert lines[:3] == WIDE
-    # An ignored row knows none of them; a local build has no served context.
-    assert lines[6] == (
+    # A key with no models.dev rows and no scores knows none of them; a local
+    # build has no served context.
+    assert lines[5] == (
         "-  unrated   none    -            -         -         -         -         -         -"
-        "         -    -  ollama/nomic-embed-text:latest  -  (not_applicable)"
+        "         -    -  ollama/medgemma:27b           google/medgemma-27b  (no_votes)"
     )
     assert lines[4].split()[3:6] == ["T", "-", "33.7"]
     # A candidate row has the same columns before its key.
@@ -488,8 +505,7 @@ def test_sorting_by_aligned_ranks_models_that_different_sources_scored(
         "ollama/deepseek-v4-pro:cloud",  # 43.5, with no index of its own
         "ollama/minimax-m3:cloud",  # 34.7, likewise
         "ollama/qwen3.8:27b-mlx",  # 33.7
-        "ollama/nomic-embed-text:latest",  # none: the file's order
-        "ollama/gemma4:31b-mlx",
+        "ollama/medgemma:27b",  # none
     ]
     assert "aligned" in show.SORT_COLUMNS
 
@@ -502,7 +518,7 @@ def test_the_wide_table_ends_its_scores_with_the_aligned_score_and_its_source_co
     assert heading[10:12] == ["aligned", "src"]
     assert glm[10:12] == ["44.3", "3"]
     assert deepseek[10:12] == ["43.5", "2"]
-    assert lines[6].split()[10:12] == ["-", "-"]  # the ignored row
+    assert lines[5].split()[10:12] == ["-", "-"]  # medgemma: nothing scored its key
     assert lines[-2].split()[10:12] == ["57.0", "3"]  # Opus 5.5: one decimal, as written
 
 
@@ -547,9 +563,9 @@ def test_explain_says_what_the_aligned_score_is_made_of(document: dict[str, Any]
     assert glm.index(next(line for line in glm if line.startswith("  aligned:"))) == (
         glm.index(next(line for line in glm if line.startswith("  scores:"))) + 1
     )
-    ignored = show.explain_lines(document, "ollama/nomic-embed-text:latest")
-    assert ignored is not None
-    assert "  aligned:     none" in ignored
+    unscored = show.explain_lines(document, "ollama/medgemma:27b")
+    assert unscored is not None
+    assert "  aligned:     none" in unscored
 
 
 def test_explain_without_the_files_fits_names_the_sources_alone(

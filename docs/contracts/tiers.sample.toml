@@ -57,7 +57,6 @@ provider_id = "ollama"
 model_name = "glm-5.3:cloud"
 registered = true
 canonical = "zhipuai/glm-5.3"
-resolved_by = "host"
 tier = "standard"
 code = "S"
 confidence = "high"
@@ -97,7 +96,6 @@ provider_id = "ollama"
 model_name = "deepseek-v4-pro:cloud"
 registered = true
 canonical = "deepseek/deepseek-v4-pro-0813"
-resolved_by = "alias"
 tier = "standard"
 code = "S"
 confidence = "high"
@@ -130,7 +128,6 @@ provider_id = "openrouter"
 model_name = "z-ai/glm-5.3"
 registered = true
 canonical = "zhipuai/glm-5.3"
-resolved_by = "host"
 tier = "standard"
 code = "S"
 confidence = "high"
@@ -170,7 +167,6 @@ provider_id = "ollama"
 model_name = "qwen3.8:27b-mlx"
 registered = true
 canonical = "alibaba/qwen3.8-27b"
-resolved_by = "normalized"
 tier = "standard"
 code = "S"
 confidence = "low"
@@ -199,10 +195,29 @@ agentic_index = 45.8
 
 [[models]]
 provider_id = "ollama"
+model_name = "medgemma:27b"
+registered = true
+canonical = "google/medgemma-27b"
+tier = "unrated"
+code = "-"
+reason = "no_votes"
+confidence = "none"
+basis = "inherited"
+notes = [
+    "key has no models.dev rows; tool-calling and context gates skipped",
+]
+
+[models.votes]
+
+[models.efforts]
+
+[models.scores]
+
+[[models]]
+provider_id = "ollama"
 model_name = "minimax-m3:cloud"
 registered = true
 canonical = "minimax/MiniMax-M3"
-resolved_by = "normalized"
 tier = "quick"
 code = "Q"
 confidence = "high"
@@ -216,9 +231,7 @@ aligned_sources = [
     "arena_agent",
     "eci",
 ]
-notes = [
-    "host row has no canonical id; matched by name",
-]
+notes = []
 
 [models.votes]
 arena_agent = "quick"
@@ -230,48 +243,6 @@ eci = "quick"
 arena_agent = -0.06954648731246331
 arena_agent_ci_lower = -0.07855233102193303
 eci = 146.95
-
-[[models]]
-provider_id = "ollama"
-model_name = "nomic-embed-text:latest"
-registered = true
-tier = "unrated"
-code = "-"
-reason = "not_applicable"
-confidence = "none"
-basis = "inherited"
-notes = [
-    "ignored: embedding model",
-]
-
-[models.votes]
-
-[models.efforts]
-
-[models.scores]
-
-[[models]]
-provider_id = "ollama"
-model_name = "gemma4:31b-mlx"
-registered = false
-canonical = "google/gemma-4-31b-it"
-resolved_by = "normalized"
-tier = "unrated"
-code = "-"
-reason = "no_votes"
-confidence = "none"
-basis = "inherited"
-open_weights = true
-tool_call = true
-notes = [
-    "local build: served context unknown; context gate skipped",
-]
-
-[models.votes]
-
-[models.efforts]
-
-[models.scores]
 
 [[candidates]]
 canonical = "anthropic/claude-opus-5-5"
@@ -349,7 +320,7 @@ eci = 162.06
 
 [[unmapped]]
 provider_id = "ollama"
-model_name = "medgemma:27b"
+model_name = "gemma4:31b-mlx"
 
 [[unresolved]]
 source = "arena"

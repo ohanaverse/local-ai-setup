@@ -20,10 +20,10 @@ def test_with_no_existing_file_it_says_so_and_prints_the_full_table(
         lines[0]
         == "changes: no existing file at /config/local-ai/tiers.toml; the full table follows"
     )
-    assert lines[1] == "T  tier      conf    model                           canonical"
-    assert lines[2] == "S  standard  high    ollama/glm-5.3:cloud            zhipuai/glm-5.3"
+    assert lines[1] == "T  tier      conf    model                         canonical"
+    assert lines[2] == "S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3"
     assert lines[-1] == "candidates: 2 (list them with --candidates)"
-    assert len(lines) == 1 + 11
+    assert len(lines) == 1 + 10
 
 
 def test_the_same_document_twice_reports_nothing(document: dict[str, Any]) -> None:
@@ -42,13 +42,13 @@ def test_tier_changes_added_removed_newly_unmapped_and_newly_resolved(
     models["glm-5.3:cloud"]["tier"] = "deep"  # was deep, is standard
     models["minimax-m3:cloud"]["confidence"] = "medium"  # the tier is the same
     models["z-ai/glm-5.3"]["confidence"] = "low"
-    # deepseek was unmapped and is now resolved; medgemma was a model and is now unmapped.
+    # deepseek was unmapped and is now resolved; gemma4 was a model and is now unmapped.
     old["models"].remove(models["deepseek-v4-pro:cloud"])
-    old["models"].remove(models["gemma4:31b-mlx"])  # not in the old file: added
+    old["models"].remove(models["medgemma:27b"])  # not in the old file: added
     old["models"].append(
         {
             "provider_id": "ollama",
-            "model_name": "medgemma:27b",
+            "model_name": "gemma4:31b-mlx",
             "tier": "quick",
             "confidence": "low",
         }
@@ -64,8 +64,8 @@ def test_tier_changes_added_removed_newly_unmapped_and_newly_resolved(
         "changes since 2026-10-12T15:58:00Z:",
         "  tier: ollama/glm-5.3:cloud deep -> standard",
         "  newly resolved: ollama/deepseek-v4-pro:cloud standard",
-        "  added: ollama/gemma4:31b-mlx unrated",
-        "  newly unmapped: ollama/medgemma:27b (was quick)",
+        "  added: ollama/medgemma:27b unrated",
+        "  newly unmapped: ollama/gemma4:31b-mlx (was quick)",
         "  removed: ollama/gone:cloud (was deep)",
         "  removed: ollama/left-unmapped:1b (was unmapped)",
         "  confidence only: 2",
@@ -77,23 +77,33 @@ def test_tier_changes_added_removed_newly_unmapped_and_newly_resolved(
 def test_a_row_an_ignore_now_covers_is_now_ignored_not_newly_resolved(
     document: dict[str, Any],
 ) -> None:
+    # A document whose models hold an [[ignore]]d row, as files written
+    # before the catalog join did.
+    new = copy.deepcopy(document)
+    new["models"].append(
+        {
+            "provider_id": "ollama",
+            "model_name": "nomic-embed-text:latest",
+            "tier": "unrated",
+            "confidence": "none",
+            "notes": ["ignored: embedding model"],
+        }
+    )
     old = copy.deepcopy(document)
-    ignored = next(m for m in old["models"] if m["model_name"] == "nomic-embed-text:latest")
-    old["models"].remove(ignored)
     old["unmapped"].append({"provider_id": "ollama", "model_name": "nomic-embed-text:latest"})
-    assert changes.change_lines(old, document, PATH) == [
+    assert changes.change_lines(old, new, PATH) == [
         "changes since 2026-10-12T15:58:00Z:",
         "  now ignored: ollama/nomic-embed-text:latest (embedding model)",
         *STEADY,
     ]
     # A row that was already ignored is no change at all.
-    assert changes.change_lines(document, document, PATH)[1].startswith("  no model changed")
+    assert changes.change_lines(new, new, PATH)[1].startswith("  no model changed")
 
 
 def test_a_row_added_as_unmapped_says_so(document: dict[str, Any]) -> None:
     old = copy.deepcopy(document)
     del old["unmapped"]
-    assert changes.change_lines(old, document, PATH)[1] == "  added: ollama/medgemma:27b unmapped"
+    assert changes.change_lines(old, document, PATH)[1] == "  added: ollama/gemma4:31b-mlx unmapped"
 
 
 def test_candidate_changes_are_counts(document: dict[str, Any]) -> None:

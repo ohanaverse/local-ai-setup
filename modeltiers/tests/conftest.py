@@ -18,9 +18,11 @@ from fakes import FakeFetcher, Sleeps
 
 from modeltiers import aliases as aliases_mod
 from modeltiers import cards, fetch, loader, output, pipeline
+from modeltiers import catalog as catalog_mod
 from modeltiers import contracts as contracts_mod
 from modeltiers import inventory as inventory_mod
 from modeltiers.aliases import Aliases
+from modeltiers.catalog import Catalog
 from modeltiers.contracts import Contracts
 from modeltiers.loader import Sources, SourceSpecs
 from modeltiers.pipeline import Assignment
@@ -186,11 +188,21 @@ def fixture_aliases() -> Aliases:
 
 
 @pytest.fixture
+def fixture_catalog() -> Catalog:
+    """The identity catalog fixture, aligned with the golden inventory."""
+    return catalog_mod.parse_catalog(CATALOG.read_text())
+
+
+@pytest.fixture
 def assignment(
-    inventory: Inventory, sources: Sources, fixture_aliases: Aliases, rule: Contracts
+    inventory: Inventory,
+    sources: Sources,
+    fixture_aliases: Aliases,
+    fixture_catalog: Catalog,
+    rule: Contracts,
 ) -> Assignment:
     """The golden fixtures resolved and assigned: what `run` writes."""
-    identity = pipeline.resolve_all(inventory, sources, fixture_aliases)
+    identity = pipeline.resolve_all(inventory, sources, fixture_aliases, fixture_catalog)
     vendors = cards.load_vendors(FIXTURES / "vendors.toml")
     return pipeline.assign_all(identity, rule, min_shared=ALIGN_MIN, vendors=vendors)
 
