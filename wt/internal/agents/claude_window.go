@@ -8,6 +8,7 @@ import (
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/windows"
 )
 
 // claudeContextVar is the variable Claude Code reads for the context window
@@ -143,10 +144,14 @@ func SlotWindow(sl profiles.SlotLaunch) (int, string) {
 
 // WindowNote is the launch-time note for a gateway model whose context window
 // is unknown (#689): the agent then assumes its own default, which can be
-// larger or smaller than the model's. "" when there is nothing to say: any
-// agent but claude and pi, a native model, or a known window. For an alias it
-// names the target without a window (the alias's own HostContext is 0 exactly
-// then). The note is advice, not a launch warning: it never reaches
+// larger or smaller than the model's. A model whose window is the server's
+// default (HostContextSource "default", a guess that is declared like any
+// window) gets a second kind of note naming the default and the fix. "" when
+// there is nothing to say: any agent but claude and pi, a native model, or a
+// stated window (source "set", "derived" or "" from an older server). For an
+// alias it names the target without a window, or resting on the default (the
+// alias's own HostContext is 0 exactly for the first; WindowLimiter names the
+// target in both). The note is advice, not a launch warning: it never reaches
 // LaunchCmd.Warn, which `wt smoke` treats as a failure.
 func WindowNote(agent string, models ...config.Model) string {
 	var assumes string
@@ -159,7 +164,18 @@ func WindowNote(agent string, models ...config.Model) string {
 		return ""
 	}
 	for _, m := range models {
-		if m.Native || m.HostContext > 0 {
+		if m.Native {
+			continue
+		}
+		if m.HostContext > 0 {
+			if m.HostContextSource == string(windows.SourceDefault) {
+				// A guess, declared like any window: say so and how to state it.
+				id := m.ID
+				if m.WindowLimiter != "" {
+					id = m.WindowLimiter
+				}
+				return fmt.Sprintf("%s has no stated context window: using the default %d; set it with `wt-model model edit %s --context-window N`", id, m.HostContext, id)
+			}
 			continue
 		}
 		name := m.ID
@@ -192,15 +208,15 @@ func EnvDeclaresWindow(env []string) bool {
 // default slot, nothing in the profile's env), in which case it names the
 // first model of the default slot (both opus and sonnet for opusplan) that
 // has none. A slot with no window while the default has one is ignored, as
-// the declaration ignores it (claudeSlotWindow).
+// the declaration ignores it (claudeSlotWindow). When a window is declared,
+// the first default-source window among the default slot's models and the
+// other slots' is noted instead.
 func SlotWindowNote(sl profiles.SlotLaunch) string {
 	if sl.Agent != "claude" || sl.Context > 0 {
 		return ""
 	}
 	in := profiles.SlotBuildInput{SlotLaunch: sl}
-	if _, ok := claudeSlotWindow(in); ok {
-		return ""
-	}
+	_, declared := claudeSlotWindow(in)
 	if _, set := sl.Env[claudeContextVar]; set {
 		return ""
 	}
@@ -209,5 +225,16 @@ func SlotWindowNote(sl profiles.SlotLaunch) string {
 			return ""
 		}
 	}
-	return WindowNote("claude", claudeActiveModels(in)...)
+	models := claudeActiveModels(in)
+	if declared {
+		// A window is declared, so no model is unknown; only a default one
+		// (the default slot's, or any other slot's that has a window) is
+		// worth a note.
+		for _, slot := range claudeSlots {
+			if m, filled := in.Models[slot]; filled && m.HostContext > 0 {
+				models = append(models, m)
+			}
+		}
+	}
+	return WindowNote("claude", models...)
 }
