@@ -86,6 +86,35 @@ func TestFixtureMatchesTypes(t *testing.T) {
 	}
 }
 
+// TestFixtureIsAtTheCurrentSchema pins that the fixture's ping and catalog
+// say the schema this build speaks and that the catalog and the candidates
+// answer carry the same scores status: a client built from the fixture must
+// not learn a wire the server no longer sends (a retired key is refused by
+// TestFixtureMatchesTypes' strict decode).
+func TestFixtureIsAtTheCurrentSchema(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/contracts/model-api.sample.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Ping       Ping          `json:"ping"`
+		Catalog    Catalog       `json:"catalog"`
+		Candidates CandidateList `json:"candidates"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Ping.Schema != SchemaVersion || doc.Catalog.Schema != SchemaVersion {
+		t.Errorf("fixture schemas = ping %d, catalog %d, want %d", doc.Ping.Schema, doc.Catalog.Schema, SchemaVersion)
+	}
+	if doc.Catalog.Scores.Scorer == "" || doc.Catalog.Scores.GeneratedAt == "" {
+		t.Errorf("fixture catalog scores = %+v, want a scorer and a time", doc.Catalog.Scores)
+	}
+	if doc.Candidates.Scores != doc.Catalog.Scores {
+		t.Errorf("fixture candidates scores = %+v, catalog scores = %+v", doc.Candidates.Scores, doc.Catalog.Scores)
+	}
+}
+
 // TestUsageReportListsAreNeverNull marshals a report built from empty (non-nil)
 // slices and checks every payload list is written as [] and none as null. It
 // matters because the style guide (J-rules) promises clients a list is always

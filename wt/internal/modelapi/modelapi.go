@@ -21,8 +21,9 @@ const (
 	APIMajor = 1
 	// SchemaVersion is the catalog document's schema version. A client refuses
 	// a server older than it (the new fields and endpoints it relies on are
-	// absent there) as well as one newer.
-	SchemaVersion = 2
+	// absent there) as well as one newer. Schema 3 replaced the tier fields
+	// of a row and a candidate with the score_* fields.
+	SchemaVersion = 3
 )
 
 // Ping is the reply to the server's liveness/version probe.
@@ -110,13 +111,7 @@ type Row struct {
 	State       string   `json:"state"`
 	Action      string   `json:"action"`
 	BlockReason string   `json:"block_reason,omitempty"`
-	// Tier, TierCode, Aligned and TierSources are retired: nothing fills
-	// them; part B of the scores flip deletes them.
-	Tier        string   `json:"tier,omitempty"`
-	TierCode    string   `json:"tier_code,omitempty"`
 	Confidence  string   `json:"confidence,omitempty"`
-	Aligned     *float64 `json:"aligned,omitempty"`
-	TierSources int      `json:"tier_sources,omitempty"`
 	// IdentityName and IdentityFamily are the identity catalog's keys for the
 	// row; empty for an unmatched row and for an alias.
 	IdentityName   string `json:"identity_name,omitempty"`
@@ -300,8 +295,6 @@ type Candidate struct {
 	ID       string `json:"id"`
 	Provider string `json:"provider"`
 	Location string `json:"location"`
-	// Tier is retired: nothing fills it; part B of the scores flip deletes it.
-	Tier string `json:"tier,omitempty"`
 	// Label and ScoreDisplay are the scorer's label (MaxScoreLabel runes) and
 	// cell text (MaxScoreDisplay runes); Score stays the raw sort.
 	Label              string   `json:"label,omitempty"`
@@ -319,14 +312,12 @@ type Candidate struct {
 }
 
 // CandidateList is the answer of GET /control/v1/candidates. Scores is always
-// present (empty without a scores file); TiersGenerated is retired (nothing
-// fills it; part B of the scores flip deletes it); StaleSources and
-// Candidates are always present.
+// present (empty without a scores file); StaleSources and Candidates are
+// always present.
 type CandidateList struct {
-	TiersGenerated string      `json:"tiers_generated,omitempty"`
-	Scores         ScoresInfo  `json:"scores"`
-	StaleSources   []string    `json:"stale_sources"`
-	Candidates     []Candidate `json:"candidates"`
+	Scores       ScoresInfo  `json:"scores"`
+	StaleSources []string    `json:"stale_sources"`
+	Candidates   []Candidate `json:"candidates"`
 }
 
 // SpendRow is one model's totals in the window.

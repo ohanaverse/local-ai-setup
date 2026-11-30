@@ -31,7 +31,7 @@ func newSupportTS(t *testing.T, mut func(*Deps)) (*Server, *httptest.Server) {
 
 // TestCandidatesMapsRankAndFreshness pins that the endpoint maps each ranked
 // candidate to the wire type (score only when it exists, the scorer's label
-// and display, flags always a list, the old tier field left empty) and
+// and display, flags always a list) and
 // reports the scores file's status and stale sources, because a client picks
 // a slot model from this list and must see how fresh the scores are.
 func TestCandidatesMapsRankAndFreshness(t *testing.T) {
@@ -60,15 +60,15 @@ func TestCandidatesMapsRankAndFreshness(t *testing.T) {
 	if want := (modelapi.ScoresInfo{Scorer: "modeltiers", GeneratedAt: "2026-11-10T08:00:00Z"}); got.Scores != want {
 		t.Errorf("scores = %+v, want %+v", got.Scores, want)
 	}
-	if !reflect.DeepEqual(got.StaleSources, []string{"lmarena"}) || got.TiersGenerated != "" {
-		t.Errorf("freshness = %q %v", got.TiersGenerated, got.StaleSources)
+	if !reflect.DeepEqual(got.StaleSources, []string{"lmarena"}) {
+		t.Errorf("stale sources = %v", got.StaleSources)
 	}
 	if len(got.Candidates) != 2 {
 		t.Fatalf("candidates = %+v", got.Candidates)
 	}
 	a, c := got.Candidates[0], got.Candidates[1]
 	if a.Score == nil || *a.Score != 82.5 || !a.Rated || !a.OpenWeights || a.Context != 131072 ||
-		a.Label != "standard" || a.ScoreDisplay != "S82" || a.Tier != "" {
+		a.Label != "standard" || a.ScoreDisplay != "S82" {
 		t.Errorf("first = %+v", a)
 	}
 	if c.Score != nil || c.OutputPerMillion == nil || *c.OutputPerMillion != 1.5 || !reflect.DeepEqual(c.Flags, []string{"unrated"}) {

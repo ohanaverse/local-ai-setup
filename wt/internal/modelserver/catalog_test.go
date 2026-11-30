@@ -162,8 +162,8 @@ func TestCatalogContextIsTheRegistryWindowOnly(t *testing.T) {
 		t.Errorf("host row context = %d, want 0 (a context ceiling is not a window)", h.Context)
 	}
 	if h.ScoreDisplay != "S61" || h.ScoreSort == nil || *h.ScoreSort != 61 || h.ScoreLabel != "standard" ||
-		h.Confidence != "high" || !h.ScoreRated || h.Tier != "" {
-		t.Errorf("host row = %+v, want the S61 score fields and no tier", h)
+		h.Confidence != "high" || !h.ScoreRated {
+		t.Errorf("host row = %+v, want the S61 score fields", h)
 	}
 	if h.IdentityName != scorestest.IdentityOf("openrouter", "host") {
 		t.Errorf("host identity = %q", h.IdentityName)
@@ -241,6 +241,27 @@ func fixtureRows(t *testing.T) []map[string]json.RawMessage {
 	return fx.Catalog.Rows
 }
 
+// fixtureScores reads the catalog's scores object of the contract fixture.
+func fixtureScores(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
+	raw, err := os.ReadFile("../../../docs/contracts/model-api.sample.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx struct {
+		Catalog struct {
+			Scores map[string]json.RawMessage `json:"scores"`
+		} `json:"catalog"`
+	}
+	if err := json.Unmarshal(raw, &fx); err != nil {
+		t.Fatal(err)
+	}
+	if len(fx.Catalog.Scores) == 0 {
+		t.Fatal("the fixture catalog has no scores object")
+	}
+	return fx.Catalog.Scores
+}
+
 // TestCatalogJSONMatchesFixture pins the marshalled rows against the contract
 // fixture docs/contracts/model-api.sample.json: the keys the server marshals
 // across a catalog that exercises every optional field (identity keys, score
@@ -255,17 +276,15 @@ func TestCatalogJSONMatchesFixture(t *testing.T) {
 			want[k] = true
 		}
 	}
-	// PART B (fixture task) deletes this block: the fixture still documents the retired keys and not yet the score keys.
-	for _, k := range []string{"tier", "tier_code", "aligned", "tier_sources"} {
-		delete(want, k)
-	}
-	for _, k := range []string{"identity_name", "identity_family", "score_display", "score_sort", "score_label", "score_summary", "score_rated", "score_inherited"} {
-		want[k] = true
-	}
+	// A local scored row with identity (score_inherited), a cloud row the
+	// scorer lists but does not rate (every score key but score_rated), and
+	// an alias over it.
 	scored := scorestest.Scored("S61", 61)
 	scored.Label, scored.Summary = "standard", "score 61 (2 sources)"
+	unrated := scorestest.Scored("9", 9.3)
+	unrated.Rated, unrated.Label, unrated.Summary = false, "unrated", "score 9 (2 sources)"
 	sb := scorestest.ForRows(t,
-		scorestest.Row{Provider: "openrouter", Model: "c", Entry: scored},
+		scorestest.Row{Provider: "openrouter", Model: "c", Entry: unrated},
 		scorestest.Row{Provider: "omlx", Model: "l", Entry: scored},
 	)
 	in := 0.3
@@ -292,10 +311,19 @@ func TestCatalogJSONMatchesFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Rows []map[string]json.RawMessage `json:"rows"`
+		Rows   []map[string]json.RawMessage `json:"rows"`
+		Scores map[string]json.RawMessage   `json:"scores"`
 	}
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
+	}
+	if got.Scores == nil {
+		t.Error("the catalog has no scores object")
+	}
+	for k := range fixtureScores(t) {
+		if _, ok := got.Scores[k]; !ok {
+			t.Errorf("the fixture documents scores key %q the server never marshals", k)
+		}
 	}
 	have := map[string]bool{}
 	for _, row := range got.Rows {
@@ -335,9 +363,75 @@ func TestFixtureRowsAgreeWithServerRules(t *testing.T) {
 		return v
 	}
 	states := map[string]bool{}
-	for _, row := range fixtureRows(t) {
+	rows := fixtureRows(t)
+	byID := map[string]map[string]json.RawMessage{}
+	for _, row := range rows {
+		byID[str(row, "id")] = row
+	}
+	has := func(row map[string]json.RawMessage, k string) bool { _, ok := row[k]; return ok }
+	// scoreOf is a row's score as an alias copies it: the sort (an unscored
+	// row sorts lowest, as -Inf) and the keys an alias row must repeat.
+	scoreOf := func(row map[string]json.RawMessage) float64 {
+		if !has(row, "score_sort") {
+			return math.Inf(-1)
+		}
+		var v float64
+		_ = json.Unmarshal(row["score_sort"], &v)
+		return v
+	}
+	for _, row := range rows {
 		id := str(row, "id")
 		states[str(row, "state")] = true
+		// Score rules (Contract sections 3 and 4).
+		if has(row, "score_sort") && !has(row, "score_display") {
+			t.Errorf("%s: score_sort without score_display", id)
+		}
+		if has(row, "score_rated") && !has(row, "score_display") {
+			t.Errorf("%s: score_rated without score_display", id)
+		}
+		if has(row, "identity_family") && !has(row, "identity_name") {
+			t.Errorf("%s: identity_family without identity_name", id)
+		}
+		if boolean(row, "score_inherited") && (str(row, "location") != "local" || !has(row, "identity_name")) {
+			t.Errorf("%s: score_inherited needs a local row with identity", id)
+		}
+		if str(row, "kind") == modelapi.KindAlias {
+			for _, k := range []string{"identity_name", "identity_family", "score_inherited"} {
+				if has(row, k) {
+					t.Errorf("%s: an alias row carries %q", id, k)
+				}
+			}
+			// The copy rule: the lowest-sort target among the lowest-order ones.
+			var targets []struct {
+				ID    string `json:"id"`
+				Order int    `json:"order"`
+			}
+			if err := json.Unmarshal(row["targets"], &targets); err != nil || len(targets) == 0 {
+				t.Fatalf("%s: targets = %s (%v)", id, row["targets"], err)
+			}
+			lowest := targets[0].Order
+			for _, tg := range targets {
+				lowest = min(lowest, tg.Order)
+			}
+			var pick map[string]json.RawMessage
+			for _, tg := range targets {
+				if tg.Order != lowest {
+					continue
+				}
+				src, ok := byID[tg.ID]
+				if !ok {
+					t.Fatalf("%s: target %s is not a fixture row", id, tg.ID)
+				}
+				if pick == nil || scoreOf(src) < scoreOf(pick) {
+					pick = src
+				}
+			}
+			for _, k := range []string{"score_display", "score_sort", "score_label", "score_summary", "score_rated", "confidence"} {
+				if has(row, k) != has(pick, k) || string(row[k]) != string(pick[k]) {
+					t.Errorf("%s: %s = %s, want the copy of %s's %s", id, k, row[k], str(pick, "id"), pick[k])
+				}
+			}
+		}
 		if want := id; boolean(row, "native") {
 			want = ""
 			if str(row, "gateway_id") != want {
@@ -389,6 +483,9 @@ func TestFixtureRowsAgreeWithServerRules(t *testing.T) {
 	var got modelapi.Ping
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
+	}
+	if fx.Ping.Schema != modelapi.SchemaVersion {
+		t.Errorf("fixture ping schema = %d, want %d", fx.Ping.Schema, modelapi.SchemaVersion)
 	}
 	if got != fx.Ping {
 		t.Errorf("server ping = %+v, fixture ping = %+v", got, fx.Ping)

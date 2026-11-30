@@ -17,7 +17,7 @@ const modelListServerFixture = "../../../docs/contracts/model-list.server.sample
 func floatp(f float64) *float64 { return &f }
 
 // serverListRows are the catalog rows the fixture documents: a running local
-// model with a tier, a priced cloud model, a stopped one, a blocked one and an
+// model with a score, a priced cloud model, a stopped one, a blocked one and an
 // alias over two of them (#596).
 func serverListRows() []modelapi.Row {
 	return []modelapi.Row{
@@ -142,8 +142,7 @@ func runModelListCmd(t *testing.T, a *app, args ...string) (string, string, erro
 // types name. It is the session's catalog view, not the host registry's
 // `model list --json` (that fixture is model-list.sample.json), so a drift
 // here must not touch what modeltiers reads. The rows carry the score fields
-// and the document a "scores" member; the fixture file itself is rewritten
-// by the next task of the scores cutover, so this test is red until then.
+// and the document a "scores" member beside "providers".
 func TestModelListServerMatchesTheFixture(t *testing.T) {
 	a, _ := serverListRig(t)
 	raw, err := os.ReadFile(modelListServerFixture)
@@ -164,18 +163,19 @@ func TestModelListServerMatchesTheFixture(t *testing.T) {
 		t.Errorf("not one two-space-indented document (J1):\n%s", out)
 	}
 	var doc struct {
-		Version   int               `json:"version"`
-		Schema    int               `json:"schema"`
-		Generated string            `json:"generated"`
-		Providers map[string]string `json:"providers"`
-		Rows      []modelapi.Row    `json:"rows"`
+		Version   int                 `json:"version"`
+		Schema    int                 `json:"schema"`
+		Generated string              `json:"generated"`
+		Providers map[string]string   `json:"providers"`
+		Scores    modelapi.ScoresInfo `json:"scores"`
+		Rows      []modelapi.Row      `json:"rows"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
-	if doc.Version != 1 || doc.Schema != modelapi.SchemaVersion || doc.Generated == "" || len(doc.Providers) == 0 || len(doc.Rows) != 6 {
+	if doc.Version != 1 || doc.Schema != modelapi.SchemaVersion || doc.Generated == "" || len(doc.Providers) == 0 || doc.Scores.Scorer == "" || len(doc.Rows) != 6 {
 		t.Errorf("fixture says %+v", doc)
 	}
 	// An empty catalog still has "rows": [] and every row's slices are arrays.

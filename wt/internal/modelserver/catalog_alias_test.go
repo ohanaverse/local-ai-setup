@@ -188,8 +188,8 @@ func TestAliasRowShape(t *testing.T) {
 	if r.ScoreDisplay != "S61" || r.ScoreSort == nil || *r.ScoreSort != 61 || r.ScoreLabel != "standard" || !r.ScoreRated || r.Confidence != "high" {
 		t.Errorf("score = %q %v %q %v %q, want the order-1 target's (S61)", r.ScoreDisplay, r.ScoreSort, r.ScoreLabel, r.ScoreRated, r.Confidence)
 	}
-	if r.IdentityName != "" || r.IdentityFamily != "" || r.ScoreInherited || r.Tier != "" {
-		t.Errorf("identity/inherited/tier = %q %q %v %q, want none on an alias row", r.IdentityName, r.IdentityFamily, r.ScoreInherited, r.Tier)
+	if r.IdentityName != "" || r.IdentityFamily != "" || r.ScoreInherited {
+		t.Errorf("identity/inherited = %q %q %v, want none on an alias row", r.IdentityName, r.IdentityFamily, r.ScoreInherited)
 	}
 	want := []modelapi.AliasTarget{
 		{ID: "openrouter/c", Order: 1, ProviderID: "openrouter", Location: "cloud", State: modelapi.StateStopped, Context: 200000},

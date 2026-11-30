@@ -358,7 +358,7 @@ func wireSlotTiers(pr catalog.Row, byID map[string]modelapi.Row) map[string]stri
 // TIER column or push the mode line's other parts off it.
 func cleanWireRow(r modelapi.Row) modelapi.Row {
 	for _, p := range []*string{&r.ID, &r.GatewayID, &r.Family, &r.ProviderID, &r.ModelName, &r.Location,
-		&r.State, &r.Action, &r.BlockReason, &r.Tier, &r.TierCode, &r.Confidence,
+		&r.State, &r.Action, &r.BlockReason, &r.Confidence,
 		&r.IdentityName, &r.IdentityFamily} {
 		*p = cleanup.Flatten(*p)
 	}
