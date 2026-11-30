@@ -1,6 +1,7 @@
 """The change report: the new document against the existing output file,
-keyed on `identity_name`. Both sides are plain documents, so a file written
-by an older version is compared by whatever fields it has."""
+keyed on `identity_name` (an entry that names none, on its pair). Both sides
+are plain documents, so a file written by an older version is compared by
+whatever fields it has."""
 
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from modeltiers.show import (
     entries,
     model_entries,
     model_name,
+    pair_name,
     table,
     table_lines,
 )
@@ -18,11 +20,22 @@ from modeltiers.show import (
 
 def _states(doc: Document) -> dict[str, tuple[str, str]]:
     """identity name -> (tier, confidence), in file order. An entry that names
-    no identity (a file another scorer wrote) reads as `?`."""
-    return {
-        model_name(entry): (str(entry.get("tier", "?")), str(entry.get("confidence", "?")))
-        for entry in model_entries(doc)
-    }
+    no identity (a file an older, per-row modeltiers wrote) is keyed by its
+    pair and read by the fields it has of its own: its top-level tier and
+    confidence. Every entry therefore reads as added or removed by name --
+    a pair never equals an identity name, so nothing is ever compared tier
+    against tier across the two shapes."""
+    states: dict[str, tuple[str, str]] = {}
+    # `entries` and `model_entries` walk the same `[[models]]` list, index for
+    # index: the raw row carries the pair, the flat entry the written rating.
+    for row, entry in zip(entries(doc, "models"), model_entries(doc), strict=True):
+        name = model_name(entry)
+        if name == "?":
+            name = pair_name(row)
+        tier = entry.get("tier", row.get("tier", "?"))
+        confidence = entry.get("confidence", row.get("confidence", "?"))
+        states[name] = (str(tier), str(confidence))
+    return states
 
 
 def _unmatched(doc: Document) -> int:

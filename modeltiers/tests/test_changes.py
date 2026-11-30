@@ -90,11 +90,14 @@ def test_a_file_from_an_older_version_is_compared_by_the_fields_it_has(
     }
     lines = changes.change_lines(old, document, PATH)
     assert lines[0] == "changes since an undated file:"
-    # Every entry reads as removed or added by name, never tier against tier.
+    # Every entry reads as removed or added by name, never tier against tier:
+    # each old row keeps its own pair and its own tier, one line each.
+    assert "  removed: ollama/glm-5.3:cloud (was standard)" in lines
+    assert "  removed: ollama/minimax-m3:cloud (was ?)" in lines
+    assert not [line for line in lines if line.strip().startswith("removed: ?")]
     assert all(
         line.startswith(("  added: ", "  removed: ", "  unmatched rows: ")) for line in lines[1:-3]
     )
-    assert "  removed: ? (was ?)" in lines  # the old rows name no identity
     for name in ("glm-5.3", "deepseek-v4-pro-0813", "qwen3.8-27b", "medgemma-27b", "minimax-m3"):
         assert any(line.startswith(f"  added: {name} ") for line in lines)
     assert lines[-3:] == [
@@ -103,6 +106,20 @@ def test_a_file_from_an_older_version_is_compared_by_the_fields_it_has(
         "  sources: modelsdev ok (was ?), openrouter ok (was ?), arena ok (was ?), "
         "epoch ok (was ?)",
     ]
+
+    # The same rows as the new side: each is added by its pair with the tier
+    # its own top-level field gives it, and none collapses into one line.
+    swapped = changes.change_lines(document, old, PATH)
+    assert swapped[0] == "changes since 2026-10-12T15:58:00Z:"
+    assert "  added: ollama/glm-5.3:cloud standard" in swapped
+    assert "  added: ollama/minimax-m3:cloud ?" in swapped
+    assert not [line for line in swapped if line.strip().startswith(("added: ?", "removed: ?"))]
+    assert all(
+        line.startswith(("  added: ", "  removed: ", "  unmatched rows: "))
+        for line in swapped[1:-3]
+    )
+    for name in ("glm-5.3", "deepseek-v4-pro-0813", "qwen3.8-27b", "medgemma-27b", "minimax-m3"):
+        assert any(line.startswith(f"  removed: {name} ") for line in swapped)
 
 
 def test_a_shape_broken_file_is_compared_by_what_it_has(document: dict[str, Any]) -> None:

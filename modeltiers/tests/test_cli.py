@@ -360,9 +360,11 @@ def test_a_scores_file_in_another_schema_is_compared_by_what_it_has_and_replaced
     assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
     report = capsys.readouterr().out
     assert "changes since an undated file:\n" in report
-    # The old rows name no identity: they read as removed, every identity as
-    # added, and the old file's rows are counted as 0 unmatched against 1.
-    assert "  removed: ? (was ?)\n" in report
+    # The old rows name no identity: each reads as removed by its own pair
+    # and tier, every identity as added, and the old file's rows are counted
+    # as 0 unmatched against 1.
+    assert "  removed: ollama/glm-5.3:cloud (was deep)\n" in report
+    assert "  removed: ollama/retired:cloud (was ?)\n" in report
     assert "  added: glm-5.3 standard\n" in report
     assert "  unmatched rows: 1 (was 0)\n" in report
     assert without_timestamps(out.read_text()) == without_timestamps(SAMPLE.read_text())
