@@ -75,7 +75,10 @@ const defaultProxyKeyFile = "litellm.key"
 type proxyHomeDoc struct {
 	Litellm *proxyHomeLitellm `toml:"litellm"`
 	Gateway map[string]any    `toml:"gateway,omitempty"`
-	Scoring map[string]any    `toml:"scoring,omitempty"`
+	// Scoring is any, not a map: a top-level `scoring = 3` would otherwise
+	// decode to a nil map with no error, and the misconfiguration could not
+	// be told from an absent table. scoringFromDoc reads it.
+	Scoring any `toml:"scoring,omitempty"`
 }
 
 // proxyHomeLitellm is the home's [litellm] table: the proxy base URL and the
@@ -642,7 +645,10 @@ func ScoringSettings() (ScoringHome, []string, error) {
 
 // ScoringFile is the home's [scoring] file, or "" when it is unset, unusable
 // or the home cannot be read: it never fails, and the caller's default path
-// (scores.Path) takes over.
+// (scores.Path) takes over. It drops ScoringSettings' warnings and error, so
+// a misconfigured [scoring] falls back to the default file with nothing said:
+// a caller that can print (the model server's startup, a command's stderr)
+// uses ScoringSettings and shows them, and ScoringFile is for one that cannot.
 func ScoringFile() string {
 	sh, warns, err := ScoringSettings()
 	if err != nil || len(warns) != 0 {
@@ -656,7 +662,15 @@ func ScoringFile() string {
 // (a relative path stays as written; under launchd it reads as no scores file,
 // the visible failure).
 func scoringFromDoc(doc proxyHomeDoc) (ScoringHome, []string) {
-	v, ok := doc.Scoring[scoringFileKey]
+	if doc.Scoring == nil {
+		return ScoringHome{}, nil
+	}
+	table, isTable := doc.Scoring.(map[string]any)
+	if !isTable {
+		return ScoringHome{}, []string{fmt.Sprintf("[scoring] in %s must be a table, not %s; the default scores file is used",
+			ProxyHomePath(), tomlTypeName(doc.Scoring))}
+	}
+	v, ok := table[scoringFileKey]
 	if !ok {
 		return ScoringHome{}, nil
 	}

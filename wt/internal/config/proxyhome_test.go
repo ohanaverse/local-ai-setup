@@ -79,7 +79,17 @@ func TestProxyHomeFixtureMatchesTheTypes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixture does not decode into proxyHomeDoc: %v", err)
 	}
-	if undecoded := md.Undecoded(); len(undecoded) != 0 {
+	// Scoring is an any (so a non-table value can be told from an absent
+	// one), and the decoder does not mark the keys inside an any as decoded:
+	// they are skipped here, and the [scoring] file key is asserted below.
+	var undecoded []toml.Key
+	for _, k := range md.Undecoded() {
+		if len(k) > 1 && k[0] == "scoring" {
+			continue
+		}
+		undecoded = append(undecoded, k)
+	}
+	if len(undecoded) != 0 {
 		t.Fatalf("fixture has keys the type does not name: %v", undecoded)
 	}
 	if doc.Litellm == nil {
@@ -99,7 +109,8 @@ func TestProxyHomeFixtureMatchesTheTypes(t *testing.T) {
 	// The hand-edited [scoring] table names the scores file; the fixture's
 	// value reads back whole with no warning.
 	const wantScores = "/Users/user_name/.config/local-ai/scores.toml"
-	if v, ok := doc.Scoring["file"]; !ok || v != wantScores {
+	scoringTable, _ := doc.Scoring.(map[string]any)
+	if v, ok := scoringTable["file"]; !ok || v != wantScores {
 		t.Errorf("[scoring] file = %#v (present %t), want %q", v, ok, wantScores)
 	}
 	if sh, warns := scoringFromDoc(doc); sh != (ScoringHome{File: wantScores}) || len(warns) != 0 {
@@ -1634,6 +1645,14 @@ func TestScoringSettings(t *testing.T) {
 		{name: "blank", body: "[scoring]\nfile = \"  \"\n",
 			warn: func(p string) string {
 				return "[scoring] file in " + p + " is empty; the default scores file is used"
+			}},
+		{name: "scoring is not a table", body: "scoring = 3\n[litellm]\nurl = \"http://localhost:4000\"\n",
+			warn: func(p string) string {
+				return "[scoring] in " + p + " must be a table, not an integer; the default scores file is used"
+			}},
+		{name: "scoring is a string path", body: "scoring = \"/x/s.toml\"\n",
+			warn: func(p string) string {
+				return "[scoring] in " + p + " must be a table, not a string; the default scores file is used"
 			}},
 		{name: "syntax error", body: "[scoring]\nfile = \"/SECRETPATH/s.toml\n", wantErr: true},
 	} {
