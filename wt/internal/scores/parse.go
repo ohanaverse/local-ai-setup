@@ -19,6 +19,7 @@ const (
 	problemNoSchema = "scores file has no integer schema (wt reads schema 1)"
 	problemSchema   = "scores file schema %d is not supported (wt reads schema 1)"
 	problemEmpty    = "scores file has no usable entries"
+	problemCatalog  = "scores file was written against identity catalog %q, this one is %q"
 )
 
 const notePrefix = "scores: "
@@ -149,30 +150,76 @@ func Parse(data []byte, cat *identity.Catalog) Result {
 }
 
 // resolve turns what the file says into a Result: the index of entries by
-// identity name (the first of two entries naming one identity wins), the notes
-// capped, Usable set. It copies every slice, so a Result never aliases a
-// rawDoc. Path is left to the loader.
+// canonical identity name, the notes capped, Usable set. With a catalog an
+// entry written under a superseded name is read under the current one and a
+// family that differs from the catalog's is noted. The first of two entries
+// naming one identity wins (with or without a catalog), with one note per
+// repeated name; an identity the catalog lacks stays in the Index and is
+// counted in one note. A catalog_version that differs from the catalog's sets
+// Info.Problem and leaves the file Usable. It copies every slice, so a Result
+// never aliases a rawDoc, which may be resolved again. Path is left to the
+// loader.
 func resolve(raw rawDoc, cat *identity.Catalog) Result {
-	_ = cat // the catalog's rules (duplicates, supersedes, version) come with the join
+	d := raw
+	d.notes = slices.Clone(raw.notes)
 	res := Result{Info: raw.info, Usable: !raw.fatal}
 	res.Info.StaleSources = append([]string{}, raw.info.StaleSources...)
-	if total := len(raw.notes) + raw.extra; total > maxNotes {
-		res.Notes = append(slices.Clone(raw.notes[:maxNotes]), fmt.Sprintf("%s%d more notes not shown", notePrefix, total-maxNotes))
+	if !raw.fatal {
+		res.Index = d.index(cat)
+		// A fatal problem is never replaced by the catalog's.
+		if cat != nil && cat.Version != "" && raw.info.CatalogVersion != "" && raw.info.CatalogVersion != cat.Version {
+			res.Info.Problem = fmt.Sprintf(problemCatalog, raw.info.CatalogVersion, cat.Version)
+		}
+	}
+	if total := len(d.notes) + d.extra; total > maxNotes {
+		res.Notes = append(slices.Clone(d.notes[:maxNotes]), fmt.Sprintf("%s%d more notes not shown", notePrefix, total-maxNotes))
 	} else {
-		res.Notes = slices.Clone(raw.notes)
+		res.Notes = d.notes
 	}
-	if raw.fatal {
-		return res
-	}
-	m := make(map[string]Entry, len(raw.entries))
-	for _, e := range raw.entries {
+	return res
+}
+
+// index builds the Index from the kept entries in file order and notes what
+// the catalog rules find. d is resolve's private copy of the raw document.
+// The "no usable sort" note is made here, after the duplicates are dropped, so
+// a dropped duplicate leaves no note of its own behind.
+func (d *rawDoc) index(cat *identity.Catalog) Index {
+	m := make(map[string]Entry, len(d.entries))
+	repeated := map[string]bool{}
+	unknown := 0
+	for _, re := range d.entries {
+		e := re.Entry
+		var current identity.Entry
+		var known bool
+		if cat != nil {
+			if current, known = cat.ByName(e.IdentityName); known {
+				e.IdentityName = current.Name
+			}
+		}
 		if _, dup := m[e.IdentityName]; dup {
+			if !repeated[e.IdentityName] {
+				repeated[e.IdentityName] = true
+				d.note("entry #%d repeats identity %q; the first entry is used", re.Pos, e.IdentityName)
+			}
 			continue
 		}
-		m[e.IdentityName] = e.Entry
+		switch {
+		case cat == nil:
+		case !known:
+			unknown++
+		case e.IdentityFamily != "" && e.IdentityFamily != current.Family:
+			d.note("identity_family %q for %q differs from the catalog's %q (the entry is still used)",
+				e.IdentityFamily, e.IdentityName, clip(current.Family, maxIdentity))
+		}
+		if e.Scored() && !e.HasSort {
+			d.note("entry #%d has no usable sort; it sorts last", re.Pos)
+		}
+		m[e.IdentityName] = e
 	}
-	res.Index = Index{m: m}
-	return res
+	if unknown > 0 {
+		d.note("%d scored identities are not in the catalog (they are never joined)", unknown)
+	}
+	return Index{m: m}
 }
 
 // parseFile reads the text of a scores file without the catalog: the header
@@ -206,9 +253,6 @@ func parseFile(data []byte) rawDoc {
 		if reason != "" {
 			d.note("entry #%d dropped: %s", pos, reason)
 			continue
-		}
-		if e.Scored() && !e.HasSort {
-			d.note("entry #%d has no usable sort; it sorts last", pos)
 		}
 		d.entries = append(d.entries, rawEntry{Pos: pos, Entry: e})
 	}

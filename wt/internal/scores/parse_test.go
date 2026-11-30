@@ -391,7 +391,7 @@ func TestParseCapsTheNotes(t *testing.T) {
 }
 
 // TestParseFirstDuplicateWins pins that two entries naming one identity keep
-// the first (the catalog rules of the next task add the warning).
+// the first, with no catalog (resolve_test.go pins the warning).
 func TestParseFirstDuplicateWins(t *testing.T) {
 	r := Parse(models("[[models]]\nidentity_name = \"a\"\ndisplay = \"S1\"\nsort = 1\n[[models]]\nidentity_name = \"a\"\ndisplay = \"Q2\"\nsort = 2\n"), nil)
 	if e, _ := r.Index.Lookup("a"); e.Display != "S1" || r.Index.Len() != 1 {
