@@ -169,6 +169,13 @@ func SetAlias(r AliasRequest) (changed bool, err error) {
 	})
 }
 
+// AliasSetWindowFix is the remedy `alias set`'s refusal names for an alias
+// whose stored context_window is malformed: the command's own flag. The
+// Aliases tab has no flag, so it swaps this exact text for its field's name
+// (modeleditor's formSaveError); keeping the text here makes the two move
+// together.
+const AliasSetWindowFix = "pass `--context-window N`"
+
 // stillMalformed is the refusal for an alias that is still malformed after
 // its targets (and window, when the request names one) were rewritten, since
 // the fault sits elsewhere in its table and the rewrite keeps it; nil for a
@@ -186,7 +193,7 @@ func stillMalformed(after config.Alias, r AliasRequest, verb string) error {
 	if r.ContextWindow == nil && strings.Contains(after.Malformed, "context_window must be") {
 		fix := "give the file's alias a context_window N, or run `wt-model alias set " + r.ID + " --target ID --context-window N`"
 		if verb == "set" {
-			fix = "pass `--context-window N`"
+			fix = AliasSetWindowFix
 		}
 		return fmt.Errorf("alias %q has a malformed context_window (%s), which a rewrite of its targets keeps: %s (0 removes the key), or run `wt-model alias rm %s` and %s; nothing was changed",
 			r.ID, after.Malformed, fix, r.ID, again)

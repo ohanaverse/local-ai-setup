@@ -1115,10 +1115,25 @@ text).
 | `q`, `Ctrl+C` | quit; held until a write in flight has reported, so the route sync is not skipped |
 
 **The form** has an Alias field (an add only; `alias/` is supplied when left
-out) and one Targets field, written as `wt-model alias set --target` reads
+out), a Targets field, written as `wt-model alias set --target` reads
 it: `model[:order], model[:order]`, a model id that itself ends in `:<digits>`
-read whole. `Ctrl+S` saves; `Enter` on Targets does too; `Tab` and `Shift+Tab`
-move; `Esc` cancels. The targets are free text checked by the real rules, not
+read whole, and a Window field, the alias's own `context_window` in tokens
+(`wt-model alias set --context-window`). `Ctrl+S` saves; `Enter` on Targets or
+Window does too; `Tab` and `Shift+Tab`
+move; `Esc` cancels. The Window field is pre-filled with the override the alias
+holds (empty when it has none). A whole number from 1 sets it; `0` clears it;
+an empty field keeps the key as it is, except that a pre-filled field you empty
+clears it (the hint under the fields says which applies). Anything else (a
+word, a negative number, above 2147483647) is refused on the form in the
+command's words, `context window must be a whole number of tokens from 1; 0
+clears it`, with nothing written. A value above what the targets can hold
+(their smallest window) is saved and the status line adds the command's note,
+`alias/x: 500,000 is above target m at 131,072; a session may compact too late
+on it` (also shown on the shrink question below); a value below it is saved
+without a word. An alias whose hand-written `context_window` is malformed is
+never `no change`: a save is refused with the registry writer's reason, which
+here says to set the window field (0 removes the key), and naming a window
+repairs it. The targets are free text checked by the real rules, not
 a picker: an unknown model, an alias or a native model as a target, two local
 targets, an order below 1 and a target given twice are each refused on the
 form, with nothing written. A save that changes nothing says `no change`. A
