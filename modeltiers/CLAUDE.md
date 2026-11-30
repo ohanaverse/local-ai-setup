@@ -100,7 +100,7 @@ Both are package data under `src/modeltiers/data/`, loaded with `importlib.resou
 
 ## Output file
 
-`docs/contracts/tiers.sample.toml` is the contract: what `run` writes from the test fixtures and the inventory contract, compared by two tests apart from timestamps. wt's `wt/internal/tiers/contract_test.go` parses it too (model picker TIER column), so a renamed or retyped `[[models]]` key fails wt-ci as well. Regenerate it after a deliberate format change with `MODELTIERS_OUT` and `MODELTIERS_CACHE` at scratch paths; never hand-edit it. Table layout, omitted-when-unknown keys and aligned-score reconstruction: [internals, Output file](docs/internals.md#output-file-format-notes).
+`docs/contracts/tiers.sample.toml` is the contract: what `run` writes from the test fixtures and the inventory contract, compared by two tests apart from timestamps. wt no longer parses it (`internal/tiers` was deleted when wt moved to `scores.toml`), so only modeltiers' own tests hold it. Regenerate it after a deliberate format change with `MODELTIERS_OUT` and `MODELTIERS_CACHE` at scratch paths; never hand-edit it. Table layout, omitted-when-unknown keys and aligned-score reconstruction: [internals, Output file](docs/internals.md#output-file-format-notes).
 
 - Scores are written as the source gave them; `show`, `explain` and the page round to four places for display only.
 - **Contract for readers:** a model absent from the file, or in `[[unmapped]]`, is `unrated`; a file that cannot be parsed is treated as absent. `run` applies the same rule to the existing file for the change report.
