@@ -641,6 +641,44 @@ func TestAliasesTabRefusesToEditARedirect(t *testing.T) {
 	}
 }
 
+// TestAliasesTabMarksADefaultWindow pins the CONTEXT column's provenance
+// marker, the same as `alias list`: a window resting on the default (a target
+// stating none) reads `262144*`, while a derived or an overridden one has no
+// marker. The tab goes through Update (its first read) before View, so the
+// cells are the ones the real screen builds; a column that printed a guess as
+// a stated window would mislead the operator who is about to set one.
+func TestAliasesTabMarksADefaultWindow(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry+`
+[[aliases]]
+id = "alias/guess"
+targets = [{ model = "openrouter/unknown" }]
+
+[[aliases]]
+id = "alias/own"
+targets = [{ model = "openrouter/big" }]
+context_window = 500000
+`)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 100, 24)
+	view := ansi.Strip(m.View())
+	row := func(id string) string {
+		for _, l := range strings.Split(view, "\n") {
+			if strings.Contains(l, id) && strings.Contains(l, "1:") {
+				return l
+			}
+		}
+		return ""
+	}
+	if l := row("alias/guess"); !strings.Contains(l, "262144*") {
+		t.Errorf("a default window is not marked:\n%s", view)
+	}
+	if l := row("alias/own"); !strings.Contains(l, "500000") || strings.Contains(l, "500000*") {
+		t.Errorf("an override must read plain 500000: %q", l)
+	}
+	if l := row("alias/pair"); !strings.Contains(l, "131072") || strings.Contains(l, "131072*") {
+		t.Errorf("a derived window must read plain: %q", l)
+	}
+}
+
 func writeFileT(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

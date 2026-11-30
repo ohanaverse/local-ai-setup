@@ -255,10 +255,7 @@ func (m *model) applyAliases(msg aliasesLoadedMsg) {
 	cells := make([][]string, len(al.views))
 	targets := make([]string, len(al.views))
 	for i, v := range al.views {
-		window, sess, route := "-", "-", "?"
-		if v.Context > 0 {
-			window = strconv.Itoa(v.Context)
-		}
+		window, sess, route := modeladmin.WindowMarked(v.Context, v.ContextSource), "-", "?"
 		switch {
 		case al.sessErr != nil:
 			sess = "?"
