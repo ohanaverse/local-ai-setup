@@ -13,6 +13,10 @@ class InventoryError(ModelTiersError):
     """`wt-model model list --json` could not be run or read."""
 
 
+class CatalogError(ModelTiersError):
+    """`wt-model identity list --json` could not be run or read."""
+
+
 class FetchError(ModelTiersError):
     """A download failed. `retryable` is true for a timeout, a 5xx status or
     an Arena `error` body: the cases that get one more attempt."""
@@ -36,4 +40,5 @@ class SourceUnavailable(ModelTiersError):
 
 
 class OutputFileError(ModelTiersError):
-    """`tiers.toml` is missing or unreadable when `show` or `explain` needs it."""
+    """`scores.toml`, the output file, is missing or unreadable when `show`
+    or `explain` needs it."""

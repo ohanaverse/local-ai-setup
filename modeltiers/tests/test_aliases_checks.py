@@ -1,30 +1,87 @@
 import dataclasses
+import json
 
 import pytest
 
-from modeltiers import aliases, loader, pipeline
-from modeltiers.aliases import Alias
+from modeltiers import aliases, catalog, loader, pipeline
+from modeltiers.aliases import Alias, Aliases
+from modeltiers.catalog import Catalog
 from modeltiers.errors import ConfigError
 
 KEYS = ["zhipuai/glm-5.3", "minimax/MiniMax-M3"]
 
 
+def _catalog(*keys: str) -> Catalog:
+    """A catalog whose identities carry exactly these models.dev keys."""
+    return catalog.parse_catalog(
+        json.dumps(
+            {
+                "schema": 1,
+                "catalog_version": "fixture",
+                "identities": [
+                    {
+                        "identity_name": key.replace("/", "-"),
+                        "identity_family": key.replace("/", "-"),
+                        "vendor": key.partition("/")[0],
+                        "models_dev_key": key,
+                        "supersedes": [],
+                        "checked_on": "2026-11-29",
+                        "evidence": "fixture: built for the bridge check",
+                        "source": "shipped",
+                        "rows": [],
+                    }
+                    for key in keys
+                ],
+            }
+        )
+    )
+
+
+def test_an_alias_key_with_no_catalog_identity_is_an_error() -> None:
+    entries = aliases.build([Alias("zhipuai/glm-5.4", epoch=("GLM 5.4",))], [])
+    with pytest.raises(ConfigError) as caught:
+        aliases.check_bridge(entries, _catalog("zhipuai/glm-5.3"))
+    assert str(caught.value) == (
+        "aliases.toml: [[alias]] #1 (zhipuai/glm-5.4): no identity in the catalog has "
+        "this key; add one with wt-model identity add, or set candidate = true on the "
+        "entry when it is a leaderboard-only key with no inventory model"
+    )
+
+
+def test_a_candidate_alias_needs_no_catalog_identity() -> None:
+    entries = aliases.build(
+        [Alias("zhipuai/glm-5.4", epoch=("GLM 5.4",), candidate=True)],
+        [],
+    )
+    aliases.check_bridge(entries, _catalog("zhipuai/glm-5.3"))
+    # A stale candidate (the catalog gained the key since) is not an error either.
+    aliases.check_bridge(entries, _catalog("zhipuai/glm-5.4"))
+
+
+def test_the_bridge_compares_keys_without_regard_to_case() -> None:
+    entries = aliases.build([Alias("MiniMax/minimax-m3", epoch=("Minimax M3",))], [])
+    aliases.check_bridge(entries, _catalog("minimax/MiniMax-M3"))
+
+
+def test_the_fixture_aliases_pass_the_bridge_against_the_fixture_catalog(
+    fixture_aliases: Aliases, fixture_catalog: Catalog
+) -> None:
+    aliases.check_bridge(fixture_aliases, fixture_catalog)
+
+
 def test_an_alias_to_a_models_dev_key_needs_no_source_id() -> None:
-    entries = aliases.build([Alias("zhipuai/glm-5.3", inventory=(("ollama", "glm:cloud"),))], [])
+    entries = aliases.build([Alias("zhipuai/glm-5.3")], [])
     aliases.check_anchored(entries, KEYS)
 
 
 def test_the_key_is_compared_without_regard_to_case() -> None:
-    entries = aliases.build([Alias("MiniMax/minimax-m3", inventory=(("ollama", "m3"),))], [])
+    entries = aliases.build([Alias("MiniMax/minimax-m3")], [])
     aliases.check_anchored(entries, KEYS)
 
 
 def test_an_unanchored_canonical_is_an_error() -> None:
     entries = aliases.build(
-        [
-            Alias("zhipuai/glm-5.3", inventory=(("ollama", "glm:cloud"),)),
-            Alias("google/gemini-4-argon", inventory=(("openrouter", "google/gemini-4-argon"),)),
-        ],
+        [Alias("zhipuai/glm-5.3"), Alias("google/gemini-4-argon")],
         [],
     )
     with pytest.raises(ConfigError) as caught:

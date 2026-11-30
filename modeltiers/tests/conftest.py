@@ -18,9 +18,11 @@ from fakes import FakeFetcher, Sleeps
 
 from modeltiers import aliases as aliases_mod
 from modeltiers import cards, fetch, loader, output, pipeline
+from modeltiers import catalog as catalog_mod
 from modeltiers import contracts as contracts_mod
 from modeltiers import inventory as inventory_mod
 from modeltiers.aliases import Aliases
+from modeltiers.catalog import Catalog
 from modeltiers.contracts import Contracts
 from modeltiers.loader import Sources, SourceSpecs
 from modeltiers.pipeline import Assignment
@@ -40,14 +42,25 @@ CONTRACTS_DIR = Path(__file__).parents[2] / "docs" / "contracts"
 # before it can reach a run here. Every test that needs the golden inventory
 # reads it through this name.
 INVENTORY = CONTRACTS_DIR / "model-list.sample.json"
-# The output contract: what `run` writes for the golden fixtures.
-SAMPLE = CONTRACTS_DIR / "tiers.sample.toml"
+# The identity catalog fixture: a `wt-model identity list --json` document,
+# aligned with the golden inventory above. Every test `run` list names it with
+# `--catalog`, so no test reaches wt-model for the catalog either.
+CATALOG = FIXTURES / "catalog.json"
+# The output contract (scores contract v1): what `run` writes for the golden
+# fixtures. wt's internal/scores/contract_test.go parses the same file.
+SAMPLE = CONTRACTS_DIR / "scores.sample.toml"
 _STAMPS = re.compile(r'^(generated_at|fetched_at) = "[^"]*"$', re.MULTILINE)
+# The installed package's version, which `run` writes and the sample leaves out.
+# Anchored to the head: only the line right after the `scorer` line, never a
+# same-named key anywhere else in the file.
+_SCORER_VERSION = re.compile(r'^(scorer = "[^"]*"\n)scorer_version = "[^"]*"\n', re.MULTILINE)
 
 
 def without_timestamps(text: str) -> str:
-    """`tiers.toml` text with every timestamp replaced by one placeholder."""
-    return _STAMPS.sub(r'\1 = "<time>"', text)
+    """`scores.toml` text with every timestamp replaced by one placeholder
+    and the `scorer_version` line, which follows the installed package, left
+    out: the two things a run writes that the fixtures do not decide."""
+    return _STAMPS.sub(r'\1 = "<time>"', _SCORER_VERSION.sub(r"\1", text))
 
 
 def scaled_openrouter(body: bytes, factor: float) -> bytes:
@@ -81,14 +94,14 @@ def _hermetic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
-    monkeypatch.setenv("MODELTIERS_OUT", str(tmp_path / "out" / "tiers.toml"))
+    monkeypatch.setenv("MODELTIERS_OUT", str(tmp_path / "out" / "scores.toml"))
     monkeypatch.setenv("MODELTIERS_CACHE", str(tmp_path / "cache"))
 
 
 @pytest.fixture
 def out(tmp_path: Path) -> Path:
     """Where `_hermetic` points MODELTIERS_OUT."""
-    return tmp_path / "out" / "tiers.toml"
+    return tmp_path / "out" / "scores.toml"
 
 
 @pytest.fixture
@@ -182,16 +195,30 @@ def fixture_aliases() -> Aliases:
 
 
 @pytest.fixture
+def fixture_catalog() -> Catalog:
+    """The identity catalog fixture, aligned with the golden inventory."""
+    return catalog_mod.parse_catalog(CATALOG.read_text())
+
+
+@pytest.fixture
 def assignment(
-    inventory: Inventory, sources: Sources, fixture_aliases: Aliases, rule: Contracts
+    inventory: Inventory,
+    sources: Sources,
+    fixture_aliases: Aliases,
+    fixture_catalog: Catalog,
+    rule: Contracts,
 ) -> Assignment:
     """The golden fixtures resolved and assigned: what `run` writes."""
-    identity = pipeline.resolve_all(inventory, sources, fixture_aliases)
+    identity = pipeline.resolve_all(inventory, sources, fixture_aliases, fixture_catalog)
     vendors = cards.load_vendors(FIXTURES / "vendors.toml")
     return pipeline.assign_all(identity, rule, min_shared=ALIGN_MIN, vendors=vendors)
 
 
 @pytest.fixture
-def document(assignment: Assignment, inventory: Inventory, sources: Sources) -> dict[str, Any]:
-    """`tiers.toml` for the golden fixtures, generated at T0, as a dict."""
-    return output.build_document(assignment, inventory, sources, T0)
+def document(
+    assignment: Assignment, inventory: Inventory, sources: Sources, fixture_catalog: Catalog
+) -> dict[str, Any]:
+    """`scores.toml` for the golden fixtures, generated at T0, as a dict."""
+    return output.build_document(
+        assignment, inventory, sources, T0, catalog_version=fixture_catalog.version
+    )

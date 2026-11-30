@@ -1,6 +1,6 @@
 """Model cards: where a click-through from a model's canonical key goes.
 
-The link is worked out by `run` and written to `tiers.toml`, so `show` and
+The link is worked out by `run` and written to `scores.toml`, so `show` and
 the page, which read that file alone, fetch nothing. The first rule that
 answers wins:
 

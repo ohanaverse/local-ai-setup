@@ -6,12 +6,13 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class InventoryRow:
-    """One model wt reported. The join key is (provider_id, model_name)."""
+    """One model wt reported. It joins the catalog by `identity_name`; (`provider_id`, `model_name`) names it in output and lookups."""
 
     provider_id: str
     model_name: str
     location: str  # "cloud" | "local"
     registered: bool
+    identity_name: str = ""  # the catalog identity this row belongs to, when wt names one
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class Inventory:
     registry: str  # the registry path wt read
     providers: Mapping[str, str]  # provider family -> probe status
     native_dropped: int = 0
+    identity_keys: bool = True  # False when no row object carries identity_name
 
 
 @dataclass(frozen=True)

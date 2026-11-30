@@ -15,7 +15,7 @@ None — this is a reference doc, not a procedure.
 | `~/.config/local-ai/registry.toml` | `wt-model` and `wt` (`wt-model model add\|edit\|rm` and the Models tab of `wt-model model`: models; `wt-model model init`: creates it, adds provider rows; `wt-model cloud-sync`: cloud prices and the ollama cloud entries), and you by hand for the few things wt has no command for | `wt` (source of the LiteLLM routes), `llmbench` (read-only) | Canonical providers + models |
 | `~/.config/local-ai/modelman.toml`, `settings.yaml`, `config.yaml`, `families/` | nobody | nothing | Left by modelman; safe to remove ([08-maintenance-and-troubleshooting](08-maintenance-and-troubleshooting.md) §7) |
 | `~/.config/local-ai/benchmarks/latest.toml` | `llmbench` | `llmbench` | Latest-run pointers behind `--latest`; the run directories sit beside it |
-| `~/.config/local-ai/tiers.toml` | `modeltiers` (`modeltiers run`) | `modeltiers show` and `explain`; wt's model picker (TIER column, read only) | Advisory capability tier per model, with the evidence ([12-model-tiers](12-model-tiers.md)) |
+| `~/.config/local-ai/scores.toml` | `modeltiers` (`modeltiers run`) | `modeltiers show` and `explain`; wt host-side (`wt-model serve` and `wt-model model list`, which prints any scores problem; sessions get scores from the model server for the picker's TIER column and `wt profile slots candidates`) | One advisory capability tier per identity, with the evidence ([12-model-tiers](12-model-tiers.md)) |
 | `~/.cache/local-ai/modeltiers/` | `modeltiers` (`modeltiers run`) | `modeltiers run` (fallback, and `--offline`) | Snapshots of the four public sources' downloads; safe to delete |
 | `~/.config/litellm/config.yaml` | `wt-model` (`wt-model litellm ...`, the route syncs of `wt-model model …`/`cloud-sync` and the model server's start/stop jobs), you by hand | LiteLLM proxy | `model_list`, general settings |
 | `~/.config/wt-model/config.toml` | `wt-model`/`wt` (`wt-model litellm set` / `wt litellm set`, and `wt-model setup`, whose local plans set the pair), you by hand for `key_file` and the whole `[gateway]` table | `wt-model serve`, `wt-model litellm status` / `wt litellm status` | The LiteLLM proxy pair's `url` and `key_file` pointer (`[litellm]`; never the key itself); `[gateway]` `subscription_passthrough`, `tls_cert` and `tls_key` (written by hand only, read once when serve starts) |
@@ -64,54 +64,72 @@ source = "discovered"
 tags = []
 ```
 
-### `~/.config/local-ai/tiers.toml`
+### `~/.config/local-ai/scores.toml`
 
-- **Owner:** `modeltiers`. `modeltiers run` replaces the whole file in one step (a temporary file beside it, then a rename); `--dry-run` leaves it alone. Never edit it by hand: the next run overwrites it. What a run decides is changed in the two committed data files, `modeltiers/src/modeltiers/data/aliases.toml` and `contracts.toml` ([12-model-tiers](12-model-tiers.md) steps 4 and 5).
-- **Consumers:** `modeltiers show` and `modeltiers explain`, and wt's model picker, which reads it (same path rule, `MODELTIERS_OUT` first) each time it builds its table and shows each model's tier in its TIER column; `wt profile slots candidates` shows its `context`, but a launch's `CLAUDE_CODE_MAX_CONTEXT_TOKENS` comes from the registry's `context_window` only ([12-model-tiers](12-model-tiers.md#see-tiers-in-the-wt-picker)). wt never writes it, and nothing routes or sorts on it.
-- **Purpose:** one advisory tier (`marathon`, `deep`, `standard`, `quick` or `unrated`) for every model `wt-model model list --json` reports apart from the native agent rows, with the votes and scores behind it, plus the candidates: models a source scores that are not in the inventory. See yours with `uv run --directory modeltiers modeltiers show`.
-- **Contract for readers:** a model absent from the file, or under `[[unmapped]]`, is `unrated`; a file that cannot be parsed is treated as absent. The format is [`docs/contracts/tiers.sample.toml`](../contracts/tiers.sample.toml).
-- **Env override:** `MODELTIERS_OUT` (a file path), else `$XDG_CONFIG_HOME/local-ai/tiers.toml`. It does **not** follow `WT_REGISTRY`: when the registry wt read is not `registry.toml` beside the output file and `MODELTIERS_OUT` is unset, `modeltiers run` refuses and exits 1, so an inventory from a scratch registry cannot replace this file (`run --dry-run` writes nothing, so it warns and goes on).
-- `modeltiers` reads the inventory only through `wt-model model list --json`. It never opens `registry.toml` and never writes it, `config.yaml` or any wt state.
+- **Owner:** `modeltiers`. `modeltiers run` replaces the whole file in one step (a temporary file beside it, then a rename); `--dry-run` leaves it alone. Never edit it by hand: the next run overwrites it. What a run decides is changed in the two committed data files, `modeltiers/src/modeltiers/data/aliases.toml` and `contracts.toml`, and, for which rows join which identity, in the identity catalog ([12-model-tiers](12-model-tiers.md) steps 4 and 5).
+- **Consumers:** `modeltiers show` and `modeltiers explain` (through `MODELTIERS_OUT` or the default path), and wt host-side: `wt-model serve` and `wt-model model list` read `WT_SCORES_FILE` when that is set, else `[scoring] file` in the wt-model home's `config.toml`, else the same default path, and a session gets its scores from the model server — the picker shows each model's tier in its TIER column, and `wt profile slots candidates` reports the scorer and any problem on its first line. A launch's `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and the candidates' `context` come from the registry's `context_window` only ([12-model-tiers](12-model-tiers.md#see-tiers-in-the-wt-picker)). wt never writes it, and nothing routes or sorts on it. A missing or unusable file is explained, not an error: `wt-model model list` prints `scores: <reason>` on stderr, the picker ends its mode line with it, and every model shows `-`.
+- **Purpose:** one entry per identity the inventory reaches with a models.dev key — its tier (`marathon`, `deep`, `standard`, `quick` or `unrated`), the cell the picker shows and the votes and scores behind it — plus the rows that name no catalog identity (`[[unmatched]]`) and the candidates: models a source scores that are not in the inventory. See yours with `uv run --directory modeltiers modeltiers show`.
+- **Contract for readers:** a model absent from the file, or under `[[unmatched]]`, is `unrated`; a file that cannot be parsed is treated as absent. The format is [`docs/contracts/scores.sample.toml`](../contracts/scores.sample.toml).
+- **Env override:** for modeltiers, `MODELTIERS_OUT` (a file path), else `$XDG_CONFIG_HOME/local-ai/scores.toml`; for wt, `WT_SCORES_FILE`, else `[scoring] file`, else that same default — and a custom wt file is not read by modeltiers, so set `MODELTIERS_OUT` to the same path when the two must agree. The modeltiers path does **not** follow `WT_REGISTRY`: when the registry wt read is not `registry.toml` beside the output file and `MODELTIERS_OUT` is unset, `modeltiers run` refuses and exits 1, so an inventory from a scratch registry cannot replace this file (`run --dry-run` writes nothing, so it warns and goes on). `tiers.toml`, the file this replaced, is never read or deleted by anything; remove it by hand when you like.
+- `modeltiers` reads the inventory through `wt-model model list --json` and the identity catalog through `wt-model identity list --json`. It never opens `registry.toml` and never writes it, `config.yaml` or any wt state.
 
-Illustrative example from the test fixtures, not from any machine: the first two lines and the first `[[models]]` entry of [`docs/contracts/tiers.sample.toml`](../contracts/tiers.sample.toml), which `run` regenerates from `modeltiers/tests/fixtures/` and the sample inventory [`docs/contracts/model-list.sample.json`](../contracts/model-list.sample.json) — the test suite only pins it, it never rewrites the file (see `modeltiers/CLAUDE.md` for the regenerate procedure). Your models will differ.
+Illustrative example from the test fixtures, not from any machine: the first five lines and the first `[[models]]` entry (one per identity) of [`docs/contracts/scores.sample.toml`](../contracts/scores.sample.toml), which `run` regenerates from `modeltiers/tests/fixtures/` and the sample inventory [`docs/contracts/model-list.sample.json`](../contracts/model-list.sample.json) — the test suite only pins it, it never rewrites the file (see `modeltiers/CLAUDE.md` for the regenerate procedure). Your models will differ.
 
 ```toml
+schema = 1
+scorer = "modeltiers"
 generated_at = "2026-10-12T15:58:00Z"
+catalog_version = "fixture-1"
 contracts_version = "fixture-1"
 
 [[models]]
-provider_id = "ollama"
-model_name = "glm-5.3:cloud"
-registered = true
-canonical = "zhipuai/glm-5.3"
-resolved_by = "host"
-tier = "standard"
-code = "S"
-confidence = "high"
-basis = "measured"
+identity_name = "glm-5.3"
+identity_family = "glm-5.3"
+display = "S44"
+sort = 44.3
+
+[models.attributes]
 open_weights = true
 tool_call = true
-context = 1048576
-context_basis = "host"
-card_kind = "huggingface"
-card_url = "https://huggingface.co/zai-org/GLM-5.3"
+context_ceiling = 1048576
+
+[models.assessment]
+rated = true
+label = "standard"
+summary = "score 44 (3 sources) · high confidence"
+confidence = "high"
+
+[models.details]
+models_dev_key = "zhipuai/glm-5.3"
+rows = [
+    "ollama/glm-5.3:cloud",
+    "openrouter/z-ai/glm-5.3",
+]
+chosen_row = "ollama/glm-5.3:cloud"
+tier = "standard"
+code = "S"
+basis = "measured"
 aligned_score = 44.3
 aligned_sources = [
     "intelligence_index",
     "arena_agent",
     "eci",
 ]
+context = 1048576
+context_basis = "host"
+card_kind = "huggingface"
+card_url = "https://huggingface.co/zai-org/GLM-5.3"
 notes = []
 
-[models.votes]
+[models.details.votes]
 intelligence_index = "standard"
 arena_agent = "standard"
 eci = "standard"
 
-[models.efforts]
+[models.details.efforts]
 arena_agent = "max"
 
-[models.scores]
+[models.details.scores]
 intelligence_index = 44.8
 coding_index = 74.8
 agentic_index = 53.1
@@ -331,7 +349,7 @@ While the Ollama.app window is running, transient `application.com.electron.olla
 - **`~/.config/agent-wt/config.toml` trap:** the `[[providers]]`/`[[models]]` blocks you see there are stale migration output that `wt` ignores. Only `default_tag`, `[[agents]]`, `[model-server]`, the `[litellm]` table (the read-only fallback pair; the pair itself lives in `~/.config/wt-model/`) and `[launch]` are live; providers/models come from `registry.toml`, which only the host commands (`wt-model model …`, `wt-model cloud-sync`, `wt-model litellm …`, `wt-model served|warm`, `wt-model stop <provider>|--all`, the Models tab) and `wt worktrees`' artifact protection read.
 - **Legacy files are not config:** `~/.config/local-ai/config.yaml` and `~/.config/local-ai/families/*.yaml` are read by nothing (see "Left on disk, read by nothing" above), and `~/.config/agent-wt/models.conf` only by wt's first-run migration. Fix models in the new files, don't resurrect the old ones.
 - **Secrets on disk:** OpenRouter `api_key` values in `~/.config/litellm/config.yaml`; `OPENROUTER_API_KEY`, `LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY`, `UI_PASSWORD`, `DATABASE_URL` (the latter may embed the local Postgres password) in the litellm LaunchAgent plist; the LiteLLM API key in modelman's leftover `~/.config/local-ai/modelman.toml` ([08-maintenance-and-troubleshooting](08-maintenance-and-troubleshooting.md), "Files modelman left behind"), and the proxy's own api key in `~/.config/wt-model/litellm.key`. Redact before pasting any of them into issues, docs, or chats.
-- **Files appear on first run of their owner:** `themes.toml` only after the first `wt config theme set <name>`, `last-picked.state` / `usage.jsonl` after the first `wt` launch, `~/.config/local-ai/benchmarks/` after `llmbench run`, `tiers.toml` and `~/.cache/local-ai/modeltiers/` after `modeltiers run`. Don't create them by hand.
+- **Files appear on first run of their owner:** `themes.toml` only after the first `wt config theme set <name>`, `last-picked.state` / `usage.jsonl` after the first `wt` launch, `~/.config/local-ai/benchmarks/` after `llmbench run`, `scores.toml` and `~/.cache/local-ai/modeltiers/` after `modeltiers run`. Don't create them by hand.
 - Stray siblings are uninteresting: `config.toml.bak`, `*.plist.qwen3.8.bak`, `config.yaml.qwen3.8.bak` are manual backups; `usage.jsonl.lock`, `survey.jsonl.lock`, `config.toml.lock` and `slot-profiles.toml.lock` are wt's lock files, and `identity.toml.lock` in `~/.config/wt-model/` is the lock `wt-model identity add` takes on the overlay. An existing install may also still hold `refcount.jsonl` and `refcount.jsonl.lock` beside them (the in-use counting behind the old stop picker, replaced by the model server's client sessions); nothing reads or writes them any more and wt never deletes them — remove them by hand when you are ready.
 
 ## Going deeper
@@ -342,4 +360,4 @@ While the Ollama.app window is running, transient `application.com.electron.olla
 - Registry data model (wt consumer side): `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-14-model-registry-data-model-design.md`
 - oMLX backend reference: `~/github/ohanaverse/local-ai-setup/docs/reference/oMLX Download and Run.md`
 - Provider artifacts + llama.cpp re-enable procedure: `~/github/ohanaverse/local-ai-setup/docs/reference/provider-artifacts.md`
-- Model tiers (`tiers.toml`, its two data files): [12-model-tiers](12-model-tiers.md)
+- Scores file (`scores.toml`), the two data files and the identity catalog behind it: [12-model-tiers](12-model-tiers.md)

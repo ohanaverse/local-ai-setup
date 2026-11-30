@@ -310,7 +310,7 @@
     empty.hidden = rows.length > 0;
     empty.textContent = data.rows.length
       ? "No row matches these filters."
-      : "tiers.toml lists no model. Run `modeltiers run` to fill it.";
+      : "scores.toml lists no model. Run `modeltiers run` to fill it.";
     document.getElementById("count").textContent =
       rows.length + " of " + data.rows.length + " rows";
     for (const th of document.getElementById("head").children) {

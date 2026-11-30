@@ -1,13 +1,17 @@
 """Identity: inventory rows and source records to canonical keys.
 
-Three steps, the first that answers wins: an alias, the host's own row in
-models.dev, then normalization (the token function matching exactly one key).
+An inventory row joins the identity catalog through the `identity_name` wt
+gives it, and takes the models.dev key its catalog entry names. A source
+record takes three steps, the first that answers wins: an alias, the host's
+own row in models.dev, then normalization (the token function matching
+exactly one key).
 """
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from modeltiers.aliases import Aliases
+from modeltiers.catalog import Catalog, CatalogIdentity
 from modeltiers.records import InventoryRow, ModelsDev, ModelsDevRow, ScoreRecord
 from modeltiers.tokens import is_floating, tokens
 
@@ -16,7 +20,33 @@ HOST = "host"
 NORMALIZED = "normalized"
 MEASURED = "measured"
 INHERITED = "inherited"
-HOST_NOTE = "host row has no canonical id; matched by name"
+
+# The three states of an inventory row (RowIdentity.state).
+KEYED = "keyed"  # its catalog identity names a models.dev key
+KEYLESS = "keyless"  # its catalog identity names none
+UNMATCHED = "unmatched"  # it names no identity, or one the catalog lacks
+
+# The most characters of a value from wt's documents that a note or a warning
+# repeats; `shown` cuts a longer one.
+SHOWN_MAX = 64
+
+
+def printable(value: str) -> str:
+    """A line from wt's documents that is printed whole: every character that
+    does not print (a control character, an escape) replaced with `?`, the
+    length left alone."""
+    return "".join(char if char.isprintable() else "?" for char in value)
+
+
+def shown(value: str) -> str:
+    """A value from wt's documents as a note or a warning repeats it: every
+    character that does not print replaced with `?`, and at most SHOWN_MAX
+    characters, a longer value cut and ended with `...`."""
+    clean = printable(value)
+    if len(clean) <= SHOWN_MAX:
+        return clean
+    return clean[: SHOWN_MAX - 3] + "..."
+
 
 # inventory provider_id or source name -> (models.dev provider, suffixes the
 # host adds to a model id; models.dev lists some ids with one and most without)
@@ -105,22 +135,21 @@ def host_row(index: Index, host: str, model_id: str) -> ModelsDevRow | None:
 
 @dataclass(frozen=True)
 class RowIdentity:
-    """How one inventory row resolved. Exactly one of three states: resolved
-    (`canonical` and `resolved_by` set), ignored (`ignore_reason` set), or
-    unmapped (neither). Building any other combination is a ValueError."""
+    """How one inventory row joined the catalog. Its `state` is KEYED
+    (`entry` and `canonical` set), KEYLESS (`entry` set, its identity has no
+    models.dev key) or UNMATCHED (no `entry`). A `canonical` without an
+    `entry` is a ValueError."""
 
     row: InventoryRow
-    canonical: str | None = None  # in the stored spelling
-    resolved_by: str | None = None  # ALIAS | HOST | NORMALIZED
-    ignore_reason: str | None = None
-    host_row: ModelsDevRow | None = None  # a cloud row's models.dev host row, canonical or not
+    entry: CatalogIdentity | None = None
+    canonical: str | None = None  # the entry's key in the stored spelling
+    # A keyed cloud row's own models.dev host row, canonical or not.
+    host_row: ModelsDevRow | None = None
     notes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if (self.canonical is None) != (self.resolved_by is None):
-            raise ValueError("RowIdentity: canonical and resolved_by are set together")
-        if self.canonical is not None and self.ignore_reason is not None:
-            raise ValueError("RowIdentity: an ignored row has no canonical")
+        if self.canonical is not None and self.entry is None:
+            raise ValueError("RowIdentity: a canonical key needs a catalog entry")
 
     @property
     def basis(self) -> str:
@@ -129,41 +158,32 @@ class RowIdentity:
         return INHERITED if self.row.location == "local" else MEASURED
 
     @property
-    def unmapped(self) -> bool:
-        return self.canonical is None and self.ignore_reason is None
+    def state(self) -> str:
+        if self.entry is None:
+            return UNMATCHED
+        return KEYLESS if self.canonical is None else KEYED
 
 
 def _stored(index: Index, key: str) -> str:
     return index.spelling(key) or key
 
 
-def resolve_row(row: InventoryRow, index: Index, aliases: Aliases) -> RowIdentity:
-    """Resolve one inventory row: ignore, alias, host row, normalization."""
-    pair = (row.provider_id, row.model_name)
-    if pair in aliases.inventory_ignore:
-        return RowIdentity(row=row, ignore_reason=aliases.inventory_ignore[pair])
+def join_row(row: InventoryRow, catalog: Catalog, index: Index) -> RowIdentity:
+    """Join one inventory row to its catalog identity by `identity_name`. A
+    row with no name (an inventory saved before wt wrote one) is unmatched; so
+    is one naming an identity the catalog lacks, with a note saying so. The
+    key is stored in models.dev's spelling, else the catalog's. A keyed cloud
+    row keeps its host's own models.dev row, whose context the gate reads."""
+    name = row.identity_name
+    if name == "":
+        return RowIdentity(row=row)
+    entry = catalog.by_name.get(name)
+    if entry is None:
+        return RowIdentity(row=row, notes=(f"catalog has no identity '{shown(name)}'",))
+    if entry.key is None:
+        return RowIdentity(row=row, entry=entry)
     host = host_row(index, row.provider_id, row.model_name) if row.location == "cloud" else None
-    if pair in aliases.inventory_alias:
-        return RowIdentity(
-            row=row,
-            canonical=_stored(index, aliases.inventory_alias[pair]),
-            resolved_by=ALIAS,
-            host_row=host,
-        )
-    if host is not None and host.canonical is not None:
-        return RowIdentity(
-            row=row, canonical=_stored(index, host.canonical), resolved_by=HOST, host_row=host
-        )
-    key = index.normalized(row.model_name)
-    if key is None:
-        return RowIdentity(row=row, host_row=host)
-    return RowIdentity(
-        row=row,
-        canonical=key,
-        resolved_by=NORMALIZED,
-        host_row=host,
-        notes=(HOST_NOTE,) if host is not None else (),
-    )
+    return RowIdentity(row=row, entry=entry, canonical=_stored(index, entry.key), host_row=host)
 
 
 @dataclass(frozen=True)

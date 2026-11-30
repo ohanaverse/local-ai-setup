@@ -1,8 +1,11 @@
+from dataclasses import replace
+
 import pytest
 
 from modeltiers import aliases as aliases_mod
 from modeltiers import identity
-from modeltiers.aliases import Alias, Aliases, Ignore
+from modeltiers.aliases import Alias, Aliases
+from modeltiers.catalog import Catalog, CatalogIdentity, CatalogRow
 from modeltiers.identity import RowIdentity
 from modeltiers.records import InventoryRow, ModelsDev, ModelsDevRow
 
@@ -33,9 +36,6 @@ MODELSDEV = ModelsDev(
         _md("vendor-a", "twin-1", "vendor-a/twin-1"),
         _md("vendor-b", "twin-1", "vendor-b/twin-1"),
     )
-)
-DEEPSEEK_ALIAS = Alias(
-    "deepseek/deepseek-v4-pro-0813", inventory=(("ollama", "deepseek-v4-pro:cloud"),)
 )
 NO_ALIASES = Aliases()
 INDEX = identity.build_index(MODELSDEV, NO_ALIASES)
@@ -142,10 +142,8 @@ def test_a_host_id_models_dev_lists_with_its_suffix_is_found_as_written() -> Non
         ),
         NO_ALIASES,
     )
-    only = identity.resolve_row(
-        _cloud("openrouter", "nvidia/nemotron-3-nano-omni:free"), index, NO_ALIASES
-    )
-    assert (only.canonical, only.resolved_by) == ("nvidia/nemotron-3-nano-omni", "host")
+    only = identity.host_row(index, "openrouter", "nvidia/nemotron-3-nano-omni:free")
+    assert only is not None and only.canonical == "nvidia/nemotron-3-nano-omni"
     free = identity.host_row(index, "openrouter", "thinkingmachines/inkling:free")
     base = identity.host_row(index, "openrouter", "thinkingmachines/inkling")
     batch = identity.host_row(index, "openrouter", "thinkingmachines/inkling:batch")
@@ -154,141 +152,117 @@ def test_a_host_id_models_dev_lists_with_its_suffix_is_found_as_written() -> Non
     assert batch is base  # no row of its own: the suffix is removed
 
 
-# --- inventory rows ----------------------------------------------------------
+# --- inventory rows: the catalog join ----------------------------------------
 
 
-def test_a_cloud_row_resolves_through_its_host_row() -> None:
+def _entry(name: str, key: str, *rows: tuple[str, str]) -> CatalogIdentity:
+    return CatalogIdentity(
+        identity_name=name,
+        identity_family=name,
+        vendor="",
+        models_dev_key=key,
+        supersedes=(),
+        checked_on="2026-11-29",
+        evidence="fixture",
+        source="shipped",
+        rows=tuple(CatalogRow(provider_id, model_name, "") for provider_id, model_name in rows),
+    )
+
+
+GLM = _entry(
+    "glm-5.3", "ZHIPUAI/glm-5.3", ("ollama", "glm-5.3:cloud"), ("openrouter", "z-ai/glm-5.3")
+)
+QWEN = _entry("qwen3.8-27b", "alibaba/qwen3.8-27b", ("ollama", "qwen3.8:27b-mlx"))
+MEDGEMMA = _entry("medgemma-27b", "google/MedGemma-27b", ("ollama", "medgemma:27b"))
+NOMIC = _entry("nomic-embed-text", "", ("ollama", "nomic-embed-text:latest"))
+CATALOG = Catalog(version="test", identities=(GLM, QWEN, MEDGEMMA, NOMIC), notes=())
+
+
+def _named(row: InventoryRow, name: str) -> InventoryRow:
+    return replace(row, identity_name=name)
+
+
+def test_a_row_joins_through_its_identity_name_to_the_stored_key_spelling() -> None:
+    row = _named(_cloud("openrouter", "z-ai/glm-5.3"), "glm-5.3")
+    joined = identity.join_row(row, CATALOG, INDEX)
+    assert joined.entry is GLM
+    assert joined.canonical == "zhipuai/glm-5.3"
+    assert joined.state == identity.KEYED
+    assert joined.notes == ()
+
+
+def test_a_cloud_row_keeps_its_host_row() -> None:
+    row = _named(_cloud("ollama", "glm-5.3:cloud"), "glm-5.3")
+    joined = identity.join_row(row, CATALOG, INDEX)
+    assert joined == RowIdentity(row=row, entry=GLM, canonical="zhipuai/glm-5.3", host_row=GLM_HOST)
+    assert joined.basis == "measured"
+    # A host row with no canonical id is still the row's host row: it carries
+    # the context the host serves.
+    deepseek = _named(_cloud("ollama", "deepseek-v4-pro:cloud"), "glm-5.3")
+    assert identity.join_row(deepseek, CATALOG, INDEX).host_row is DEEPSEEK_HOST
+
+
+def test_a_local_row_has_no_host_row_and_is_inherited() -> None:
+    # `glm-5.3` is an ollama-cloud id; a local tag of that name is never served there.
+    local = identity.join_row(_named(_local("ollama", "glm-5.3"), "glm-5.3"), CATALOG, INDEX)
+    assert (local.canonical, local.host_row) == ("zhipuai/glm-5.3", None)
+    assert local.basis == "inherited"
+    row = _named(_local("ollama", "qwen3.8:27b-mlx"), "qwen3.8-27b")
+    assert identity.join_row(row, CATALOG, INDEX) == RowIdentity(
+        row=row, entry=QWEN, canonical="alibaba/qwen3.8-27b"
+    )
+
+
+def test_a_keyless_identity_is_matched_with_no_canonical() -> None:
+    row = _named(_local("ollama", "nomic-embed-text:latest"), "nomic-embed-text")
+    joined = identity.join_row(row, CATALOG, INDEX)
+    assert joined == RowIdentity(row=row, entry=NOMIC)
+    assert joined.state == identity.KEYLESS
+    # A key-less cloud row looks up no host row: nothing reads one.
+    cloud = _named(_cloud("ollama", "glm-5.3:cloud"), "nomic-embed-text")
+    assert identity.join_row(cloud, CATALOG, INDEX).host_row is None
+
+
+def test_an_empty_identity_name_is_unmatched() -> None:
+    # An inventory saved before wt wrote identity_name has it empty on every row.
     row = _cloud("ollama", "glm-5.3:cloud")
-    assert identity.resolve_row(row, INDEX, NO_ALIASES) == RowIdentity(
-        row=row, canonical="zhipuai/glm-5.3", resolved_by="host", host_row=GLM_HOST
-    )
+    joined = identity.join_row(row, CATALOG, INDEX)
+    assert joined == RowIdentity(row=row)
+    assert joined.state == identity.UNMATCHED
 
 
-def test_the_stored_key_is_models_dev_spelling_whatever_answered() -> None:
-    by_host = identity.resolve_row(_cloud("openrouter", "minimax/minimax-m3"), INDEX, NO_ALIASES)
-    assert (by_host.canonical, by_host.resolved_by) == ("minimax/MiniMax-M3", "host")
-    by_name = identity.resolve_row(_cloud("ollama", "minimax-m3:cloud"), INDEX, NO_ALIASES)
-    assert (by_name.canonical, by_name.resolved_by) == ("minimax/MiniMax-M3", "normalized")
-    lower = aliases_mod.build([Alias("minimax/minimax-m3", inventory=(("omlx", "M3-4bit"),))], [])
-    by_alias = identity.resolve_row(_local("omlx", "M3-4bit"), INDEX, lower)
-    assert (by_alias.canonical, by_alias.resolved_by) == ("minimax/MiniMax-M3", "alias")
+def test_an_identity_name_the_catalog_lacks_is_unmatched_with_a_note() -> None:
+    row = _named(_local("ollama", "gemma4:31b-mlx"), "gemma4-31b")
+    joined = identity.join_row(row, CATALOG, INDEX)
+    assert joined.state == identity.UNMATCHED
+    assert (joined.entry, joined.canonical, joined.host_row) == (None, None, None)
+    assert joined.notes == ("catalog has no identity 'gemma4-31b'",)
+    # The name comes from wt: a long one is cut short in the note.
+    long = identity.join_row(_named(row, "x" * 200), CATALOG, INDEX)
+    assert long.notes == (f"catalog has no identity '{'x' * (identity.SHOWN_MAX - 3)}...'",)
 
 
-def test_deepseek_cloud_reaches_the_april_key_without_its_alias() -> None:
-    # models.dev's ollama-cloud row for the bare tag has no canonical id, so
-    # the host step does not answer and the name matches the April key.
-    row = _cloud("ollama", "deepseek-v4-pro:cloud")
-    assert identity.resolve_row(row, INDEX, NO_ALIASES) == RowIdentity(
-        row=row,
-        canonical="deepseek/deepseek-v4-pro",
-        resolved_by="normalized",
-        host_row=DEEPSEEK_HOST,
-        notes=("host row has no canonical id; matched by name",),
-    )
+def test_a_key_models_dev_lacks_keeps_the_catalogs_spelling() -> None:
+    row = _named(_local("ollama", "medgemma:27b"), "medgemma-27b")
+    joined = identity.join_row(row, CATALOG, INDEX)
+    assert joined.canonical == "google/MedGemma-27b"
+    assert joined.state == identity.KEYED
+    assert INDEX.spelling("google/medgemma-27b") is None
 
 
-def test_deepseek_cloud_reaches_the_0813_key_through_its_alias() -> None:
-    row = _cloud("ollama", "deepseek-v4-pro:cloud")
-    resolved = identity.resolve_row(row, INDEX, aliases_mod.build([DEEPSEEK_ALIAS], []))
-    assert resolved == RowIdentity(
-        row=row,
-        canonical="deepseek/deepseek-v4-pro-0813",
-        resolved_by="alias",
-        # The host row is still found: it carries the context the host serves.
-        host_row=DEEPSEEK_HOST,
-    )
-    assert resolved.basis == "measured"
-
-
-def test_an_alias_wins_over_a_host_row_that_has_a_canonical_id() -> None:
-    pinned = aliases_mod.build(
-        [Alias("deepseek/deepseek-v4-pro", inventory=(("ollama", "glm-5.3:cloud"),))], []
-    )
-    resolved = identity.resolve_row(_cloud("ollama", "glm-5.3:cloud"), INDEX, pinned)
-    assert (resolved.canonical, resolved.resolved_by) == ("deepseek/deepseek-v4-pro", "alias")
-
-
-def test_a_local_build_resolves_by_name_and_is_inherited() -> None:
-    row = _local("ollama", "qwen3.8:27b-mlx")
-    resolved = identity.resolve_row(row, INDEX, NO_ALIASES)
-    assert resolved == RowIdentity(
-        row=row, canonical="alibaba/qwen3.8-27b", resolved_by="normalized"
-    )
-    assert resolved.basis == "inherited"
-    assert resolved.notes == ()
-    for name in ("mlx-community/Qwen3.8-27B-4bit", "Qwen3.8-27B-nvfp4"):
-        assert identity.resolve_row(_local("omlx", name), INDEX, NO_ALIASES).canonical == (
-            "alibaba/qwen3.8-27b"
-        )
-
-
-def test_a_local_ollama_row_never_takes_the_cloud_host_row() -> None:
-    # `glm-5.3` is an ollama-cloud id; a local tag of that name is another
-    # thing, so it resolves by name and has no host row.
-    resolved = identity.resolve_row(_local("ollama", "glm-5.3"), INDEX, NO_ALIASES)
-    assert (resolved.resolved_by, resolved.host_row) == ("normalized", None)
-
-
-def test_an_ambiguous_name_stays_unmapped() -> None:
-    resolved = identity.resolve_row(_local("ollama", "twin:1"), INDEX, NO_ALIASES)
-    assert resolved == RowIdentity(row=_local("ollama", "twin:1"))
-    assert resolved.unmapped
-
-
-def test_a_name_no_key_matches_stays_unmapped() -> None:
-    assert identity.resolve_row(_local("ollama", "medgemma:27b"), INDEX, NO_ALIASES).unmapped
-    # A size the key does not have is another model.
-    assert identity.resolve_row(_local("ollama", "qwen3.8:9b"), INDEX, NO_ALIASES).unmapped
-
-
-def test_a_host_row_without_a_canonical_id_falls_through_to_the_name() -> None:
-    resolved = identity.resolve_row(_cloud("ollama", "gpt-oss:120b-cloud"), INDEX, NO_ALIASES)
-    assert resolved.canonical == "openai/gpt-oss-120b"
-    assert resolved.resolved_by == "normalized"
-    assert resolved.notes == (identity.HOST_NOTE,)
-
-
-def test_an_unmapped_cloud_row_keeps_its_host_row() -> None:
-    resolved = identity.resolve_row(
-        _cloud("openrouter", "nex-agi/nex-n2.5-pro:free"), INDEX, NO_ALIASES
-    )
-    assert resolved.unmapped
-    assert resolved.host_row is not None
-    assert resolved.host_row.model_id == "nex-agi/nex-n2.5-pro"
-    assert resolved.notes == ()
-
-
-def test_an_ignored_row_is_neither_resolved_nor_unmapped() -> None:
-    row = _local("ollama", "nomic-embed-text:latest")
-    ignoring = aliases_mod.build(
-        [], [Ignore("embedding model", inventory=(row.provider_id, row.model_name))]
-    )
-    resolved = identity.resolve_row(row, INDEX, ignoring)
-    assert resolved == RowIdentity(row=row, ignore_reason="embedding model")
-    assert not resolved.unmapped
-
-
-def test_an_ignore_wins_over_a_name_that_would_resolve() -> None:
-    row = _local("ollama", "qwen3.8:27b-mlx")
-    ignoring = aliases_mod.build(
-        [], [Ignore("not for coding", inventory=(row.provider_id, row.model_name))]
-    )
-    assert identity.resolve_row(row, INDEX, ignoring).canonical is None
+def test_a_row_identity_with_a_canonical_and_no_entry_cannot_be_built() -> None:
+    with pytest.raises(ValueError, match="a canonical key needs a catalog entry"):
+        RowIdentity(row=_local("ollama", "m"), canonical="zhipuai/glm-5.3")
 
 
 @pytest.mark.parametrize(
-    ("fields", "message"),
+    ("value", "expected"),
     [
-        ({"canonical": "zhipuai/glm-5.3"}, "canonical and resolved_by are set together"),
-        ({"resolved_by": "alias"}, "canonical and resolved_by are set together"),
-        (
-            {"canonical": "zhipuai/glm-5.3", "resolved_by": "alias", "ignore_reason": "r"},
-            "an ignored row has no canonical",
-        ),
+        ("glm-5.3", "glm-5.3"),
+        ("a\tb\x1bc", "a?b?c"),
+        ("y" * 64, "y" * 64),
+        ("y" * 65, "y" * 61 + "..."),
     ],
 )
-def test_a_row_identity_in_no_one_state_cannot_be_built(
-    fields: dict[str, str], message: str
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        RowIdentity(row=_local("ollama", "m"), **fields)
+def test_shown_cuts_long_values_and_replaces_control_characters(value: str, expected: str) -> None:
+    assert identity.shown(value) == expected

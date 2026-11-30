@@ -27,7 +27,9 @@ SIGNALS = tuple(SIGNAL_SOURCE)
 # and this suffix, in an entry's `scores` and as a `ladder` choice.
 CI_LOWER = "_ci_lower"
 SOURCES = ("modelsdev", "openrouter", "arena", "epoch")
-STAMP = "%Y-%m-%dT%H:%M:%SZ"  # timestamps as written to tiers.toml and as printed
+# Timestamps as written to scores.toml (`generated_at`, `fetched_at`) and as
+# printed: RFC 3339 in UTC with a `Z`, the form the scores contract requires.
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 _TOP_KEYS = frozenset({"version", "tiers", "signals", "sources", "sentinels"})
 _TIER_KEYS = frozenset({"code", "context_min"})

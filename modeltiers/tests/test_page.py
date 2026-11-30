@@ -34,19 +34,17 @@ def _page_sort_names(text: str) -> set[str]:
     return names
 
 
-def test_a_row_per_model_unmapped_row_and_candidate_in_file_order(
+def test_a_row_per_model_unmatched_row_and_candidate_in_file_order(
     document: dict[str, Any],
 ) -> None:
     rows = page.page_rows(document)
     assert [(row["kind"], row["name"], row["tier"]) for row in rows] == [
-        ("model", "ollama/glm-5.3:cloud", "standard"),
-        ("model", "ollama/deepseek-v4-pro:cloud", "standard"),
-        ("model", "openrouter/z-ai/glm-5.3", "standard"),
-        ("model", "ollama/qwen3.8:27b-mlx", "standard"),
-        ("model", "ollama/minimax-m3:cloud", "quick"),
-        ("model", "ollama/nomic-embed-text:latest", "unrated"),
+        ("model", "glm-5.3", "standard"),
+        ("model", "deepseek-v4-pro-0813", "standard"),
+        ("model", "qwen3.8-27b", "standard"),
+        ("model", "medgemma-27b", "unrated"),
+        ("model", "minimax-m3", "quick"),
         ("model", "ollama/gemma4:31b-mlx", "unrated"),
-        ("model", "ollama/medgemma:27b", "unrated"),
         ("candidate", "anthropic/claude-opus-5-5", "marathon"),
         ("candidate", "anthropic/claude-fable-5", "deep"),
     ]
@@ -56,9 +54,9 @@ def test_a_row_has_every_column_with_none_for_what_the_file_does_not_give(
     document: dict[str, Any],
 ) -> None:
     rows = {row["name"]: row for row in page.page_rows(document)}
-    assert rows["ollama/glm-5.3:cloud"] == {
+    assert rows["glm-5.3"] == {
         "kind": "model",
-        "name": "ollama/glm-5.3:cloud",
+        "name": "glm-5.3",
         "canonical": "zhipuai/glm-5.3",
         "tier": "standard",
         "confidence": "high",
@@ -75,14 +73,14 @@ def test_a_row_has_every_column_with_none_for_what_the_file_does_not_give(
         "aligned_score": 44.3,
         "aligned_sources": 3,
     }
-    # An ignored row: no key, no flag, no score.
-    assert rows["ollama/nomic-embed-text:latest"] == {
+    # A key models.dev lacks and nothing scored: no flag, no link, no score.
+    assert rows["medgemma-27b"] == {
         "kind": "model",
-        "name": "ollama/nomic-embed-text:latest",
-        "canonical": None,
+        "name": "medgemma-27b",
+        "canonical": "google/medgemma-27b",
         "tier": "unrated",
         "confidence": "none",
-        "reason": "not_applicable",
+        "reason": "no_votes",
         "open_weights": None,
         "context": None,
         "card_kind": None,
@@ -95,10 +93,10 @@ def test_a_row_has_every_column_with_none_for_what_the_file_does_not_give(
         "aligned_score": None,
         "aligned_sources": None,
     }
-    # An unmapped row is unrated, and says why.
-    unmapped = rows["ollama/medgemma:27b"]
-    assert (unmapped["tier"], unmapped["reason"]) == ("unrated", "unmapped")
-    assert unmapped["confidence"] is None
+    # An unmatched row is unrated, and says why; it is named by its pair.
+    unmatched = rows["ollama/gemma4:31b-mlx"]
+    assert (unmatched["tier"], unmatched["reason"]) == ("unrated", "unmatched")
+    assert unmatched["confidence"] is None
     # A candidate is named by its key.
     opus = rows["anthropic/claude-opus-5-5"]
     assert (opus["canonical"], opus["open_weights"], opus["context"]) == (
@@ -112,14 +110,11 @@ def test_a_value_of_the_wrong_type_is_none() -> None:
     doc = {
         "models": [
             {
-                "provider_id": "p",
-                "model_name": "m",
-                "tier": 3,
-                "open_weights": "yes",
-                "context": "large",
-                "scores": {"eci": True, "arena_agent": "high"},
+                "identity_name": "p/first",
+                "attributes": {"open_weights": "yes"},
+                "details": {"tier": 3, "context": "large", "scores": {"eci": True}},
             },
-            {"provider_id": "p", "model_name": "n", "scores": "none"},
+            {"identity_name": "p/second", "details": {"scores": "none"}},
         ]
     }
     first, second = page.page_rows(doc)
@@ -144,7 +139,7 @@ def test_the_page_says_how_old_the_file_is_and_credits_the_sources(
     document: dict[str, Any],
 ) -> None:
     text = page.page_html(document, T0 + timedelta(days=3))
-    assert "tiers.toml generated 2026-10-12T15:58:00Z (3 days old), contracts fixture-1" in text
+    assert "scores.toml generated 2026-10-12T15:58:00Z (3 days old), contracts fixture-1" in text
     assert "<li>modelsdev: models.dev (https://models.dev), MIT</li>" in text
     assert (
         "<li>epoch: Epoch AI, &#x27;Capabilities &amp; benchmarking&#x27;, "
@@ -172,7 +167,7 @@ def test_a_name_from_a_source_cannot_end_the_script_or_add_markup(
 ) -> None:
     hostile = "</script><script>alert(1)</script><img src=x onerror=alert(2)>&amp;"
     doc = copy.deepcopy(document)
-    doc["models"][0]["model_name"] = hostile
+    doc["models"][0]["identity_name"] = hostile
     doc["candidates"][0]["canonical"] = "x/<!--" + hostile
     doc["generated_at"] = hostile
     doc["contracts_version"] = hostile
@@ -185,7 +180,7 @@ def test_a_name_from_a_source_cannot_end_the_script_or_add_markup(
     assert "<!--" not in text
     # The data still says exactly what the file said.
     rows = _data(text)["rows"]
-    assert rows[0]["name"] == "ollama/" + hostile
+    assert rows[0]["name"] == hostile
     assert rows[-2]["name"] == "x/<!--" + hostile
 
 
@@ -197,7 +192,7 @@ def test_an_empty_file_still_makes_a_page() -> None:
         "ranks": {"unrated": 0, "quick": 1, "standard": 2, "deep": 3, "marathon": 4},
         "generated_at": None,
     }
-    assert "tiers.toml generated ? (of unknown age), contracts ?" in text
+    assert "scores.toml generated ? (of unknown age), contracts ?" in text
 
 
 def test_a_score_that_is_not_finite_is_none_and_the_page_is_still_json() -> None:
@@ -205,13 +200,14 @@ def test_a_score_that_is_not_finite_is_none_and_the_page_is_still_json() -> None
     doc = {
         "models": [
             {
-                "provider_id": "p",
-                "model_name": "m",
-                "context": float("inf"),
-                "scores": {
-                    "eci": float("nan"),
-                    "arena_agent": float("-inf"),
-                    "coding_index": 10**400,
+                "identity_name": "p/odd",
+                "details": {
+                    "context": float("inf"),
+                    "scores": {
+                        "eci": float("nan"),
+                        "arena_agent": float("-inf"),
+                        "coding_index": 10**400,
+                    },
                 },
             }
         ]
@@ -224,7 +220,7 @@ def test_a_score_that_is_not_finite_is_none_and_the_page_is_still_json() -> None
 
 def test_the_page_tells_a_file_with_no_rows_from_filters_that_match_none() -> None:
     text = page.page_html({}, T0)
-    assert "tiers.toml lists no model" in text
+    assert "scores.toml lists no model" in text
     assert "No row matches these filters." in text
 
 
@@ -232,20 +228,18 @@ def test_a_row_has_its_aligned_score_and_how_many_scores_it_rests_on(
     document: dict[str, Any],
 ) -> None:
     rows = {row["name"]: row for row in page.page_rows(document)}
-    glm = rows["ollama/glm-5.3:cloud"]
+    glm = rows["glm-5.3"]
     assert (glm["aligned_score"], glm["aligned_sources"]) == (44.3, 3)
-    deepseek = rows["ollama/deepseek-v4-pro:cloud"]
+    deepseek = rows["deepseek-v4-pro-0813"]
     assert (deepseek["aligned_score"], deepseek["aligned_sources"]) == (43.5, 2)
-    ignored = rows["ollama/nomic-embed-text:latest"]
-    assert (ignored["aligned_score"], ignored["aligned_sources"]) == (None, None)
+    unscored = rows["medgemma-27b"]
+    assert (unscored["aligned_score"], unscored["aligned_sources"]) == (None, None)
     odd = page.page_rows(
         {
             "models": [
                 {
-                    "provider_id": "p",
-                    "model_name": "m",
-                    "aligned_score": "x",
-                    "aligned_sources": "all",
+                    "identity_name": "p/odd",
+                    "details": {"aligned_score": "x", "aligned_sources": "all"},
                 }
             ]
         }
@@ -328,17 +322,17 @@ def test_a_row_carries_its_card_and_a_bad_one_is_none(document: dict[str, Any]) 
     )
 
     doc = copy.deepcopy(document)
-    doc["models"][0]["card_url"] = "javascript:alert(1)"
-    doc["models"][1]["card_kind"] = "somewhere"
-    doc["models"][1]["card_url"] = "https://ok.example/m"
-    doc["models"][2]["card_url"] = 7
+    doc["models"][0]["details"]["card_url"] = "javascript:alert(1)"
+    doc["models"][1]["details"]["card_kind"] = "somewhere"
+    doc["models"][1]["details"]["card_url"] = "https://ok.example/m"
+    doc["models"][2]["details"]["card_url"] = 7
     bad = page.page_rows(doc)
     assert [(r["card_kind"], r["card_url"]) for r in bad[:3]] == [(None, None)] * 3
 
 
 def test_a_hostile_address_never_reaches_the_pages_data(document: dict[str, Any]) -> None:
     doc = copy.deepcopy(document)
-    doc["models"][0]["card_url"] = 'https://x.example/"><script>alert(1)</script>'
+    doc["models"][0]["details"]["card_url"] = 'https://x.example/"><script>alert(1)</script>'
     text = page.page_html(doc, T0)
     assert "<script>alert(1)" not in text
     # An address with no space or control character is still only ever an attribute value.

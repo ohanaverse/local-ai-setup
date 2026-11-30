@@ -619,7 +619,7 @@ wt profile slots rm <name>
 wt smoke                                     # prove a changed profile's models answer
 ```
 
-Each write keeps a `slot-profiles.toml.bak-<stamp>` backup next to the file and is validated before it replaces it; `wt profile list` shows the result. Candidate scores are only as current as `tiers.toml`: refresh with `uv run --directory modeltiers modeltiers run` ([12-model-tiers](12-model-tiers.md)). Full reference: [wt/docs/wt-agents/slot-profiles.md](../../wt/docs/wt-agents/slot-profiles.md#managing-the-file).
+Each write keeps a `slot-profiles.toml.bak-<stamp>` backup next to the file and is validated before it replaces it; `wt profile list` shows the result. Candidate scores are only as current as `scores.toml`: refresh with `uv run --directory modeltiers modeltiers run` ([12-model-tiers](12-model-tiers.md)). Full reference: [wt/docs/wt-agents/slot-profiles.md](../../wt/docs/wt-agents/slot-profiles.md#managing-the-file).
 
 ### 9. Cleaning up worktrees and branches
 

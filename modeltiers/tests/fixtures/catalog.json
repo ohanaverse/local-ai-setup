@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "catalog_version": "fixture-1",
+  "overlay": "/Users/user_name/.config/wt-model/identity.toml",
+  "identities": [
+    {
+      "identity_name": "glm-5.3",
+      "identity_family": "glm-5.3",
+      "vendor": "zhipuai",
+      "models_dev_key": "zhipuai/glm-5.3",
+      "supersedes": [],
+      "checked_on": "2026-11-29",
+      "evidence": "the ollama cloud registry config names the model, read 2026-11-29",
+      "source": "shipped",
+      "rows": [
+        {"provider_id": "ollama", "model_name": "glm-5.3:cloud", "build": ""},
+        {"provider_id": "openrouter", "model_name": "z-ai/glm-5.3", "build": ""}
+      ]
+    },
+    {
+      "identity_name": "deepseek-v4-pro-0813",
+      "identity_family": "deepseek-v4",
+      "vendor": "deepseek",
+      "models_dev_key": "deepseek/deepseek-v4-pro-0813",
+      "supersedes": [],
+      "checked_on": "2026-11-29",
+      "evidence": "the 0813 snapshot date in the model id, read 2026-11-29",
+      "source": "shipped",
+      "rows": [
+        {"provider_id": "ollama", "model_name": "deepseek-v4-pro:cloud", "build": ""}
+      ]
+    },
+    {
+      "identity_name": "qwen3.8-27b",
+      "identity_family": "qwen3.8",
+      "vendor": "alibaba",
+      "models_dev_key": "alibaba/qwen3.8-27b",
+      "supersedes": [],
+      "checked_on": "2026-11-29",
+      "evidence": "the model card names the build, read 2026-11-29",
+      "source": "shipped",
+      "rows": [
+        {"provider_id": "ollama", "model_name": "qwen3.8:27b-mlx", "build": ""}
+      ]
+    },
+    {
+      "identity_name": "medgemma-27b",
+      "identity_family": "medgemma",
+      "vendor": "google",
+      "models_dev_key": "google/medgemma-27b",
+      "supersedes": [],
+      "checked_on": "2026-11-29",
+      "evidence": "the parameter count on the model card, read 2026-11-29",
+      "source": "shipped",
+      "rows": [
+        {"provider_id": "ollama", "model_name": "medgemma:27b", "build": ""}
+      ]
+    },
+    {
+      "identity_name": "minimax-m3",
+      "identity_family": "minimax-m3",
+      "vendor": "minimax",
+      "models_dev_key": "minimax/MiniMax-M3",
+      "supersedes": [],
+      "checked_on": "2026-11-29",
+      "evidence": "the publisher's release id, read 2026-11-29",
+      "source": "shipped",
+      "rows": [
+        {"provider_id": "ollama", "model_name": "minimax-m3:cloud", "build": ""}
+      ]
+    },
+    {
+      "identity_name": "nomic-embed-text",
+      "identity_family": "nomic-embed-text",
+      "vendor": "",
+      "models_dev_key": "",
+      "supersedes": [],
+      "checked_on": "2026-11-29",
+      "evidence": "the ollama library readme, read 2026-11-29",
+      "source": "shipped",
+      "rows": [
+        {"provider_id": "ollama", "model_name": "nomic-embed-text:latest", "build": ""}
+      ]
+    }
+  ],
+  "notes": [
+    "identity: overlay /Users/user_name/.config/wt-model/identity.toml: entry \"clef\": evidence needs a date"
+  ]
+}

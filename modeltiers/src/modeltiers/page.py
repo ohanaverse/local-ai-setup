@@ -17,7 +17,7 @@ from typing import Any
 
 from modeltiers import cards, show
 from modeltiers.contracts import RANK, UNRATED
-from modeltiers.show import SCORE_COLUMNS, UNMAPPED, Document
+from modeltiers.show import SCORE_COLUMNS, UNMATCHED, Document
 
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 _JSON_ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
@@ -51,18 +51,19 @@ def _row(kind: str, name: str, entry: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def page_rows(doc: Document) -> list[dict[str, Any]]:
-    """One row per `[[models]]` entry, per `[[unmapped]]` row and per
-    `[[candidates]]` entry, in that order and each in file order. Every row
-    has every column; a value the file does not give, or gives as another
-    type, is None."""
-    rows = [_row("model", show.model_name(m), m) for m in show.entries(doc, "models")]
+    """One row per `[[models]]` identity, per `[[unmatched]]` row and per
+    `[[candidates]]` entry, in that order and each in file order. An
+    unmatched row is named by its pair, unrated with `unmatched` as its
+    reason. Every row has every column; a value the file does not give, or
+    gives as another type, is None."""
+    rows = [_row("model", show.model_name(m), m) for m in show.model_entries(doc)]
     rows.extend(
         _row(
             "model",
-            show.model_name(entry),
-            {"tier": UNRATED, "reason": UNMAPPED},
+            show.pair_name(entry),
+            {"tier": UNRATED, "reason": UNMATCHED},
         )
-        for entry in show.entries(doc, "unmapped")
+        for entry in show.entries(doc, "unmatched")
     )
     rows.extend(
         _row("candidate", show.candidate_name(c), c) for c in show.entries(doc, "candidates")

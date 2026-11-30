@@ -30,10 +30,13 @@ from modeltiers import (
     show,
     snapshots,
 )
+from modeltiers import catalog as catalog_mod
 from modeltiers import contracts as contracts_mod
 from modeltiers import inventory as inventory_mod
+from modeltiers.catalog import RunIdentity
 from modeltiers.errors import ConfigError, ModelTiersError
 from modeltiers.fetch import Fetcher, Resolver, Sleep, http_fetcher, http_resolver
+from modeltiers.identity import printable
 from modeltiers.inventory import RunWt
 from modeltiers.loader import ScoreRecords, SourceResult, SourceSpec, SourceSpecs
 from modeltiers.records import Inventory, ModelsDev
@@ -56,6 +59,7 @@ class Deps:
     sleep: Sleep = time.sleep
     now: Callable[[], datetime] = _utc_now
     run_wt: RunWt = inventory_mod.run_wt
+    run_identity: RunIdentity = catalog_mod.run_wt_identity
     specs: SourceSpecs = field(default_factory=loader.build_specs)
     aliases_path: Path | None = None  # None: the committed data/aliases.toml
     contracts_path: Path | None = None  # None: the committed data/contracts.toml
@@ -70,11 +74,11 @@ def _warn(message: str) -> None:
 
 def _run_failed(code: int, reason: str) -> None:
     """The last thing a failed `run` prints: a blank line, then one line that
-    says in capitals that it failed and that `tiers.toml` was not written, so
+    says in capitals that it failed and that `scores.toml` was not written, so
     it is not mistaken for one more note among the report's lines."""
     print(
         f"\nERROR: modeltiers run FAILED (exit {code}): {reason.rstrip('.')}; "
-        "tiers.toml was not written.",
+        "scores.toml was not written.",
         file=sys.stderr,
     )
 
@@ -93,7 +97,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser(
-        "run", help="fetch, resolve, assign, print the change report, write tiers.toml"
+        "run", help="fetch, resolve, assign, print the change report, write scores.toml"
     )
     run.add_argument(
         "--dry-run",
@@ -114,7 +118,13 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="read saved `wt-model model list --json` output instead of running wt-model",
     )
-    shown = commands.add_parser("show", help="print the tier table from tiers.toml")
+    run.add_argument(
+        "--catalog",
+        metavar="FILE",
+        type=Path,
+        help="read saved `wt-model identity list --json` output instead of running wt-model",
+    )
+    shown = commands.add_parser("show", help="print the tier table from scores.toml")
     shown.add_argument("--candidates", action="store_true", help="list the candidates too")
     shown.add_argument(
         "--sort",
@@ -147,7 +157,9 @@ def _parser() -> argparse.ArgumentParser:
     explain = commands.add_parser(
         "explain", help="print how one model was identified and why it has its tier"
     )
-    explain.add_argument("model", help="provider_id/model_name, or a canonical key")
+    explain.add_argument(
+        "model", help="provider_id/model_name, an identity name, or a canonical key"
+    )
     rungs = commands.add_parser(
         "ladder",
         help=(
@@ -168,7 +180,7 @@ def _parser() -> argparse.ArgumentParser:
 def _check_registry(inventory: Inventory, *, dry_run: bool) -> None:
     """Refuse a run whose inventory came from a redirected registry: wt
     follows WT_REGISTRY and the output path does not, so a scratch inventory
-    would replace the real tiers.toml. `--dry-run` writes nothing, so it goes
+    would replace the real scores.toml. `--dry-run` writes nothing, so it goes
     on and says that the same run without it would stop here."""
     if paths.out_is_overridden() or paths.registry_is_beside_output(inventory.registry):
         return
@@ -209,6 +221,14 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
     vendors = cards.load_vendors(deps.vendors_path)
     inventory = inventory_mod.load_inventory(path=args.inventory, run_wt=deps.run_wt)
     _check_registry(inventory, dry_run=args.dry_run)
+    catalog = catalog_mod.load_catalog(path=args.catalog, run_wt=deps.run_identity)
+    # An alias key the catalog has no identity for is refused here, still
+    # before any fetch: the bridge between the two hand-kept files.
+    aliases_mod.check_bridge(aliases, catalog)
+    for note in catalog.notes:
+        _warn(f"catalog: {printable(note)}")
+    if not inventory.identity_keys:
+        _warn("the inventory has no identity_name on any row; every row will be unmatched")
     for line in inventory_mod.provider_warnings(inventory):
         _warn(line)
     now = deps.now()
@@ -223,15 +243,22 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
         warn=_warn,
     )
     labs = _vendor_links(vendors, cache, deps, offline=args.offline)
-    identity = pipeline.resolve_all(inventory, sources, aliases)
+    identity = pipeline.resolve_all(inventory, sources, aliases, catalog)
     for line in identity.warnings:
         _warn(line)
     assignment = pipeline.assign_all(identity, contracts, min_shared=deps.align_min, vendors=labs)
+    for line in report.disagreement_lines(assignment):  # each already begins `warning: `
+        print(line, file=sys.stderr)
     for line in report.alignment_warnings(assignment):
         _warn(line)
     print(
         f"inventory: {len(inventory.rows)} models "
         f"({inventory.native_dropped} native rows dropped), registry {inventory.registry}"
+    )
+    keyed = sum(1 for item in catalog.identities if item.key is not None)
+    print(
+        f"catalog: {catalog.version}, {len(catalog.identities)} identities "
+        f"({keyed} with a models.dev key)"
     )
     for result in sources.results():
         print(_source_line(result))
@@ -250,7 +277,15 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
         )
         return EXIT_SENTINEL
     out = paths.output_path()
-    document = output.build_document(assignment, inventory, sources, now)
+    document = output.build_document(
+        assignment,
+        inventory,
+        sources,
+        now,
+        catalog_version=catalog.version,
+        scorer_version=output.scorer_version(),
+    )
+    # A first run has no previous file: "no existing file", never an error.
     previous = output.read_previous(out)
     if previous is None and out.exists():
         _warn(f"{out} cannot be read as TOML; it is treated as absent")
@@ -264,8 +299,8 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
     else:
         output.write_document(out, document)
         if not args.offline:
-            # tiers.toml is already on disk: a failed cleanup must not reach
-            # main's "tiers.toml was not written" line.
+            # scores.toml is already on disk: a failed cleanup must not reach
+            # main's "scores.toml was not written" line.
             try:
                 for result in sources.results():
                     snapshots.prune(cache, result.name)
@@ -284,10 +319,10 @@ def _show(args: argparse.Namespace, deps: Deps) -> int:
     if args.html is not None:
         target: Path = args.html.resolve()
         # The same file, not the same spelling: on a file system that ignores
-        # case `TIERS.toml` is tiers.toml, and the two paths differ.
+        # case `SCORES.toml` is scores.toml, and the two paths differ.
         if target.exists() and target.samefile(paths.output_path()):
             raise ConfigError(
-                f"--html {target} is tiers.toml itself; name another file for the page"
+                f"--html {target} is scores.toml itself; name another file for the page"
             )
         output.write_text(target, page.page_html(document, now, sort=args.sort))
         print(f"wrote {target}")
@@ -306,8 +341,8 @@ def _explain(args: argparse.Namespace, deps: Deps) -> int:
     lines = show.explain_lines(document, args.model)
     if lines is None:
         print(
-            f"modeltiers: no model or canonical key {args.model!r} in the file generated "
-            f"{document.get('generated_at', 'at an unknown time')}",
+            f"modeltiers: no model, identity name or canonical key {args.model!r} "
+            f"in scores.toml generated {document.get('generated_at', 'at an unknown time')}",
             file=sys.stderr,
         )
         return EXIT_ERROR

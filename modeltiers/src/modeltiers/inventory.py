@@ -18,7 +18,7 @@ WT_TIMEOUT_SECONDS = 60
 
 
 def run_wt() -> str:
-    """Run `wt-model model list --json`, the only wt command modeltiers ever runs."""
+    """Run `wt-model model list --json`, the inventory half of the wt seam."""
     command = " ".join(WT_COMMAND)
     try:
         done = subprocess.run(
@@ -73,23 +73,33 @@ def parse_inventory(text: str) -> Inventory:
         raise InventoryError("inventory: providers is missing or not a table of strings")
     rows: list[InventoryRow] = []
     native = 0
+    identity_keys = False
     for index, row in enumerate(models):
         if not isinstance(row, dict):
             raise InventoryError(f"inventory: models[{index}] is not an object")
+        identity_keys = identity_keys or "identity_name" in row
         model_name = _field(row, "model_name", str, index)
         if model_name == "native":
             native += 1
             continue
+        identity_name = row.get("identity_name", "")
+        if not isinstance(identity_name, str):
+            raise InventoryError(f"inventory: models[{index}].identity_name is not a string")
         rows.append(
             InventoryRow(
                 provider_id=_field(row, "provider_id", str, index),
                 model_name=model_name,
                 location=_field(row, "location", str, index),
                 registered=_field(row, "registered", bool, index),
+                identity_name=identity_name,
             )
         )
     return Inventory(
-        rows=tuple(rows), registry=registry, providers=dict(providers), native_dropped=native
+        rows=tuple(rows),
+        registry=registry,
+        providers=dict(providers),
+        native_dropped=native,
+        identity_keys=identity_keys,
     )
 
 

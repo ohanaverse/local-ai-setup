@@ -1,40 +1,45 @@
 """The change report: the new document against the existing output file,
-keyed on (provider_id, model_name). Both sides are plain documents, so a file
-written by an older version is compared by whatever fields it has."""
+keyed on `identity_name` (an entry that names none, on its pair). Both sides
+are plain documents, so a file written by an older version is compared by
+whatever fields it has."""
 
 from pathlib import Path
 
 from modeltiers.contracts import SOURCES
-from modeltiers.pipeline import IGNORED_NOTE
 from modeltiers.show import (
-    UNMAPPED,
     Document,
     candidate_name,
     entries,
+    model_entries,
     model_name,
+    pair_name,
     table,
     table_lines,
 )
 
 
 def _states(doc: Document) -> dict[str, tuple[str, str]]:
-    """name -> (tier or "unmapped", confidence), in file order."""
-    states = {
-        model_name(m): (str(m.get("tier", "?")), str(m.get("confidence", "?")))
-        for m in entries(doc, "models")
-    }
-    states.update({model_name(entry): (UNMAPPED, "") for entry in entries(doc, "unmapped")})
+    """identity name -> (tier, confidence), in file order. An entry that names
+    no identity (a file an older, per-row modeltiers wrote) is keyed by its
+    pair and read by the fields it has of its own: its top-level tier and
+    confidence. Every entry therefore reads as added or removed by name --
+    a pair never equals an identity name, so nothing is ever compared tier
+    against tier across the two shapes."""
+    states: dict[str, tuple[str, str]] = {}
+    # `entries` and `model_entries` walk the same `[[models]]` list, index for
+    # index: the raw row carries the pair, the flat entry the written rating.
+    for row, entry in zip(entries(doc, "models"), model_entries(doc), strict=True):
+        name = model_name(entry)
+        if name == "?":
+            name = pair_name(row)
+        tier = entry.get("tier", row.get("tier", "?"))
+        confidence = entry.get("confidence", row.get("confidence", "?"))
+        states[name] = (str(tier), str(confidence))
     return states
 
 
-def _ignored(doc: Document) -> dict[str, str]:
-    """name -> the reason, for every `[[models]]` entry an [[ignore]] covers."""
-    reasons = {}
-    for model in entries(doc, "models"):
-        for note in model.get("notes", []):
-            if str(note).startswith(IGNORED_NOTE):
-                reasons[model_name(model)] = str(note)[len(IGNORED_NOTE) :]
-    return reasons
+def _unmatched(doc: Document) -> int:
+    return len(entries(doc, "unmatched"))
 
 
 def _candidates(doc: Document) -> dict[str, str]:
@@ -58,7 +63,6 @@ def change_lines(old: Document | None, new: Document, path: Path) -> list[str]:
     if old is None:
         return [f"changes: no existing file at {path}; the full table follows", *table_lines(new)]
     before, after = _states(old), _states(new)
-    ignored = _ignored(new)
     lines = [f"changes since {old.get('generated_at', 'an undated file')}:"]
     confidence_only = 0
     for name, (tier, confidence) in after.items():
@@ -68,18 +72,14 @@ def change_lines(old: Document | None, new: Document, path: Path) -> list[str]:
         was, was_confidence = before[name]
         if tier == was:
             confidence_only += confidence != was_confidence
-        elif tier == UNMAPPED:
-            lines.append(f"  newly unmapped: {name} (was {was})")
-        elif was == UNMAPPED and name in ignored:
-            # It left the unmapped list without being resolved to anything.
-            lines.append(f"  now ignored: {name} ({ignored[name]})")
-        elif was == UNMAPPED:
-            lines.append(f"  newly resolved: {name} {tier}")
         else:
             lines.append(f"  tier: {name} {was} -> {tier}")
     lines.extend(
         f"  removed: {name} (was {was})" for name, (was, _) in before.items() if name not in after
     )
+    unmatched, was_unmatched = _unmatched(new), _unmatched(old)
+    if unmatched != was_unmatched:
+        lines.append(f"  unmatched rows: {unmatched} (was {was_unmatched})")
     if len(lines) == 1:
         lines.append("  no model changed tier, was added or was removed")
     old_candidates, new_candidates = _candidates(old), _candidates(new)
