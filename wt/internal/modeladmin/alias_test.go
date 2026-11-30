@@ -890,3 +890,34 @@ func TestAliasesTOMLSkipsRedirectsMalformedAndFaulty(t *testing.T) {
 		t.Errorf("export lacks the good aliases:\n%s", text)
 	}
 }
+
+// TestAliasWindowOverrideSurvivesSetAndRename pins that an alias's own
+// context_window (hand-edited; no command writes it yet) is not lost by the
+// commands that rewrite its table: a set plans its window change over it (no
+// spurious shrink), and a rename moves it to the new alias and leaves the
+// redirect without one (a redirect holding a context_window is malformed).
+func TestAliasWindowOverrideSurvivesSetAndRename(t *testing.T) {
+	scratchRegistry(t, aliasRegistry+`
+[[aliases]]
+id = "alias/old"
+context_window = 1000000
+targets = [{ model = "openrouter/big", order = 2 }, { model = "openrouter/small" }]
+`)
+	cfg := loadCfg(t)
+	wc := AliasWindowChange(cfg, AliasRequest{ID: "alias/old", Targets: targets("openrouter/big", 1)})
+	if wc.Old != 1000000 || wc.New != 1000000 || wc.Shrinks {
+		t.Errorf("window change = %+v, want the override kept on both sides, no shrink", wc)
+	}
+	if err := RenameAlias(RenameRequest{Old: "alias/old", New: "alias/new"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg = loadCfg(t)
+	nw, _ := cfg.AliasByID("alias/new")
+	old, _ := cfg.AliasByID("alias/old")
+	if nw.Malformed != "" || nw.ContextWindow != 1000000 {
+		t.Errorf("alias/new = %+v, want the override moved to it", nw)
+	}
+	if old.Malformed != "" || old.RedirectTo != "alias/new" || old.ContextWindow != 0 {
+		t.Errorf("alias/old = %+v, want a clean redirect with no window", old)
+	}
+}
