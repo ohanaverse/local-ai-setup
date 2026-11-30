@@ -19,7 +19,7 @@ Of 46 cloud rows compared, 38 agreed with every source, 4 disagreed and 4 had no
 
 ## Findings
 
-- **The 976,000 was a misread.** The ollama.com library page prints a size as value÷1024, truncated, so 1,000,000 shows as "976K" (`minimax-m3.1-flash` is exactly 1,000,000 in the daemon and prints "976K"; the 1,048,576 rows print "1M"). `tiers.toml` carried "976K" as 976 × 1000 and stage 2 imported it. Every other ollama window equals the daemon's figure.
+- **The 976,000 was a misread.** The ollama.com library page prints a size as value÷1024, truncated, so 1,000,000 shows as "976K" (`minimax-m3.1-flash` is exactly 1,000,000 in the daemon and prints "976K"; the 1,048,576 rows print "1M"). `tiers.toml` carried "976K" as 976 × 1000 and stage 2 imported it. Of the other ollama windows, every one equals the daemon's figure except `glm-5.3-flash:cloud`, left at 1,000,000 (daemon 1,048,576; see Not changed). The label alone does not explain `glm-5.2:cloud`, whose daemon figure is 1,048,576, not 1,000,000: the page and the daemon disagree for that row, and 1,000,000 is the owner's conservative pick between them.
 - **OpenRouter has no single window per model.** It routes each request across providers whose windows differ (`z-ai/glm-5.3-flash` spans 32,768 to 1,048,576 over 41 endpoints), and wt pins no provider: `litellm_params` carries only `model`, `api_base` and `api_key` (`wt/internal/litellm/entry.go`), and a registry row cannot set `extra_body`. Any one number is a choice of risk. Before this audit every windowed OpenRouter row held the maximum across endpoints (`context_length`), which is the bug-#470 pattern: a best case written as a served window. Only `minimax-m3` and `qwen3.8-27b` also differed from `top_provider.context_length`.
 - **Qwen3.8-27B's native window is 262,144.** 1,000,000 needs a YaRN opt-in; of 25 endpoints, 21 serve 262,144 and three serve 1,000,000 or more.
 - **`clef:cloud`'s 65,536 is a real cap**: the library lists the local tags at 256K and the cloud tags at 64K. clef is a decision model reached through `/v1/systemone`, so a window may be of little use if it cannot be called through the chat gateway.
@@ -30,7 +30,7 @@ Of 46 cloud rows compared, 38 agreed with every source, 4 disagreed and 4 had no
 Owner's preference, 2026-11-30: prefer the conservative window, the minimum across a model's providers, but not below 262,144.
 
 - An **OpenRouter row**: the smallest `context_length` over all of the model's listed endpoints (down ones included, so an outage does not move the number), raised to at least 262,144, and never above the model's own maximum (`context_length` in the listing).
-- An **ollama row**: one host, so the daemon's figure for that row; no floor (the `clef:cloud` cap is below it and real).
+- An **ollama row**: one host, so the daemon's figure for that row; no floor (the `clef:cloud` cap is below it and real). Exception: the two rows whose daemon figure is 1,048,576 (`glm-5.2:cloud`, `glm-5.3-flash:cloud`) are held at 1,000,000, a deliberate round-down.
 - A **fill** only for a row with no window; the model's maximum is not a served window.
 
 The floor over-states a window for the few endpoints below it (for example 32,768 on one `glm-5.3-flash` provider); that is the accepted trade.
