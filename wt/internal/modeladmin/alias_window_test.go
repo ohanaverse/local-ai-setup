@@ -69,8 +69,10 @@ func TestSetAliasContextWindow(t *testing.T) {
 
 // TestAliasOverrideNote pins the one sentence for an override above the
 // derived minimum (a session may compact too late on it), and silence for an
-// override at or below it, with no override, or when the minimum is unknown
-// (a target the registry cannot use): the note is advice, never a refusal.
+// override at or below it, with no override, or when the minimum is unknown (a
+// target the registry has no row for, which CheckAlias would refuse anyway). A
+// target stating no window is not unknown: it reads the 262,144 default, so an
+// override above that is noted. The note is advice, never a refusal.
 func TestAliasOverrideNote(t *testing.T) {
 	scratchRegistry(t, aliasRegistry)
 	cfg := loadCfg(t)
@@ -95,6 +97,7 @@ func TestAliasOverrideNote(t *testing.T) {
 		"cleared":     req(intp(0), "openrouter/big"),
 		"no override": req(nil, "openrouter/big"),
 		"default":     req(intp(262145), "openrouter/unknown"),
+		"unknown":     req(intp(900000), "openrouter/nonexistent"),
 	} {
 		got := AliasOverrideNote(cfg, r)
 		if name == "default" {
@@ -355,5 +358,86 @@ context_window = 500000
 	}
 	if w, _ := windows.Alias(cfg, ra); w != before {
 		t.Errorf("redirect window after the rename = %+v, want %+v", w, before)
+	}
+}
+
+// TestAliasViewsCarryTheWindowSource pins the listing's provenance: an alias
+// with its own override reads set, one over stated windows derived, one over a
+// target stating none default, and a redirect carries its target alias's
+// source; an alias whose window is unknown (a missing target) has none. The
+// list marks a default with a * from this field, so a wrong source would
+// present a guess as a stated window.
+func TestAliasViewsCarryTheWindowSource(t *testing.T) {
+	scratchRegistry(t, aliasRegistry+`
+[[aliases]]
+id = "alias/own"
+targets = [{ model = "openrouter/big" }]
+context_window = 500000
+
+[[aliases]]
+id = "alias/old"
+redirect_to = "alias/own"
+
+[[aliases]]
+id = "alias/derived"
+targets = [{ model = "openrouter/big" }, { model = "openrouter/small" }]
+
+[[aliases]]
+id = "alias/guess"
+targets = [{ model = "openrouter/unknown" }]
+
+[[aliases]]
+id = "alias/gone"
+targets = [{ model = "openrouter/missing" }]
+`)
+	got := map[string]windows.Source{}
+	ctx := map[string]int{}
+	for _, v := range AliasViews(loadCfg(t)) {
+		got[v.ID], ctx[v.ID] = v.ContextSource, v.Context
+	}
+	want := map[string]windows.Source{
+		"alias/own": windows.SourceSet, "alias/old": windows.SourceSet, "alias/derived": windows.SourceDerived,
+		"alias/guess": windows.SourceDefault, "alias/gone": "",
+	}
+	for id, src := range want {
+		if got[id] != src {
+			t.Errorf("%s source = %q, want %q (window %d)", id, got[id], src, ctx[id])
+		}
+	}
+	if m := WindowMarked(262144, windows.SourceDefault); m != "262144*" {
+		t.Errorf("WindowMarked(default) = %q", m)
+	}
+	if m := WindowMarked(262144, windows.SourceDerived) + WindowMarked(0, windows.SourceDefault); m != "262144-" {
+		t.Errorf("WindowMarked(stated, none) = %q, want no marker", m)
+	}
+}
+
+// TestApplyAliasesMalformedWindowNamesTheRepair pins the message when a
+// hand-written malformed context_window freezes an alias and the request
+// names no window: the rewrite of the targets keeps the bad key, so the
+// refusal must name the way out (a window in the file or `alias set
+// --context-window`, 0 removing it), not only a hand edit or `alias rm`. A
+// request that names a window repairs it.
+func TestApplyAliasesMalformedWindowNamesTheRepair(t *testing.T) {
+	scratchRegistry(t, aliasRegistry+`
+[[aliases]]
+id = "alias/m"
+targets = [{ model = "openrouter/big" }]
+context_window = -5
+`)
+	tg := targets("openrouter/small", 1)
+	_, err := SetAliases([]AliasRequest{{ID: "alias/m", Targets: tg}})
+	if err == nil || !strings.Contains(err.Error(), "--context-window N") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err = %v, want one naming --context-window N", err)
+	}
+	if _, err := PlanAliases([]AliasRequest{{ID: "alias/m", Targets: tg}}); err == nil || !strings.Contains(err.Error(), "--context-window N") {
+		t.Fatalf("plan err = %v", err)
+	}
+	changed, err := SetAliases([]AliasRequest{{ID: "alias/m", Targets: tg, ContextWindow: intp(300000)}})
+	if err != nil || !slices.Equal(changed, []string{"alias/m"}) {
+		t.Fatalf("with a window: %v, %v", changed, err)
+	}
+	if a, _ := loadCfg(t).AliasByID("alias/m"); a.Malformed != "" || a.ContextWindow != 300000 {
+		t.Errorf("not repaired: %+v", a)
 	}
 }

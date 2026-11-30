@@ -306,6 +306,10 @@ func applyAliasRequests(d *config.RegistryDoc, reqs []AliasRequest) ([]string, e
 		}
 		after, _ := d.RefConfig().AliasByID(r.ID)
 		if after.Malformed != "" {
+			if r.ContextWindow == nil && strings.Contains(after.Malformed, "context_window") {
+				return nil, fmt.Errorf("alias %q has a malformed context_window (%s), which a rewrite of its targets keeps: give the file's alias a context_window N, or run `wt-model alias set %s --target ID --context-window N` (0 removes the key), or run `wt-model alias rm %s` and apply again; nothing was changed",
+					r.ID, after.Malformed, r.ID, r.ID)
+			}
 			return nil, fmt.Errorf("alias %q is malformed outside its targets (%s), which apply does not rewrite: edit the alias in %s by hand, or run `wt-model alias rm %s` and apply again; nothing was changed",
 				r.ID, after.Malformed, config.RegistryPath(), r.ID)
 		}
@@ -430,7 +434,10 @@ type AliasView struct {
 	RedirectTo string
 	Targets    []config.AliasTarget
 	Context    int
-	Limiting   string
+	// ContextSource is where Context comes from (windows.Source: set, derived
+	// or default); empty when Context is 0.
+	ContextSource windows.Source
+	Limiting      string
 }
 
 // AliasViews is every registry alias, malformed ones included (the listing
@@ -446,6 +453,9 @@ func AliasViews(cfg *config.Config) []AliasView {
 		}
 		w, limiting := windows.Alias(cfg, a)
 		v.Context, v.Limiting = w.Tokens, limiting
+		if w.Tokens > 0 {
+			v.ContextSource = w.Source
+		}
 		out = append(out, v)
 	}
 	return out
@@ -645,10 +655,13 @@ func ParseAliasTargetsText(cfg *config.Config, text string) ([]config.AliasTarge
 // reader reads it, for the dry run's rows.
 type WindowChange struct {
 	Old, New int
-	Had      bool
-	Shrinks  bool
-	After    *config.Config
-	Alias    config.Alias
+	// OldSource and NewSource say where each window comes from (empty for a
+	// window of 0 or an alias that is not there yet).
+	OldSource, NewSource windows.Source
+	Had                  bool
+	Shrinks              bool
+	After                *config.Config
+	Alias                config.Alias
 }
 
 // AliasWindowChange works out the window change of setting req over cfg. It
@@ -658,11 +671,11 @@ func AliasWindowChange(cfg *config.Config, req AliasRequest) WindowChange {
 	w := WindowChange{}
 	w.After, w.Alias = ConfigWithAlias(cfg, req)
 	after, _ := windows.Alias(w.After, w.Alias)
-	w.New = after.Tokens
+	w.New, w.NewSource = after.Tokens, after.Source
 	if old, ok := cfg.AliasByID(req.ID); ok {
 		w.Had = true
 		before, _ := windows.Alias(cfg, old)
-		w.Old = before.Tokens
+		w.Old, w.OldSource = before.Tokens, before.Source
 	}
 	w.Shrinks = w.Had && w.Old > 0 && (w.New <= 0 || w.New < w.Old)
 	return w
@@ -710,6 +723,16 @@ func WindowText(w int) string {
 		return "-"
 	}
 	return strconv.Itoa(w)
+}
+
+// WindowMarked is WindowText with a * after a window that rests on the default
+// (windows.SourceDefault), the marker the picker's CTX column uses: the number
+// is a guess, not a stated window.
+func WindowMarked(w int, src windows.Source) string {
+	if w > 0 && src == windows.SourceDefault {
+		return WindowText(w) + "*"
+	}
+	return WindowText(w)
 }
 
 // ShrinkSentence is the sentence that precedes the question a shrinking set

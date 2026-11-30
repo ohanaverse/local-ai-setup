@@ -317,33 +317,6 @@ func TestAliasApplyIgnoresNotes(t *testing.T) {
 	}
 }
 
-// TestAliasApplyRefusesAContextWindow pins that a file's context_window is
-// refused, not silently dropped: the registry reader accepts the key, but this
-// build writes no alias override (PR 2 of the context-window defaults does,
-// once every machine reads it), so applying such a file used to report the
-// derived window and write none. The refusal names the alias and the key,
-// exits 1 on the real and the dry run, and changes nothing; the same file
-// without the key still applies.
-func TestAliasApplyRefusesAContextWindow(t *testing.T) {
-	h, _, path := aliasEnv(t, aliasRegistry)
-	before := mustRead(t, path)
-	syncs := stubRouteSync(h, "")
-	file := writeAliasFile(t, "[[aliases]]\nid = \"alias/w\"\ncontext_window = 123456\ntargets = [{ model = \"openrouter/big\" }]\n")
-	for _, args := range [][]string{{"alias", "apply", file, "--dry-run"}, {"alias", "apply", file}} {
-		out, _, err := execAlias(t, h, args...)
-		if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), `alias/w`) || !strings.Contains(err.Error(), "context_window is not written by this build") {
-			t.Errorf("%v: err %v (exit %d) stdout %q", args, err, exitcode.Of(err), out)
-		}
-	}
-	if mustRead(t, path) != before || *syncs != 0 {
-		t.Fatalf("a refused file changed the registry (%v) or synced (%d)", mustRead(t, path) != before, *syncs)
-	}
-	file = writeAliasFile(t, "[[aliases]]\nid = \"alias/w\"\ntargets = [{ model = \"openrouter/big\" }]\n")
-	if out, _, err := execAlias(t, h, "alias", "apply", file); err != nil || !strings.HasPrefix(out, "set alias: alias/w\n") {
-		t.Fatalf("without the key: err %v stdout %q", err, out)
-	}
-}
-
 // aliasRegistryHuge is aliasRegistry plus openrouter/huge, a model stating a
 // window (1000000) above the 262144 default, so a move to a model with no
 // stated window is a shrink.
@@ -508,6 +481,9 @@ func TestAliasApplySampleFileParses(t *testing.T) {
 	}
 	if len(reqs) < 2 || reqs[0].ID != "alias/example-pro" || len(reqs[0].Targets) != 2 || !explicit || !omitted {
 		t.Fatalf("sample reads as %+v; want alias/example-pro over two targets first, and both an explicit and an omitted order", reqs)
+	}
+	if reqs[0].ContextWindow != nil || reqs[1].ContextWindow == nil || *reqs[1].ContextWindow != 200000 {
+		t.Fatalf("sample windows: first %v, second %v; want none, then 200000", reqs[0].ContextWindow, reqs[1].ContextWindow)
 	}
 	h, _, _ := aliasEnv(t, sampleRegistry)
 	stubRouteSync(h, "")
