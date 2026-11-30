@@ -126,12 +126,36 @@ aliases don't use it. The general VM/two-machine layout is
 [13-deployment-use-cases.md](../guides/13-deployment-use-cases.md).
 
 1. **Host — make the gateway reachable.** The default bind is loopback-only
-   (`127.0.0.1:8787`), unreachable from a VM. Bind the host's VM-facing
-   interface (not every interface, if you can avoid it) in the
-   `local.wt-model.serve` LaunchAgent, or by hand for a test:
+   (`127.0.0.1:8787`), unreachable from a VM. A non-loopback bind is an
+   explicit act outside the managed LaunchAgent — the same hand-run recipe
+   guide 13's VM use case gives (if the managed serve already holds 8787, use
+   another port, e.g. 8790, and put that in step 3's url):
    ```bash
    wt-model serve --listen 0.0.0.0:8787 --token-file ~/.config/wt-model/server.token
    ```
+   Nothing manages this run: it does not survive a reboot and needs its own
+   terminal/tmux or a launchd job of your own that wt does not own. While it
+   runs on the port, `wt-model setup`'s port check reports
+   `port 8787 is in use by pid N, which is not wt's LaunchAgent` —
+   pre-existing, temporary friction that ends when the hand-run serve stops.
+
+   Editing the managed `local.wt-model.serve` plist's `--listen` instead is a
+   **temporary test only** — wt owns that plist and keeps it loopback-only:
+   - the edit is inert until the job is reloaded (a loaded job serves its old
+     arguments; `wt-model setup` itself always follows a plist change with a
+     bootout/bootstrap for exactly that reason):
+     ```bash
+     launchctl bootout gui/$(id -u)/local.wt-model.serve
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wt-model.serve.plist
+     ```
+   - while the plist holds a non-loopback address, every `wt-model setup`
+     local-mode run refuses with `listen address <addr> is not loopback`
+     (way-out `use 127.0.0.1:<port>`), because the Setup tab prefills the
+     listen from the managed plist;
+   - entering the suggested `127.0.0.1:<port>` there still applies, and the
+     plan's **overwrite** of wt's plist silently restores loopback — dropping
+     the VM bind. Put the loopback address back and reload yourself once the
+     test is done, or expect setup to rewrite it on the next local apply.
 2. **VM — get the token onto the VM.** The canonical spot is
    `~/.config/agent-wt/remote-model-server.token` (0600), which `wt config`'s
    Mode tab → `remote` writes when it pings a remote server and saves a pasted
@@ -197,8 +221,10 @@ ocr scan    --model alias/open-pro
   order), order-2 are OpenRouter fallbacks. Different runs can land on different
   members with different tool-calling reliability. For a deterministic review,
   pin a single route: `ocr config set model openrouter/moonshotai--kimi-k3`.
-- The registry's bare `claude-*` routes are currently broken (LiteLLM lacks an
-  `ANTHROPIC_API_KEY`) — don't switch to them until that's fixed.
+  (Composition checked 2026-11-30; `wt-model alias list` shows the current
+  targets.)
+- The registry's bare `claude-*` routes were broken on 2026-11-30 (LiteLLM
+  lacked an `ANTHROPIC_API_KEY`) — re-check before switching to one.
 
 ---
 
@@ -357,7 +383,7 @@ ocr --version
 | Per-request timeout 600s (provider `timeout_sec`) vs task budget 15×effort min | independent knobs; slow cloud models may need `--timeout` raised |
 | OCR's "api key" is the wt-model **token**, not the LiteLLM key | `api_key_cmd` reads `server.token` (host) or `remote-model-server.token` (VM); the gateway swaps it upstream |
 | A VM can't reach `localhost:4000` | point OCR at the host's gateway `http://<host-ip>:8787`; `localhost` is the VM |
-| Host serve binds loopback by default | `--listen 0.0.0.0:8787` (or the VM-facing IP) lets a VM in; loopback keeps it out |
+| Host serve binds loopback by default | VM-facing bind is a hand-run `wt-model serve --listen 0.0.0.0:8787`; in the managed plist it is a temporary test only — `wt-model setup` refuses non-loopback there (`is not loopback`) and its overwrite restores loopback (§2 step 1) |
 | Plain HTTP is fine for OCR off-host | OCR uses the token swap; only claude subscription passthrough needs TLS / a tunnel |
 | The token is the only gate | anyone holding it can spend the host's LiteLLM key — keep the reach on a network you trust |
 
