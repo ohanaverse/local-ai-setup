@@ -170,12 +170,14 @@ The variable holds one value per session. A value already exported in your
 shell is left alone (unlike the slot variables above, wt does not remove it),
 and an applied profile's `env` value wins over wt's. For a
 [slot profile](slot-profiles.md#what-claude-code-is-given) the value is the
-smallest window among the slots that have one, provided the default slot has
-one (`/model` can move the session onto any slot). A slot with no window of
-its own, a local build for instance, is ignored and can still run past a
-smaller declared value: set the variable in the profile's `env` to override,
-or give the profile a `context` key ([slot-profiles.md](slot-profiles.md)), which
-replaces the derived value (#689).
+smallest window over the slots (`/model` can move the session onto any slot).
+A native slot has no wt window and is ignored, not a veto; a slot with no
+stated window, a local build for instance, counts at the default 262144, which
+can sit above what that model really serves, so the session can still run past
+the window the model holds: set the variable in the profile's `env` to
+override, or give the profile a `context` key
+([slot-profiles.md](slot-profiles.md)), which replaces the derived value
+(#689).
 
 wt sets nothing else for the slots: no `modelOverrides` (a slot profile
 may set its own under `config_content`, a table checked as in
