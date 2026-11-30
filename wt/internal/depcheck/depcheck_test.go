@@ -14,7 +14,9 @@ const modulePath = "github.com/ohanaverse/local-ai-setup/wt/"
 // (lifecycle, litellm, localmodels, cloudsync, spend, modeladmin, the model
 // editor modeleditor and its setup engine modelsetup) and the model server's
 // own packages (modelserver, modelgateway, modeljobs, sessionreg, candidates,
-// hoststop, servestate, and usagereport, the usage join over spend's rows).
+// hoststop, servestate, and usagereport, the usage join over spend's rows);
+// scorestest, a test helper that links scores and identity, is in the set so
+// no session library can import it.
 var adminBanned = []string{
 	"internal/lifecycle", "internal/litellm", "internal/localmodels",
 	"internal/cloudsync", "internal/spend", "internal/modeladmin",
@@ -22,7 +24,7 @@ var adminBanned = []string{
 	"internal/modeljobs", "internal/sessionreg", "internal/candidates",
 	"internal/hoststop", "internal/modelsetup", "internal/servestate",
 	"internal/modeleditor", "internal/usagereport", "internal/identity",
-	"internal/scores",
+	"internal/scores", "internal/scorestest",
 }
 
 // sessionBanned is the set cmd/wt-model must not link: the session half.
