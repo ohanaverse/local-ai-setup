@@ -1,6 +1,7 @@
 """Shared fixtures: the guards that keep the suite off the network, off wt and
 out of the real config and cache directories, plus the fixture-file helpers."""
 
+import copy
 import io
 import json
 import re
@@ -17,7 +18,7 @@ import pytest
 from fakes import FakeFetcher, Sleeps
 
 from modeltiers import aliases as aliases_mod
-from modeltiers import cards, fetch, loader, output, pipeline
+from modeltiers import cards, fetch, loader, output, pipeline, show
 from modeltiers import catalog as catalog_mod
 from modeltiers import contracts as contracts_mod
 from modeltiers import inventory as inventory_mod
@@ -46,14 +47,30 @@ INVENTORY = CONTRACTS_DIR / "model-list.sample.json"
 # aligned with the golden inventory above. Every test `run` list names it with
 # `--catalog`, so no test reaches wt-model for the catalog either.
 CATALOG = FIXTURES / "catalog.json"
-# The output contract: what `run` writes for the golden fixtures.
-SAMPLE = CONTRACTS_DIR / "tiers.sample.toml"
+# The output contract (scores contract v1): what `run` writes for the golden
+# fixtures. wt's internal/scores/contract_test.go parses the same file.
+SAMPLE = CONTRACTS_DIR / "scores.sample.toml"
 _STAMPS = re.compile(r'^(generated_at|fetched_at) = "[^"]*"$', re.MULTILINE)
+# The installed package's version, which `run` writes and the sample leaves out.
+_SCORER_VERSION = re.compile(r'^scorer_version = "[^"]*"\n', re.MULTILINE)
 
 
 def without_timestamps(text: str) -> str:
-    """`tiers.toml` text with every timestamp replaced by one placeholder."""
-    return _STAMPS.sub(r'\1 = "<time>"', text)
+    """`scores.toml` text with every timestamp replaced by one placeholder
+    and the `scorer_version` line, which follows the installed package, left
+    out: the two things a run writes that the fixtures do not decide."""
+    return _STAMPS.sub(r'\1 = "<time>"', _SCORER_VERSION.sub("", text))
+
+
+def per_row(doc: dict[str, Any]) -> dict[str, Any]:
+    """Transitional, until the readers read the identity-keyed file: a
+    `scores.toml` document as the per-row document `show`, the page and the
+    change report read it through `show.entries` (one entry per row, the
+    unmatched rows under `unmapped`). A deep copy: a test may edit it."""
+    found = {key: value for key, value in doc.items() if key not in ("models", "unmatched")}
+    found["models"] = show.entries(doc, "models")
+    found["unmapped"] = show.entries(doc, "unmapped")
+    return copy.deepcopy(found)
 
 
 def scaled_openrouter(body: bytes, factor: float) -> bytes:
@@ -87,14 +104,14 @@ def _hermetic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
-    monkeypatch.setenv("MODELTIERS_OUT", str(tmp_path / "out" / "tiers.toml"))
+    monkeypatch.setenv("MODELTIERS_OUT", str(tmp_path / "out" / "scores.toml"))
     monkeypatch.setenv("MODELTIERS_CACHE", str(tmp_path / "cache"))
 
 
 @pytest.fixture
 def out(tmp_path: Path) -> Path:
     """Where `_hermetic` points MODELTIERS_OUT."""
-    return tmp_path / "out" / "tiers.toml"
+    return tmp_path / "out" / "scores.toml"
 
 
 @pytest.fixture
@@ -208,6 +225,10 @@ def assignment(
 
 
 @pytest.fixture
-def document(assignment: Assignment, inventory: Inventory, sources: Sources) -> dict[str, Any]:
-    """`tiers.toml` for the golden fixtures, generated at T0, as a dict."""
-    return output.build_document(assignment, inventory, sources, T0)
+def document(
+    assignment: Assignment, inventory: Inventory, sources: Sources, fixture_catalog: Catalog
+) -> dict[str, Any]:
+    """`scores.toml` for the golden fixtures, generated at T0, as a dict."""
+    return output.build_document(
+        assignment, inventory, sources, T0, catalog_version=fixture_catalog.version
+    )

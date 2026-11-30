@@ -117,8 +117,8 @@ what `show` prints (illustrative example from the test fixtures):
 ```text
 T  tier      conf    model                         canonical
 S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
 S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
+S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
 S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
 -  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
 Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
@@ -251,7 +251,7 @@ ollama/minimax-m3:cloud
 - `aligned` is the aligned score and what it is the average of: the index as it is, and each other score with the index points its line gives.
 
 To read the file directly, its format is
-[`docs/contracts/tiers.sample.toml`](../contracts/tiers.sample.toml). A model
+[`docs/contracts/scores.sample.toml`](../contracts/scores.sample.toml). A model
 absent from the file, or listed under `[[unmapped]]`, is `unrated`.
 
 #### See tiers in the wt picker
@@ -646,7 +646,7 @@ MODELTIERS_OUT="$SCRATCH/tiers.toml" uv run --directory modeltiers modeltiers sh
 
 - Design spec: `docs/superpowers/specs/2026-10-12-model-tiers-design.md`
 - Module map, test seams and the data files: `modeltiers/CLAUDE.md` (rules) and `modeltiers/docs/internals.md` (detail)
-- The output contract: [`docs/contracts/tiers.sample.toml`](../contracts/tiers.sample.toml)
+- The output contract: [`docs/contracts/scores.sample.toml`](../contracts/scores.sample.toml)
 - The inventory contract, a sample of what `wt-model model list --json` prints (rows recorded from one machine; the registry path in it is made up and `size_bytes` and `path` are nulled): [`docs/contracts/model-list.sample.json`](../contracts/model-list.sample.json)
 - Who owns `tiers.toml` and the snapshot cache: [00-config-map](00-config-map.md)
 - Source: `modeltiers/src/modeltiers/`

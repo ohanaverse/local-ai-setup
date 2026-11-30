@@ -25,5 +25,6 @@ def test_every_path_is_under_tmp_path(tmp_path: Path) -> None:
     for name in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "MODELTIERS_OUT", "MODELTIERS_CACHE"):
         assert Path(os.environ[name]).is_relative_to(tmp_path), name
     assert paths.output_path().is_relative_to(tmp_path)
+    assert paths.output_path().name == "scores.toml"  # the file name the default has
     assert paths.cache_dir().is_relative_to(tmp_path)
     assert Path.home().is_relative_to(tmp_path)

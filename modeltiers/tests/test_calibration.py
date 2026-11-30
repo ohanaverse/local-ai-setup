@@ -111,11 +111,14 @@ def test_a_calibrated_run_leaves_nothing_unmatched_or_unresolved(
     assert "unresolved: 0 at or above a standard floor" in report
     doc = _written(out)
     # An array with no entries is absent from the file.
-    assert "unmapped" not in doc
+    assert "unmatched" not in doc
     assert "unresolved" not in doc
-    # One entry per keyed row; the key-less nomic row is written nowhere.
-    assert len(doc["models"]) == 7
-    assert "nomic-embed-text:latest" not in [m["model_name"] for m in doc["models"]]
+    # One entry per keyed identity (glm-5.3's two rows are one); the key-less
+    # nomic identity is written nowhere.
+    names = [m["identity_name"] for m in doc["models"]]
+    assert len(names) == 6
+    assert "gemma4-31b" in names
+    assert "nomic-embed-text" not in names
 
 
 def test_a_declared_key_becomes_a_candidate_with_both_gates_skipped(
@@ -154,7 +157,7 @@ def test_a_row_the_catalog_gains_is_reported_added_with_its_tier(
 ) -> None:
     # A file from before the catalog knew gemma4: the row is unmapped.
     assert cli.main(RUN, deps=_deps(specs, good_answers)) == 0
-    assert [u["model_name"] for u in _written(out)["unmapped"]] == ["gemma4:31b-mlx"]
+    assert [u["model_name"] for u in _written(out)["unmatched"]] == ["gemma4:31b-mlx"]
     capsys.readouterr()
     # The catalog gains the identity and wt names it on the row.
     later = T0 + timedelta(days=1)
@@ -171,13 +174,16 @@ def test_a_row_the_catalog_gains_is_reported_added_with_its_tier(
     ) in report
     doc = _written(out)
     assert doc["generated_at"] == "2026-10-13T15:58:00Z"
-    assert "unmapped" not in doc
-    (entry,) = [m for m in doc["models"] if m["model_name"] == "gemma4:31b-mlx"]
-    assert entry["canonical"] == "google/gemma-4-31b-it"
-    assert (entry["tier"], entry["reason"]) == ("unrated", "no_votes")
-    assert entry["basis"] == "inherited"
-    assert entry["open_weights"] is True
-    assert "resolved_by" not in entry
+    assert "unmatched" not in doc
+    (entry,) = [m for m in doc["models"] if m["identity_name"] == "gemma4-31b"]
+    assert (entry["display"], entry["assessment"]["label"]) == ("-", "unrated")
+    details = entry["details"]
+    assert details["rows"] == ["ollama/gemma4:31b-mlx"]
+    assert details["models_dev_key"] == "google/gemma-4-31b-it"
+    assert (details["tier"], details["reason"]) == ("unrated", "no_votes")
+    assert details["basis"] == "inherited"
+    assert entry["attributes"]["open_weights"] is True
+    assert "resolved_by" not in details
 
 
 def _recalibrated(tmp_path: Path) -> Path:

@@ -64,53 +64,72 @@ source = "discovered"
 tags = []
 ```
 
-### `~/.config/local-ai/tiers.toml`
+### `~/.config/local-ai/scores.toml`
 
 - **Owner:** `modeltiers`. `modeltiers run` replaces the whole file in one step (a temporary file beside it, then a rename); `--dry-run` leaves it alone. Never edit it by hand: the next run overwrites it. What a run decides is changed in the two committed data files, `modeltiers/src/modeltiers/data/aliases.toml` and `contracts.toml` ([12-model-tiers](12-model-tiers.md) steps 4 and 5).
 - **Consumers:** `modeltiers show` and `modeltiers explain`, and wt's model picker, which reads it (same path rule, `MODELTIERS_OUT` first) each time it builds its table and shows each model's tier in its TIER column; `wt profile slots candidates` shows its `context`, but a launch's `CLAUDE_CODE_MAX_CONTEXT_TOKENS` comes from the registry's `context_window` only ([12-model-tiers](12-model-tiers.md#see-tiers-in-the-wt-picker)). wt never writes it, and nothing routes or sorts on it.
 - **Purpose:** one advisory tier (`marathon`, `deep`, `standard`, `quick` or `unrated`) for every model `wt-model model list --json` reports apart from the native agent rows, with the votes and scores behind it, plus the candidates: models a source scores that are not in the inventory. See yours with `uv run --directory modeltiers modeltiers show`.
-- **Contract for readers:** a model absent from the file, or under `[[unmapped]]`, is `unrated`; a file that cannot be parsed is treated as absent. The format is [`docs/contracts/tiers.sample.toml`](../contracts/tiers.sample.toml).
-- **Env override:** `MODELTIERS_OUT` (a file path), else `$XDG_CONFIG_HOME/local-ai/tiers.toml`. It does **not** follow `WT_REGISTRY`: when the registry wt read is not `registry.toml` beside the output file and `MODELTIERS_OUT` is unset, `modeltiers run` refuses and exits 1, so an inventory from a scratch registry cannot replace this file (`run --dry-run` writes nothing, so it warns and goes on).
+- **Contract for readers:** a model absent from the file, or under `[[unmapped]]`, is `unrated`; a file that cannot be parsed is treated as absent. The format is [`docs/contracts/scores.sample.toml`](../contracts/scores.sample.toml).
+- **Env override:** `MODELTIERS_OUT` (a file path), else `$XDG_CONFIG_HOME/local-ai/scores.toml`. It does **not** follow `WT_REGISTRY`: when the registry wt read is not `registry.toml` beside the output file and `MODELTIERS_OUT` is unset, `modeltiers run` refuses and exits 1, so an inventory from a scratch registry cannot replace this file (`run --dry-run` writes nothing, so it warns and goes on).
 - `modeltiers` reads the inventory only through `wt-model model list --json`. It never opens `registry.toml` and never writes it, `config.yaml` or any wt state.
 
-Illustrative example from the test fixtures, not from any machine: the first two lines and the first `[[models]]` entry of [`docs/contracts/tiers.sample.toml`](../contracts/tiers.sample.toml), which `run` regenerates from `modeltiers/tests/fixtures/` and the sample inventory [`docs/contracts/model-list.sample.json`](../contracts/model-list.sample.json) — the test suite only pins it, it never rewrites the file (see `modeltiers/CLAUDE.md` for the regenerate procedure). Your models will differ.
+Illustrative example from the test fixtures, not from any machine: the first five lines and the first `[[models]]` entry (one per identity) of [`docs/contracts/scores.sample.toml`](../contracts/scores.sample.toml), which `run` regenerates from `modeltiers/tests/fixtures/` and the sample inventory [`docs/contracts/model-list.sample.json`](../contracts/model-list.sample.json) — the test suite only pins it, it never rewrites the file (see `modeltiers/CLAUDE.md` for the regenerate procedure). Your models will differ.
 
 ```toml
+schema = 1
+scorer = "modeltiers"
 generated_at = "2026-10-12T15:58:00Z"
+catalog_version = "fixture-1"
 contracts_version = "fixture-1"
 
 [[models]]
-provider_id = "ollama"
-model_name = "glm-5.3:cloud"
-registered = true
-canonical = "zhipuai/glm-5.3"
-tier = "standard"
-code = "S"
-confidence = "high"
-basis = "measured"
+identity_name = "glm-5.3"
+identity_family = "glm-5.3"
+display = "S44"
+sort = 44.3
+
+[models.attributes]
 open_weights = true
 tool_call = true
-context = 1048576
-context_basis = "host"
-card_kind = "huggingface"
-card_url = "https://huggingface.co/zai-org/GLM-5.3"
+context_ceiling = 1048576
+
+[models.assessment]
+rated = true
+label = "standard"
+summary = "score 44 (3 sources) · high confidence"
+confidence = "high"
+
+[models.details]
+models_dev_key = "zhipuai/glm-5.3"
+rows = [
+    "ollama/glm-5.3:cloud",
+    "openrouter/z-ai/glm-5.3",
+]
+chosen_row = "ollama/glm-5.3:cloud"
+tier = "standard"
+code = "S"
+basis = "measured"
 aligned_score = 44.3
 aligned_sources = [
     "intelligence_index",
     "arena_agent",
     "eci",
 ]
+context = 1048576
+context_basis = "host"
+card_kind = "huggingface"
+card_url = "https://huggingface.co/zai-org/GLM-5.3"
 notes = []
 
-[models.votes]
+[models.details.votes]
 intelligence_index = "standard"
 arena_agent = "standard"
 eci = "standard"
 
-[models.efforts]
+[models.details.efforts]
 arena_agent = "max"
 
-[models.scores]
+[models.details.scores]
 intelligence_index = 44.8
 coding_index = 74.8
 agentic_index = 53.1

@@ -41,14 +41,54 @@ def model_name(entry: Mapping[str, Any]) -> str:
     return f"{entry.get('provider_id', '?')}/{entry.get('model_name', '?')}"
 
 
-def entries(doc: Document, name: str) -> list[Mapping[str, Any]]:
-    """The `[[name]]` array as a list of tables. A file that holds a single
-    table, or a list of non-tables, where an array belongs is compared by
-    whatever it has instead: those read as absent."""
+def _tables(doc: Document, name: str) -> list[Mapping[str, Any]]:
     value = doc.get(name, [])
     if not isinstance(value, list):
         return []
     return [entry for entry in value if isinstance(entry, dict)]
+
+
+def _per_row(entry: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Transitional, until the readers read the identity-keyed file: one
+    per-row entry, in the shape the readers know, for each row of a
+    `[[models]]` identity entry (`details.rows`), each carrying the
+    identity's chosen-row fields. An entry without `details` is a per-row
+    entry from an older file and is kept as it is."""
+    details = entry.get("details")
+    if not isinstance(details, dict):
+        return [entry]
+    rows = details.get("rows")
+    shared: dict[str, Any] = {
+        key: value
+        for key, value in details.items()
+        if key not in ("models_dev_key", "rows", "chosen_row")
+    }
+    if "models_dev_key" in details:
+        shared["canonical"] = details["models_dev_key"]
+    assessment, attributes = table(entry.get("assessment")), table(entry.get("attributes"))
+    if "confidence" in assessment:
+        shared["confidence"] = assessment["confidence"]
+    shared.update({k: attributes[k] for k in ("open_weights", "tool_call") if k in attributes})
+    found: list[Mapping[str, Any]] = []
+    for row in rows if isinstance(rows, list) else []:
+        provider_id, _, model = str(row).partition("/")
+        found.append({"provider_id": provider_id, "model_name": model, **shared})
+    return found
+
+
+def entries(doc: Document, name: str) -> list[Mapping[str, Any]]:
+    """The `[[name]]` array as a list of tables. A file that holds a single
+    table, or a list of non-tables, where an array belongs is compared by
+    whatever it has instead: those read as absent. Transitional, until the
+    readers read the identity-keyed file: `models` reads each identity entry
+    as one entry per row (`_per_row`) and `unmapped` reads `[[unmatched]]`
+    too, so `show`, `explain`, the page and the change report read
+    `scores.toml` and an older per-row file alike."""
+    if name == "models":
+        return [row for entry in _tables(doc, name) for row in _per_row(entry)]
+    if name == UNMAPPED:
+        return _tables(doc, UNMAPPED) + _tables(doc, "unmatched")
+    return _tables(doc, name)
 
 
 def table(value: Any) -> Mapping[str, Any]:

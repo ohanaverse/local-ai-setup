@@ -40,4 +40,5 @@ class SourceUnavailable(ModelTiersError):
 
 
 class OutputFileError(ModelTiersError):
-    """`tiers.toml` is missing or unreadable when `show` or `explain` needs it."""
+    """`scores.toml`, the output file, is missing or unreadable when `show`
+    or `explain` needs it."""

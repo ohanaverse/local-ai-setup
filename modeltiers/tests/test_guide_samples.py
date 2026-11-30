@@ -66,7 +66,7 @@ def test_every_output_sample_in_the_guide_is_fixture_output(printed: str) -> Non
 
 
 def test_the_config_map_example_is_the_committed_sample() -> None:
-    section = CONFIG_MAP.read_text().split("### `~/.config/local-ai/tiers.toml`\n")[1]
+    section = CONFIG_MAP.read_text().split("### `~/.config/local-ai/scores.toml`\n")[1]
     (example,) = _blocks(section.split("\n### ")[0], "toml")
     head, entry = example.split("\n\n", 1)
     sample = SAMPLE.read_text()

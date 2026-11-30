@@ -4,6 +4,7 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -56,11 +57,12 @@ unresolved: 1 at or above a standard floor (each needs an [[alias]] or an [[igno
   epoch: 0 of 6 records unresolved, 1 ignored, 5 keys resolved
 """
 
+# The file's order: one identity after another, each identity's rows together.
 TABLE = """\
 T  tier      conf    model                         canonical
 S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3
-S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
 S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3
+S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813
 S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b
 -  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)
 Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3
@@ -115,7 +117,7 @@ MEDGEMMA_WARNING = (
 
 def failed(code: int, reason: str) -> str:
     """The last thing a failed `run` prints, on stderr."""
-    return f"\nERROR: modeltiers run FAILED (exit {code}): {reason}; tiers.toml was not written.\n"
+    return f"\nERROR: modeltiers run FAILED (exit {code}): {reason}; scores.toml was not written.\n"
 
 
 def first_report(out: Path, last: str) -> str:
@@ -181,7 +183,7 @@ def test_run_writes_the_contract_sample_and_reports(
     # the catalog key models.dev lacks.
     assert captured.err == CATALOG_NOTE_WARNING + MTPLX_WARNING + MEDGEMMA_WARNING
     assert without_timestamps(out.read_text()) == without_timestamps(SAMPLE.read_text())
-    assert [p.name for p in out.parent.iterdir()] == ["tiers.toml"]
+    assert [p.name for p in out.parent.iterdir()] == ["scores.toml"]
 
 
 def test_a_signal_too_few_models_share_is_warned_about_and_left_out(
@@ -202,14 +204,17 @@ def test_a_signal_too_few_models_share_is_warned_about_and_left_out(
     assert "alignment:" not in captured.out
     written = tomllib.loads(out.read_text())
     assert "alignment" not in written
-    # A model with an index keeps it as its score; one without has none.
-    by_name = {m["model_name"]: m for m in written["models"]}
-    assert by_name["glm-5.3:cloud"]["aligned_score"] == 44.8
-    assert by_name["glm-5.3:cloud"]["aligned_sources"] == ["intelligence_index"]
-    assert "aligned_score" not in by_name["deepseek-v4-pro:cloud"]
+    # A model with an index keeps it as its score; one without has none, so
+    # it has no `sort` and shows its tier's code alone (Ruling P2).
+    by_name = {m["identity_name"]: m for m in written["models"]}
+    assert (by_name["glm-5.3"]["display"], by_name["glm-5.3"]["sort"]) == ("S45", 44.8)
+    assert by_name["glm-5.3"]["details"]["aligned_sources"] == ["intelligence_index"]
+    deepseek = by_name["deepseek-v4-pro-0813"]
+    assert (deepseek["display"], "sort" in deepseek) == ("S", False)
+    assert "aligned_score" not in deepseek["details"]
     # The tiers are the ones a fitted run gives.
-    assert [m["tier"] for m in written["models"]] == [
-        m["tier"] for m in tomllib.loads(SAMPLE.read_text())["models"]
+    assert [m["assessment"]["label"] for m in written["models"]] == [
+        m["assessment"]["label"] for m in tomllib.loads(SAMPLE.read_text())["models"]
     ]
 
 
@@ -219,6 +224,41 @@ def test_dry_run_prints_the_same_report_and_writes_nothing(
     assert cli.main(DRY, deps=_deps(specs, good_answers)[0]) == 0
     assert capsys.readouterr().out == first_report(out, f"dry run: {out} not written\n")
     assert not out.parent.exists()
+
+
+def test_run_names_the_path_it_wrote(
+    specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(DRY, deps=_deps(specs, dict(good_answers))[0]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"dry run: {out} not written"
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"wrote {out}"
+    assert out.name == "scores.toml"
+
+
+def test_run_writes_the_installed_scorer_version(
+    specs: SourceSpecs, good_answers: Answers, out: Path
+) -> None:
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    written = tomllib.loads(out.read_text())
+    assert written["scorer_version"] == metadata.version("modeltiers")
+    assert list(written)[:3] == ["schema", "scorer", "scorer_version"]
+
+
+def test_a_first_run_beside_an_old_tiers_file_is_no_previous_run(
+    specs: SourceSpecs, good_answers: Answers, out: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An older modeltiers' tiers.toml in the same directory is neither read
+    # (the change report says there is no existing file, exit 0) nor removed.
+    old = out.parent / "tiers.toml"
+    old.parent.mkdir(parents=True)
+    old.write_text('generated_at = "2026-01-01T00:00:00Z"\n[[models]]\nprovider_id = "x"\n')
+    assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == first_report(out, f"wrote {out}\n")
+    assert "tiers.toml" not in captured.err
+    assert old.read_text().startswith('generated_at = "2026-01-01T00:00:00Z"\n')
+    assert sorted(p.name for p in out.parent.iterdir()) == ["scores.toml", "tiers.toml"]
 
 
 def test_snapshots_go_under_modeltiers_cache(
@@ -642,7 +682,7 @@ def test_a_catalog_error_exits_1_before_any_fetch(
     assert cli.main(argv, deps=deps) == 1
     assert capsys.readouterr().err.endswith(
         "ERROR: modeltiers run FAILED (exit 1): wt-model is not on PATH; install it "
-        "(make install) or pass --catalog FILE; tiers.toml was not written.\n"
+        "(make install) or pass --catalog FILE; scores.toml was not written.\n"
     )
     assert fetcher.calls == []
 
@@ -731,9 +771,12 @@ def test_rows_of_one_identity_that_disagree_are_a_warning_on_stderr(
         MEDGEMMA_WARNING + "warning: identity glm-5.3: rows disagree (ollama/glm-5.3:cloud quick, "
         "openrouter/z-ai/glm-5.3 standard); the lowest, quick, is written\n"
     )
-    # The file still has one entry per row, each with its own tier.
-    tiers = {m["model_name"]: m["tier"] for m in tomllib.loads(out.read_text())["models"]}
-    assert (tiers["glm-5.3:cloud"], tiers["z-ai/glm-5.3"]) == ("quick", "standard")
+    # The file has one entry for the identity, rated as its lowest row.
+    models = tomllib.loads(out.read_text())["models"]
+    (glm,) = [m for m in models if m["identity_name"] == "glm-5.3"]
+    assert (glm["display"], glm["assessment"]["label"]) == ("Q44", "quick")
+    assert glm["details"]["chosen_row"] == "ollama/glm-5.3:cloud"
+    assert glm["details"]["rows"] == ["ollama/glm-5.3:cloud", "openrouter/z-ai/glm-5.3"]
 
 
 # --- run: the redirected registry ---------------------------------------------
@@ -758,7 +801,7 @@ def test_a_redirected_registry_is_refused_before_any_fetch(
         1,
         "the inventory came from /home/owner/.config/local-ai/registry.toml, "
         f"which is not {default / 'registry.toml'}; refusing to replace "
-        f"{default / 'tiers.toml'} from it. Set MODELTIERS_OUT to write somewhere else",
+        f"{default / 'scores.toml'} from it. Set MODELTIERS_OUT to write somewhere else",
     )
     assert fetcher.calls == []
     assert not default.exists()
@@ -777,7 +820,7 @@ def test_dry_run_with_a_redirected_registry_reports_and_warns(
     default = tmp_path / "xdg-config" / "local-ai"
     assert cli.main(DRY, deps=_deps(specs, good_answers)[0]) == 0
     captured = capsys.readouterr()
-    out = default / "tiers.toml"
+    out = default / "scores.toml"
     assert captured.out == first_report(out, f"dry run: {out} not written\n")
     assert captured.err == (
         "warning: the inventory came from /home/owner/.config/local-ai/registry.toml, "
@@ -804,7 +847,7 @@ def test_the_registry_beside_the_default_output_file_is_accepted(
     deps, _ = _deps(specs, good_answers)
     argv = ["run", "--inventory", str(saved), "--catalog", str(CATALOG)]
     assert cli.main(argv, deps=deps) == 0
-    assert (default / "tiers.toml").exists()
+    assert (default / "scores.toml").exists()
 
 
 # --- run: sentinels and exit-code precedence ----------------------------------
@@ -935,7 +978,7 @@ def _reader_deps(now: datetime) -> cli.Deps:
 
 @pytest.fixture
 def written(specs: SourceSpecs, good_answers: Answers, capsys: pytest.CaptureFixture[str]) -> None:
-    """A `tiers.toml` generated at T0 from the golden fixtures."""
+    """A `scores.toml` generated at T0 from the golden fixtures."""
     assert cli.main(RUN, deps=_deps(specs, good_answers)[0]) == 0
     capsys.readouterr()
 
@@ -1038,7 +1081,7 @@ def test_show_html_that_cannot_be_written_exits_1(
 
 
 @pytest.mark.usefixtures("written")
-def test_show_html_refuses_to_replace_the_tiers_file_with_the_page(
+def test_show_html_refuses_to_replace_the_scores_file_with_the_page(
     out: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     before = out.read_text()
@@ -1046,13 +1089,13 @@ def test_show_html_refuses_to_replace_the_tiers_file_with_the_page(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
-        f"modeltiers: --html {out} is tiers.toml itself; name another file for the page\n"
+        f"modeltiers: --html {out} is scores.toml itself; name another file for the page\n"
     )
     assert out.read_text() == before
 
 
 @pytest.mark.usefixtures("written")
-def test_show_html_refuses_another_name_for_the_tiers_file(
+def test_show_html_refuses_another_name_for_the_scores_file(
     out: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     before = out.read_text()
@@ -1064,11 +1107,11 @@ def test_show_html_refuses_another_name_for_the_tiers_file(
         names.append(shouted)
     for name in names:
         assert cli.main(["show", "--html", str(name)], deps=_reader_deps(T0)) == 1
-        assert "is tiers.toml itself" in capsys.readouterr().err
+        assert "is scores.toml itself" in capsys.readouterr().err
         assert out.read_text() == before
 
 
-def test_show_html_without_a_tiers_file_writes_no_page(
+def test_show_html_without_a_scores_file_writes_no_page(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = tmp_path / "tiers.html"
@@ -1190,10 +1233,14 @@ ANTHROPIC_MOVED_URL = "https://vendor.example/anthropic/moved"
 
 
 def _card_urls(out: Path) -> dict[str, str]:
+    """Each written card link by key: a model's in its details, a candidate's flat."""
     document = tomllib.loads(out.read_text())
+    keyed = [
+        {"canonical": m["details"]["models_dev_key"], **m["details"]} for m in document["models"]
+    ]
     return {
         entry["canonical"]: entry["card_url"]
-        for entry in [*document["models"], *document["candidates"]]
+        for entry in [*keyed, *document["candidates"]]
         if "card_url" in entry
     }
 
@@ -1323,7 +1370,7 @@ def test_a_failed_run_ends_on_a_blank_line_and_one_capitalised_error_line(
     lines = capsys.readouterr().err.split("\n")
     assert lines[-1] == ""
     assert lines[-2].startswith("ERROR: modeltiers run FAILED (exit 3): ")
-    assert lines[-2].endswith("; tiers.toml was not written.")
+    assert lines[-2].endswith("; scores.toml was not written.")
     assert lines[-3] == ""
     assert "warning: " in lines[0]  # the warnings stay above it
 

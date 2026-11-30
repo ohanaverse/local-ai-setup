@@ -2,7 +2,18 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import pytest
+from conftest import per_row
+
 from modeltiers import changes
+
+
+@pytest.fixture
+def document(document: dict[str, Any]) -> dict[str, Any]:
+    """Transitional, until the readers read the identity-keyed file: the
+    golden `scores.toml` as the per-row document the change report reads."""
+    return per_row(document)
+
 
 PATH = Path("/config/local-ai/tiers.toml")
 STEADY = [

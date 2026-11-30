@@ -4,9 +4,18 @@ import re
 from datetime import timedelta
 from typing import Any
 
-from conftest import T0
+import pytest
+from conftest import T0, per_row
 
 from modeltiers import cards, page, show
+
+
+@pytest.fixture
+def document(document: dict[str, Any]) -> dict[str, Any]:
+    """Transitional, until the readers read the identity-keyed file: the
+    golden `scores.toml` as the per-row document the page reads."""
+    return per_row(document)
+
 
 _DATA = re.compile(r'<script id="data" type="application/json">(.*?)</script>', re.DOTALL)
 _COLUMNS = re.compile(r"const COLUMNS = \[(.*?)^\s*\];", re.DOTALL | re.MULTILINE)
@@ -40,8 +49,8 @@ def test_a_row_per_model_unmapped_row_and_candidate_in_file_order(
     rows = page.page_rows(document)
     assert [(row["kind"], row["name"], row["tier"]) for row in rows] == [
         ("model", "ollama/glm-5.3:cloud", "standard"),
-        ("model", "ollama/deepseek-v4-pro:cloud", "standard"),
         ("model", "openrouter/z-ai/glm-5.3", "standard"),
+        ("model", "ollama/deepseek-v4-pro:cloud", "standard"),
         ("model", "ollama/qwen3.8:27b-mlx", "standard"),
         ("model", "ollama/medgemma:27b", "unrated"),
         ("model", "ollama/minimax-m3:cloud", "quick"),

@@ -10,6 +10,7 @@ from pathlib import Path
 
 OUT_ENV = "MODELTIERS_OUT"
 CACHE_ENV = "MODELTIERS_CACHE"
+OUTPUT_FILE = "scores.toml"  # the default output file's name, in the messages too
 
 
 def _base(env: Mapping[str, str], xdg_var: str, home_dir: str) -> Path:
@@ -23,13 +24,14 @@ def _base(env: Mapping[str, str], xdg_var: str, home_dir: str) -> Path:
 
 
 def output_path(env: Mapping[str, str] | None = None) -> Path:
-    """`tiers.toml`: MODELTIERS_OUT, else `$XDG_CONFIG_HOME/local-ai/tiers.toml`,
-    else `~/.config/local-ai/tiers.toml`."""
+    """`scores.toml`: MODELTIERS_OUT, else `$XDG_CONFIG_HOME/local-ai/scores.toml`,
+    else `~/.config/local-ai/scores.toml`: the path wt reads by default. An
+    older modeltiers' `tiers.toml` in the same directory is never read."""
     env = os.environ if env is None else env
     override = env.get(OUT_ENV, "")
     if override:
         return Path(override)
-    return _base(env, "XDG_CONFIG_HOME", ".config") / "local-ai" / "tiers.toml"
+    return _base(env, "XDG_CONFIG_HOME", ".config") / "local-ai" / OUTPUT_FILE
 
 
 def cache_dir(env: Mapping[str, str] | None = None) -> Path:

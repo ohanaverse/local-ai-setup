@@ -73,11 +73,11 @@ def _warn(message: str) -> None:
 
 def _run_failed(code: int, reason: str) -> None:
     """The last thing a failed `run` prints: a blank line, then one line that
-    says in capitals that it failed and that `tiers.toml` was not written, so
+    says in capitals that it failed and that `scores.toml` was not written, so
     it is not mistaken for one more note among the report's lines."""
     print(
         f"\nERROR: modeltiers run FAILED (exit {code}): {reason.rstrip('.')}; "
-        "tiers.toml was not written.",
+        "scores.toml was not written.",
         file=sys.stderr,
     )
 
@@ -96,7 +96,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser(
-        "run", help="fetch, resolve, assign, print the change report, write tiers.toml"
+        "run", help="fetch, resolve, assign, print the change report, write scores.toml"
     )
     run.add_argument(
         "--dry-run",
@@ -123,7 +123,7 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="read saved `wt-model identity list --json` output instead of running wt-model",
     )
-    shown = commands.add_parser("show", help="print the tier table from tiers.toml")
+    shown = commands.add_parser("show", help="print the tier table from scores.toml")
     shown.add_argument("--candidates", action="store_true", help="list the candidates too")
     shown.add_argument(
         "--sort",
@@ -177,7 +177,7 @@ def _parser() -> argparse.ArgumentParser:
 def _check_registry(inventory: Inventory, *, dry_run: bool) -> None:
     """Refuse a run whose inventory came from a redirected registry: wt
     follows WT_REGISTRY and the output path does not, so a scratch inventory
-    would replace the real tiers.toml. `--dry-run` writes nothing, so it goes
+    would replace the real scores.toml. `--dry-run` writes nothing, so it goes
     on and says that the same run without it would stop here."""
     if paths.out_is_overridden() or paths.registry_is_beside_output(inventory.registry):
         return
@@ -274,7 +274,15 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
         )
         return EXIT_SENTINEL
     out = paths.output_path()
-    document = output.build_document(assignment, inventory, sources, now)
+    document = output.build_document(
+        assignment,
+        inventory,
+        sources,
+        now,
+        catalog_version=catalog.version,
+        scorer_version=output.scorer_version(),
+    )
+    # A first run has no previous file: "no existing file", never an error.
     previous = output.read_previous(out)
     if previous is None and out.exists():
         _warn(f"{out} cannot be read as TOML; it is treated as absent")
@@ -288,8 +296,8 @@ def _run(args: argparse.Namespace, deps: Deps) -> int:
     else:
         output.write_document(out, document)
         if not args.offline:
-            # tiers.toml is already on disk: a failed cleanup must not reach
-            # main's "tiers.toml was not written" line.
+            # scores.toml is already on disk: a failed cleanup must not reach
+            # main's "scores.toml was not written" line.
             try:
                 for result in sources.results():
                     snapshots.prune(cache, result.name)
@@ -308,10 +316,10 @@ def _show(args: argparse.Namespace, deps: Deps) -> int:
     if args.html is not None:
         target: Path = args.html.resolve()
         # The same file, not the same spelling: on a file system that ignores
-        # case `TIERS.toml` is tiers.toml, and the two paths differ.
+        # case `SCORES.toml` is scores.toml, and the two paths differ.
         if target.exists() and target.samefile(paths.output_path()):
             raise ConfigError(
-                f"--html {target} is tiers.toml itself; name another file for the page"
+                f"--html {target} is scores.toml itself; name another file for the page"
             )
         output.write_text(target, page.page_html(document, now, sort=args.sort))
         print(f"wrote {target}")

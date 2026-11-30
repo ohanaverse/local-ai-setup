@@ -5,10 +5,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import T0
+from conftest import T0, per_row
 
 from modeltiers import show
 from modeltiers.pipeline import Assignment
+
+
+@pytest.fixture
+def document(document: dict[str, Any]) -> dict[str, Any]:
+    """Transitional, until the readers read the identity-keyed file: the
+    golden `scores.toml` as the per-row document `show` reads it."""
+    return per_row(document)
+
 
 ATTRIBUTION = [
     "modelsdev: models.dev (https://models.dev), MIT",
@@ -21,8 +29,8 @@ ATTRIBUTION = [
 TABLE = [
     "T  tier      conf    model                         canonical",
     "S  standard  high    ollama/glm-5.3:cloud          zhipuai/glm-5.3",
-    "S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813",
     "S  standard  high    openrouter/z-ai/glm-5.3       zhipuai/glm-5.3",
+    "S  standard  high    ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813",
     "S  standard  low     ollama/qwen3.8:27b-mlx        alibaba/qwen3.8-27b",
     "-  unrated   none    ollama/medgemma:27b           google/medgemma-27b  (no_votes)",
     "Q  quick     high    ollama/minimax-m3:cloud       minimax/MiniMax-M3",
@@ -362,8 +370,8 @@ def test_sorting_by_model_is_alphabetical_and_by_context_is_largest_first(
     by_context = _models(show.table_lines(document, sort="context"))
     assert by_context[:4] == [
         "ollama/glm-5.3:cloud",  # 1048576
-        "ollama/deepseek-v4-pro:cloud",  # 1048576
         "openrouter/z-ai/glm-5.3",  # 1048576
+        "ollama/deepseek-v4-pro:cloud",  # 1048576
         "ollama/minimax-m3:cloud",  # 512000
     ]
 
@@ -461,6 +469,8 @@ WIDE = [
     "   aligned  src  model                         canonical",
     "S  standard  high    T      1048576      44.8    0.0215    155.61      74.8      53.1"
     "      44.3    3  ollama/glm-5.3:cloud          zhipuai/glm-5.3",
+    "S  standard  high    T      1048576      44.8    0.0215    155.61      74.8      53.1"
+    "      44.3    3  openrouter/z-ai/glm-5.3       zhipuai/glm-5.3",
     "S  standard  high    T      1048576         -    0.0134    155.31         -         -"
     "      43.5    2  ollama/deepseek-v4-pro:cloud  deepseek/deepseek-v4-pro-0813",
 ]
@@ -470,7 +480,7 @@ def test_the_wide_table_adds_open_weights_context_and_the_scores(
     document: dict[str, Any],
 ) -> None:
     lines = show.table_lines(document, candidates=True, wide=True)
-    assert lines[:3] == WIDE
+    assert lines[:4] == WIDE
     # A key with no models.dev rows and no scores knows none of them; a local
     # build has no served context.
     assert lines[5] == (
@@ -514,7 +524,7 @@ def test_the_wide_table_ends_its_scores_with_the_aligned_score_and_its_source_co
     document: dict[str, Any],
 ) -> None:
     lines = show.table_lines(document, candidates=True, wide=True)
-    heading, glm, deepseek = (line.split() for line in lines[:3])
+    heading, glm, deepseek = (lines[i].split() for i in (0, 1, 3))
     assert heading[10:12] == ["aligned", "src"]
     assert glm[10:12] == ["44.3", "3"]
     assert deepseek[10:12] == ["43.5", "2"]
