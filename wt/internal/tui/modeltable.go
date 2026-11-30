@@ -161,6 +161,16 @@ func windowNote(r tableRow) string {
 	return "ctx " + windows.Short(w.Tokens) + " (" + why + ")"
 }
 
+// windowShortNote is windowNote's short form, the CTX cell after "ctx "
+// ("ctx 262k*", "ctx 1M"): what the mode line shows when the whole note does
+// not fit. "" when the window is unknown.
+func windowShortNote(r tableRow) string {
+	if windowOf(r).Tokens <= 0 {
+		return ""
+	}
+	return "ctx " + ctxCell(r)
+}
+
 func padRunes(s string, w int) string { return tuilayout.PadRunes(s, w) }
 
 func maxRunes(min int, ss ...string) int { return tuilayout.MaxRunes(min, ss...) }
@@ -269,7 +279,7 @@ func renderTable(rows []tableRow, agent string, refs map[string]int, lastID stri
 			padRunes(runningText(r.Row), 7), padRunes(cost[i], costW), padRunes(ctx[i], ctxW),
 			padRunes(c1[i], w1), padRunes(c7[i], w7), padRunes(c30[i], w30),
 		}
-		it := &modelItem{model: r.Model, line: cols.Line(cells), cells: cells, cols: cols, marked: lastID != "" && r.Model.ID == lastID, ref: refs[r.Model.ID], cost: costNote(r), window: windowNote(r), tier: scoreOf(r).notes()}
+		it := &modelItem{model: r.Model, line: cols.Line(cells), cells: cells, cols: cols, marked: lastID != "" && r.Model.ID == lastID, ref: refs[r.Model.ID], cost: costNote(r), window: windowNote(r), windowShort: windowShortNote(r), tier: scoreOf(r).notes()}
 		switch r.Action() {
 		case catalog.ActionBlock:
 			it.blocked, it.blockedShort = r.BlockReason(), r.shortBlock
@@ -277,10 +287,10 @@ func renderTable(rows []tableRow, agent string, refs map[string]int, lastID stri
 			it.start = true
 		}
 		if r.Profile != nil {
-			// The slot line takes the mode line's place for this row
-			// (slotLine), so the item carries the profile and its slots'
-			// scores, and no price or score note.
-			it.profile, it.cost, it.window, it.tier, it.slotTiers = r.Profile, "", "", nil, r.slotTiers
+			// The slot line takes the mode line's place for this row, after
+			// the window (profileModeLine), so the item carries the profile
+			// and its slots' scores, and no price or score note.
+			it.profile, it.cost, it.tier, it.slotTiers = r.Profile, "", nil, r.slotTiers
 		}
 		items = append(items, it)
 	}

@@ -415,6 +415,68 @@ func TestCtxCellMarksADefault(t *testing.T) {
 	}
 }
 
+// TestModeLineWindowFallsBackToShort pins that a long window note gives way
+// to its short form rather than vanishing: an alias resting on a default
+// target with a long id makes "ctx 262k (default, set by <id>)" too wide to
+// sit beside the price at 76 columns, and "ctx 262k*" still says the window
+// and that it is a default. Where the whole note fits, it is shown.
+func TestModeLineWindowFallsBackToShort(t *testing.T) {
+	r := ctxRow("alias/long", 262144, windows.SourceDefault)
+	r.Model.WindowLimiter = "openrouter/some-vendor/a-very-long-model-name-that-fills-the-line"
+	r.Model.Cost = config.ModelCost{InputPricePerMillion: f64(0.45), OutputPricePerMillion: f64(1.9)}
+	it := renderTable([]tableRow{r}, "claude", nil, "").items[0]
+	got := remoteModeLine(it, 76)
+	if !strings.Contains(got, "cost 0.45/-/1.9") || !strings.Contains(got, "ctx 262k*") || strings.Contains(got, "set by") {
+		t.Errorf("76 columns: mode line = %q, want the price and the short window \"ctx 262k*\"", got)
+	}
+	if got := remoteModeLine(it, 200); !strings.Contains(got, "ctx 262k (default, set by "+r.Model.WindowLimiter+")") {
+		t.Errorf("200 columns: mode line = %q, want the whole window note", got)
+	}
+}
+
+// TestProfileModeLineNamesTheWindow pins the line under the table for a
+// highlighted slot-profile row: its window note leads (the CTX cell is gone
+// on a narrow terminal, and the slot line used to take the mode line's place
+// entirely, so a profile's window was shown nowhere), then the slots, which
+// still give way to "+N more" in the room left; when not even the count fits
+// beside the whole note, the short one ("ctx 1M"), and beside neither, the
+// slot line alone; a blocked profile shows only its reason. It also checks the real frame at 80 columns.
+func TestProfileModeLineNamesTheWindow(t *testing.T) {
+	prof := slotLineRow()
+	prof.Check.Profile.Context = 1000000
+	row := tableRow{Row: catalog.Row{Model: config.Model{ID: "profile/big"}, Profile: prof}}
+	tbl := renderTable([]tableRow{ctxRow("a/one", 262144, windows.SourceSet), row}, "claude", nil, "")
+	it := tbl.items[1]
+	const note = "ctx 1M (profile override)"
+	const opus = "opus* glm-5.2:cloud"
+	for _, c := range []struct {
+		width int
+		want  string
+	}{
+		{200, note + "   " + opus + " · fable kimi-k3:cloud · sonnet glm-5.3-flash:cloud · haiku qwen3.8"},
+		{76, note + "   " + opus + " · +3 more"},
+		{40, note + "   +4 more"},
+		{34, "ctx 1M   +4 more"}, // 25 + 3 + 7 = 35 does not fit: the short note
+		{15, "+4 more"},          // 6 + 3 + 7 = 16 does not either: the slot line alone
+	} {
+		if got := profileModeLine(it, c.width); got != c.want {
+			t.Errorf("width %d: profileModeLine = %q, want %q", c.width, got, c.want)
+		}
+	}
+	blocked := slotLineRow()
+	blocked.Check.Profile.Context = 1000000
+	blocked.Verdict, blocked.Reason = catalog.ActionBlock, "slot haiku: omlx/qwen3.8 is not on disk"
+	bt := renderTable([]tableRow{{Row: catalog.Row{Model: config.Model{ID: "profile/b"}, Profile: blocked}}}, "claude", nil, "")
+	if got := profileModeLine(bt.items[0], 76); got != blocked.Reason {
+		t.Errorf("blocked: profileModeLine = %q, want the reason alone", got)
+	}
+
+	m := pickerOver(t, tbl, 80, 24)
+	if view := m.View(); !strings.Contains(view, note+"   "+opus+" · +3 more") {
+		t.Errorf("80 columns: the view lacks the profile's window and its slots:\n%s", view)
+	}
+}
+
 // TestWindowNoteSources pins the mode line's window note for each source, so
 // the highlighted row says in words what the CTX cell's mark only hints at:
 // a default, a stated window, an alias's minimum, an alias resting on a

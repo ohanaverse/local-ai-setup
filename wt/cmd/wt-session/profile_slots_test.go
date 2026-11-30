@@ -569,9 +569,9 @@ func TestProfileShowMasksTheHeaderToken(t *testing.T) {
 }
 
 // TestProfileShowWindowLine pins the context line when a slot model's window
-// is the server's default: the number is marked "*" and the line says that a
-// slot model has no stated window, so the declared value is not read as one
-// the owner chose. A profile with its own `context` key keeps the "set by the
+// is the server's default: the number, the value the session declares, is
+// marked "*" and the line says that a slot model has no stated window, so the
+// declared value is not read as one the owner chose. A profile with its own `context` key keeps the "set by the
 // profile context key" text, with the slot models' marked minimum after it.
 func TestProfileShowWindowLine(t *testing.T) {
 	f := newFakeModelServer(t,

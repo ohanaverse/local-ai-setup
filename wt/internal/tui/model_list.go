@@ -58,9 +58,11 @@ type modelItem struct {
 	// price.
 	cost string
 	// window is the row's context window as the mode line names it, with its
-	// source ("ctx 262k (default)", windowNote); "" when unknown or for a
-	// profile row, whose slot line takes the mode line's place.
-	window string
+	// source ("ctx 262k (default)", "ctx 1M (profile override)", windowNote);
+	// "" when unknown. windowShort is its short form ("ctx 262k*",
+	// windowShortNote), used when the whole note does not fit.
+	window      string
+	windowShort string
 	// tier is the row's score as the mode line names it for the highlighted
 	// row, longest form first (scoreView.notes: the scorer's label and
 	// summary); nil when the scorer wrote neither.
