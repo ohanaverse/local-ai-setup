@@ -57,13 +57,16 @@ ocr version                                        # open-code-review v1.14.5 (â
     enforces coverage). Trade-off per upstream: OCR's native review agent,
     positioning and reflection do not run in this mode.
 
-  On this machine the native skill is installed **for pi only**
+  On this machine the native skill is installed **for pi and claude**
   (2026-11-30): `~/.pi/agent/skills/open-code-review/` copied from the repo
   (`git clone --depth 1 --filter=blob:none --sparse` + `sparse-checkout set
-  skills/open-code-review`). pi discovers its own `<agent dir>/skills/`;
-  the shared `~/.agents/skills/` was deliberately not used so claude and codex
-  don't pick it up. claude/codex can get it later with the same copy or
-  `npx skills add`.
+  skills/open-code-review`), then `cp -R` of that folder to
+  `~/.claude/skills/open-code-review/` (the two copies are identical; the
+  skill has no agent-specific content). Each agent discovers its own
+  `<agent dir>/skills/`; the shared `~/.agents/skills/` was deliberately not
+  used so codex doesn't pick it up. codex can get it later with the same copy
+  or `npx skills add`. The delegate skill is not installed anywhere (native
+  mode already has the wt-model gateway as its provider).
 
 ### Where OCR keeps its state
 
