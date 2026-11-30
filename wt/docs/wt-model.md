@@ -397,8 +397,9 @@ the window as the catalog row's `context` and its source as `context_source`
 when it is positive, else 262144. An alias row's is the smallest of its
 targets', never withheld (a target on the default counts at 262144 and the
 alias reads `default`); an `[[aliases]]` entry may carry its own
-`context_window` (a positive whole number), which wt reads and which replaces
-the derived value, but no command writes it yet. A native row that states no
+`context_window` (a positive whole number), which replaces the derived value
+(source `set`) and is written by `wt-model alias set --context-window N`
+([the alias commands](#wt-model-alias)). A native row that states no
 window has none: no `context`, no `context_source`, `-` in the picker. Claude Code reads it to declare
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` ([claude-wt.md](wt-agents/claude-wt.md#context-window-of-a-gateway-model)).
 pi uses the same window for its `models.json` entries
@@ -496,15 +497,18 @@ hold several; `config.AliasFault`). An alias id never equals a model id, and pro
 ```bash
 wt-model alias list [--json]
 wt-model alias list --toml
-wt-model alias set <alias/name> --target ID[:ORDER]... [--accept-smaller-window] [--dry-run]
+wt-model alias set <alias/name> --target ID[:ORDER]... [--context-window N] [--accept-smaller-window] [--dry-run]
 wt-model alias apply <file> [--dry-run] [--accept-smaller-window]
 wt-model alias rename <alias/old> <alias/new> [--dry-run]
 wt-model alias rm <alias/name>... | --finished [--yes] [--force-in-use]
 ```
 
 `list` needs neither a model server nor the proxy: ALIAS, TARGETS
-(`order:model`), CONTEXT (the smallest window over all targets, `-` when any
-is unknown), SESSIONS (client sessions of the running model server; `-` when
+(`order:model`), CONTEXT (the window the alias declares: its own
+`context_window`, else the smallest over its targets, a target stating none
+reading the 262144 default; a `*` after the number says the window rests on
+that default, as in the picker's CTX column, and `-` means a target the
+registry cannot use), SESSIONS (client sessions of the running model server; `-` when
 no server record answers; a record that cannot be read, or one whose server
 is not running, is one note, `wt-model: note: could not read client sessions
 from the model server (<why>) — no alias is counted as in use`, and the
@@ -517,7 +521,10 @@ pair is not set or the database cannot be read). A **REDIRECT** column
 TARGETS are its target alias's. `--json` prints one
 document, [alias-list.sample.json](../../docs/contracts/alias-list.sample.json),
 with `null` for an unknown `sessions` or `routed` (and for a `context` no window can be worked out for, such as a target the registry cannot use; a target stating no window reads the 262144 default), and for
-`redirect_to` on an ordinary alias. An alias the
+`redirect_to` on an ordinary alias. `context_source` (`set`, the alias's own
+override; `derived`, the smallest of stated target windows; `default`, an
+answer resting on a target that states none) sits beside `context` and is left
+out when `context` is null. An alias the
 registry cannot use is listed with a warning. No output carries a route's
 parameters.
 
@@ -545,7 +552,19 @@ id, target, order and the 8-character hash `h8`, never the parameters),
 changes nothing and writes no row at all when no proxy pair is set. The rows
 and the targets left without one (a stopped local model, a Claude subscription
 model while its hazard check is blocked) come from the same planner as the
-write, so the preview says what the write does. When the database half cannot
+write, so the preview says what the write does.
+
+`--context-window N` gives the alias its own window in tokens (a whole number
+from 1; a negative or too large value is a plain error, exit 1), which replaces
+the smallest-of-targets window. `0` removes the override. Left out, a set keeps
+the override the alias already holds, so re-pointing the targets never drops
+it. The shrink rule above compares effective windows, so lowering an override,
+or removing a 500000 one that leaves a 262144 window, asks. The dry run's
+`context: <old> -> <new>` line shows both windows, a `*` marking one that rests
+on the default. An override **above** the smallest target window is written
+(you may know better than the registry) and one stderr line says which target
+limits it: `wt-model: note: alias/x: 1,000,000 is above target openrouter/big
+at 262,144; a session may compact too late on it`, exit 0. When the database half cannot
 run (the proxy does not answer, `store_model_in_db` is off) the preview says
 so instead of rows, in the write's own words.
 
@@ -606,6 +625,14 @@ window change and rows; `no change: <id>` for the others), then one `dry run:
 nothing was changed` line for the whole file, and changes nothing; it runs
 the write's own apply over a copy of the registry, so it refuses what the
 real run refuses (an alias `apply` cannot repair included) in the same words.
+A file entry may carry `context_window = N` (a positive whole number): it is
+written as `set --context-window N` is, and the entry is `no change` only when
+its targets and that number equal the registry's. An entry **without** the key
+keeps the override the registry holds (the dry run's `context:` line shows it
+unchanged); apply is additive and never removes one, so clearing is `alias set
+--context-window 0`. The same override note is printed on stderr for each
+changed alias that earns one, and `list --toml` prints `context_window` after
+`targets` for an alias that has one, so `apply` of its output is a no-op.
 When any window gets smaller, **one** question
 names every such alias and asks y/N (default No); `--accept-smaller-window`
 answers yes, and without a terminal or on an answer of no it exits 3 with
@@ -1066,7 +1093,7 @@ screen closes, as for the Models tab, and the tab shows `LiteLLM routes
 pending (sync on quit)` once it has written.
 
 The table: ALIAS, TARGETS (`1:model,2:model`, lowest order tried first), CONTEXT
-(the window the alias declares: its own `context_window`, else the smallest over its targets, a target with none stated counting at 262144; `-` only when none can be worked out, such as a target the registry cannot use), ROUTED (`yes`
+(the window the alias declares: its own `context_window`, else the smallest over its targets, a target with none stated counting at 262144 and marked `*`; `-` only when none can be worked out, such as a target the registry cannot use), ROUTED (`yes`
 when LiteLLM's database has a row for it, `no`, `?` when the database was not
 read; a footer line says why) and SESSIONS (client sessions of the running
 model server using it; `-` with no server, `?` when a running server's
