@@ -25,7 +25,7 @@ The ranking is only as current as the scores file the model server reads (writte
 wt profile slots candidates --json > /tmp/candidates.json
 ```
 
-Read `scores_generated_at` and `stale_sources`. If `scores_generated_at` is `null` (the plain table's first line then says why, as `scores: <reason>`), older than 7 days, or `stale_sources` is not empty, tell the user which, and offer to refresh with the scorer's own command. For modeltiers:
+Read `scores_generated_at` and `stale_sources`. If `scores_generated_at` is `null` (the plain table's first line then says why, as `scores: <reason>`), older than 7 days, or `stale_sources` is not empty, tell the user which, and offer to refresh with the scorer's own command. The `--json` document has no `problem` key, so also run the plain `wt profile slots candidates` (no `--json`) once and read its first lines: a `scores: <problem>` line there means the server flagged the file even though the JSON looked healthy (for example an identity-catalog version mismatch keeps the scores and sends `problem` alongside a healthy `generated_at`) — tell the user and offer the refresh for that too. For modeltiers:
 
 ```bash
 uv run --directory modeltiers modeltiers run     # add --dry-run first if the user wants to see the report without writing
