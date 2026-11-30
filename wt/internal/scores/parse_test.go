@@ -74,6 +74,19 @@ status = 3
 		t.Errorf("bad scorer: Usable = %v, Scorer = %q", name.Usable, name.Info.Scorer)
 	}
 	noteWith(t, name, "scorer is not a valid label")
+
+	// An absent key is "missing", never blamed as a bad value.
+	absent := Parse([]byte("schema = 1\n"+entry("a")), nil)
+	if !absent.Usable {
+		t.Errorf("absent header keys: Usable = false")
+	}
+	noteWith(t, absent, "scorer is missing")
+	noteWith(t, absent, "generated_at is missing")
+	for _, n := range absent.Notes {
+		if strings.Contains(n, "not a valid label") || strings.Contains(n, "not an RFC 3339") {
+			t.Errorf("absent key blamed as a bad value: %q", n)
+		}
+	}
 }
 
 // TestParseFatalProblems pins every reason a file gives no scores at all, with

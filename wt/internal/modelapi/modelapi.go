@@ -187,7 +187,7 @@ type ScoresInfo struct {
 // ClampScore makes s one printable line of at most max runes: tab, newline and
 // carriage return become a space, every other control rune and every bidi
 // control rune is dropped, runs of white space collapse, and the result is cut
-// to max runes (max <= 0 gives ""). It is modelping.Clean's algorithm plus the
+// to max runes, with a space the cut leaves at the end dropped (max <= 0 gives ""). It is modelping.Clean's algorithm plus the
 // cut; modelping imports this package, so the rule is carried here and a test
 // in modelping pins the two together. The host, the client wall and the
 // session screens all call it.
@@ -206,7 +206,7 @@ func ClampScore(s string, max int) string {
 	}, s)
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > max {
-		s = string(r[:max])
+		s = strings.TrimRight(string(r[:max]), " ")
 	}
 	return s
 }

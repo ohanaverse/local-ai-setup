@@ -222,10 +222,15 @@ reader resolves it — the key is never printed, only masked.
   `/Users/user_name/.config/local-ai/scores.toml` (the file's format:
   [wt-scores.md](wt-scores.md)). A value that is not a
   string, or is blank, is ignored with one warning naming the key and the
-  type (never the value) and the default file is used: the warning is a
-  `scores:` line on stderr of `wt-model model list` (which reads `[scoring]`
-  on every run, as serve does on every request, so an edit needs no restart);
-  serve itself drops it and uses the default file silently. `litellm set` and
+  type (never the value) and the default file is used; a `scoring` that is
+  not a table at all (`scoring = 3`) gets one warning of the same kind. The
+  warnings come from `config.ScoringSettings`: `wt-model model list` prints
+  each as a `scores:` line on stderr (it reads `[scoring]` on every run, as
+  serve does on every request, so an edit needs no restart). `config.ScoringFile`,
+  the bare path, drops them, so a caller that can print uses the former.
+  Serve prints nothing but tells sessions: while it ignores the setting, the
+  scores status they read carries a fixed, path-free problem sentence (see the
+  `scores` object below). `litellm set` and
   `wt-model gateway` keep the table as written; an older `wt-model litellm
   set` or `wt litellm set` drops it, as it does `[gateway]`.
 - The key is the file's content with surrounding whitespace trimmed. A
@@ -902,7 +907,10 @@ missing or partly unusable (`no scores file`, `scores file cannot be read`,
 `scores file is not valid TOML`, `scores file has no integer schema (wt reads
 schema 1)`, `scores file schema N is not supported (wt reads schema 1)`,
 `scores file has no usable entries`, or `scores file was written against
-identity catalog "A", this one is "B"`). The key list is the host's: the
+identity catalog "A", this one is "B"`; and, appended after a `; ` to any of
+these or alone, `the host's [scoring] file setting is unusable (see wt-model
+model list); the default scores file is used` while serve ignores a refused
+`[scoring]` setting). The key list is the host's: the
 file's path never goes on the wire, and a path a problem line might name is
 replaced by `the scores file`. Every string is one printable line (`scorer` and
 `generated_at` at most 40 runes, `problem` at most 200).

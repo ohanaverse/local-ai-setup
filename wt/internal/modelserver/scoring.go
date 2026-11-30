@@ -25,41 +25,32 @@ type Scoring struct {
 // without a restart. The scores file goes through scores.Load's stat-keyed
 // cache; the catalog is parsed afresh each time (measured under 3 ms a call,
 // see BenchmarkDefaultScoring). It never fails: what is wrong is the
-// Result's Info.Problem and Notes, and the catalog's notes.
-//
-// The wt-model home's [scoring] table is read through config.ScoringSettings
-// so that a config.toml that does not parse, or a [scoring] file value that
-// is refused, is not lost when the default path takes over: the host's detail
-// leads the Notes (as `wt-model model list` shows it), and when the scores
-// file is then unusable the Problem a session sees gains one path-free clause
-// naming the cause. A usable file answers as before: sessions are told
-// nothing about a setting the host fell back from.
+// Result's Info.Problem and Notes, and the catalog's notes. A [scoring] file
+// setting the home config refuses (a wrong type, blank, or a config.toml that
+// does not parse) falls back to the default scores file, and a session is told
+// so through Info.Problem; the setting's own warning names the host's config
+// path, so only this fixed, path-free sentence goes on the wire.
 func defaultScoring() Scoring {
 	l := identity.Load(identity.DefaultOverlayPath())
-	sh, warns, serr := config.ScoringSettings()
-	var pre []string
-	if serr != nil {
-		pre = append(pre, "scores: "+serr.Error()+"; the default scores file is used")
+	sh, warns, err := config.ScoringSettings()
+	ignored := err != nil || len(warns) != 0
+	if ignored {
 		sh = config.ScoringHome{}
 	}
-	for _, w := range warns {
-		pre = append(pre, "scores: "+w)
-	}
 	res := scores.Load(scores.Path(sh.File), &l.Catalog)
-	if len(pre) > 0 {
-		// A fresh slice: res.Notes may be the process cache's own.
-		res.Notes = append(pre, res.Notes...)
-		if !res.Usable && res.Info.Problem != "" {
-			res.Info.Problem += settingFaultClause
+	if ignored {
+		if res.Info.Problem == "" {
+			res.Info.Problem = problemScoringSetting
+		} else {
+			res.Info.Problem += "; " + problemScoringSetting
 		}
 	}
 	return Scoring{Result: res, Catalog: &l.Catalog, Join: scores.NewJoiner(&l.Catalog, res.Index)}
 }
 
-// settingFaultClause ends a session's scores problem when the host's [scoring]
-// setting was refused and the default path was read instead. It names no path
-// and no value.
-const settingFaultClause = " (the wt-model config.toml [scoring] setting was not used)"
+// problemScoringSetting is what a session reads when the host's [scoring] file
+// setting was refused. It carries no path or value from the host's config.
+const problemScoringSetting = "the host's [scoring] file setting is unusable (see wt-model model list); the default scores file is used"
 
 // scoring is this request's read through Deps.Scoring; the zero Scoring (no
 // scores, a nil Joiner) when the seam is unset.

@@ -71,9 +71,9 @@ few dozen identities).
 | key | type | required | rule |
 |---|---|---|---|
 | `schema` | integer | yes | must be `1`. Absent or not an integer, or any other number: no scores at all |
-| `scorer` | string | yes | `[a-z0-9._-]{1,40}`. Absent too, or anything else: ignored with a note, and the scores stay usable with no scorer name to show |
+| `scorer` | string | yes | `[a-z0-9._-]{1,40}`. Absent (the note says `scorer is missing`) or anything else (`scorer is not a valid label`): ignored with a note, and the scores stay usable with no scorer name to show |
 | `scorer_version` | string | no | at most 40 printable characters. Otherwise ignored with a note |
-| `generated_at` | RFC 3339 time | yes | a TOML datetime or an RFC 3339 string, with an offset (or `Z`), shown in UTC. A local datetime, a bare date or time, a string without an offset, an instant past year 9999 UTC, absent or invalid: a note, and no generated time |
+| `generated_at` | RFC 3339 time | yes | a TOML datetime or an RFC 3339 string, with an offset (or `Z`), shown in UTC. A local datetime, a bare date or time, a string without an offset, an instant past year 9999 UTC or anything else invalid (`generated_at is not an RFC 3339 time`), or absent (`generated_at is missing`): a note, and no generated time |
 | `catalog_version` | string | no | the `version` of the identity catalog the scorer joined against; at most 40 printable characters. A value that differs from wt's catalog is a `Problem` that keeps the scores (see the join) |
 | `[sources.<name>]` | table | no | one per data source; `status = "ok"` means fresh, any other status (or none) marks the source stale, and the first 64 stale ones (by name) are listed. wt reads only `status`; an empty name, a name over 40 characters or one that is not printable is skipped with a note |
 | `[[models]]` | array of tables | yes | the entries below, the first 5000 of them. A file with no usable entry gives no scores |

@@ -10,7 +10,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/identity"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/scores"
@@ -139,55 +138,29 @@ func TestDefaultScoringReadsEachRequest(t *testing.T) {
 	}
 }
 
-// TestDefaultScoringNamesARefusedScoringSetting pins that serve does not lose
-// a [scoring] fault when the default path takes over: a config.toml that does
-// not parse (or a non-string file value) leads Result.Notes as it does for
-// `wt-model model list`, and when the scores file is then unusable the
-// session-facing Problem gains a clause that names neither a path nor a
-// value. A usable file leaves the Problem empty: sessions are told nothing
-// about a setting the host fell back from.
-func TestDefaultScoringNamesARefusedScoringSetting(t *testing.T) {
+// TestDefaultScoringTellsSessionsARefusedScoringSetting pins that a [scoring]
+// file the home config refuses (a wrong type) no longer vanishes: the default
+// scores file is used and the Result's Problem says so, in a sentence that
+// carries neither the host's config path nor the value.
+func TestDefaultScoringTellsSessionsARefusedScoringSetting(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "scores.toml")
 	t.Setenv(scores.Env, file)
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	home := config.ProxyHomePath()
-	writeFile(t, home, "[scoring\nfile = \"SECRET-VALUE\"\n")
-
-	sc := defaultScoring()
-	if sc.Result.Usable || !strings.HasSuffix(sc.Result.Info.Problem, settingFaultClause) {
-		t.Errorf("unparseable config, no scores file: usable %v, problem %q, want the setting clause", sc.Result.Usable, sc.Result.Info.Problem)
-	}
-	if len(sc.Result.Notes) == 0 || !strings.HasPrefix(sc.Result.Notes[0], "scores: ") {
-		t.Errorf("notes = %q, want a leading scores: note", sc.Result.Notes)
-	}
-	for _, n := range append([]string{sc.Result.Info.Problem}, sc.Result.Notes...) {
-		if strings.Contains(n, "SECRET-VALUE") {
-			t.Errorf("a problem or note quotes a config value: %q", n)
-		}
-	}
-	if w := scoresInfoWire(sc.Result); strings.Contains(w.Problem, dir) {
-		t.Errorf("the wire problem names a host path: %q", w.Problem)
-	}
-
-	writeFile(t, home, "[scoring]\nfile = 7\n")
-	if sc = defaultScoring(); !strings.HasSuffix(sc.Result.Info.Problem, settingFaultClause) || len(sc.Result.Notes) == 0 || !strings.Contains(sc.Result.Notes[0], "[scoring] file") {
-		t.Errorf("non-string file: problem %q, notes %q", sc.Result.Info.Problem, sc.Result.Notes)
-	}
-
 	id := firstShippedIdentity(t)
 	writeFile(t, file, scoresFile(id))
-	sc = defaultScoring()
-	if !sc.Result.Usable || sc.Result.Info.Problem != "" {
-		t.Errorf("usable file: usable %v, problem %q, want no problem", sc.Result.Usable, sc.Result.Info.Problem)
-	}
-	if len(sc.Result.Notes) == 0 || !strings.Contains(sc.Result.Notes[0], "[scoring] file") {
-		t.Errorf("usable file: notes = %q, want the host's setting note kept", sc.Result.Notes)
-	}
 
-	writeFile(t, home, "[scoring]\nfile = \""+file+"\"\n")
-	if sc = defaultScoring(); !sc.Result.Usable || len(sc.Result.Notes) != 0 {
-		t.Errorf("a good setting: usable %v, notes %q, want a clean read", sc.Result.Usable, sc.Result.Notes)
+	if p := defaultScoring().Result.Info.Problem; p != "" {
+		t.Fatalf("no [scoring] table: problem %q, want none", p)
+	}
+	writeFile(t, filepath.Join(dir, "wt-model", "config.toml"), "[scoring]\nfile = 31337\n")
+	sc := defaultScoring()
+	if !sc.Result.Usable {
+		t.Errorf("the default scores file should still load: %+v", sc.Result.Info)
+	}
+	p := sc.Result.Info.Problem
+	if p != problemScoringSetting || strings.Contains(p, dir) || strings.Contains(p, "31337") {
+		t.Errorf("problem = %q, want the fixed path-free sentence", p)
 	}
 }
 
