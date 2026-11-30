@@ -1038,6 +1038,69 @@ func TestLaunchStaysQuietWithoutAMistakenPath(t *testing.T) {
 	}
 }
 
+// runLaunchNotes runs runLaunch for agent and m with cmd.Env set to env, the
+// user's own CLAUDE_CODE_MAX_CONTEXT_TOKENS set to userVar ("" is unset), and
+// returns what wt printed to osStderr. The command is `true`, so no agent runs.
+func runLaunchNotes(t *testing.T, agent string, m config.Model, env []string, userVar string) string {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CODE_MAX_CONTEXT_TOKENS", userVar)
+	truePath, err := exec.LookPath("true")
+	if err != nil {
+		t.Skip("`true` not available")
+	}
+	cmd := exec.Command(truePath)
+	cmd.Env = env
+	notes := &bytes.Buffer{}
+	oldDir, oldOut := shellDir, osStderr
+	shellDir = func() (string, error) { return "", errors.New("no shell dir") }
+	osStderr = notes
+	t.Cleanup(func() { shellDir, osStderr = oldDir, oldOut })
+	captureFile(t, &os.Stdout, func() {
+		err = runLaunch(cmd, agent, m, &config.Config{}, nil, nil, runTail{})
+	})
+	if err != nil {
+		t.Fatalf("runLaunch: %v", err)
+	}
+	return notes.String()
+}
+
+// TestRunLaunchNotesADefaultWindowWtDeclared pins that a claude launch of a
+// model whose window is the server's default prints the default-window note
+// once even though wt itself declared that window in the command's
+// environment (the guard once treated any declaration as a reason to stay
+// quiet, so only pi got the note), and that it stays quiet when someone else
+// declared a window: the user's own environment, or a different value in the
+// command's environment (a profile overlay replaced wt's). An unknown window
+// keeps its old rule (silenced by any declaration) and pi is unchanged.
+func TestRunLaunchNotesADefaultWindowWtDeclared(t *testing.T) {
+	guess := config.Model{ID: "omlx/g", HostContext: 262144, HostContextSource: "default"}
+	const wantFix = "wt-model model edit omlx/g --context-window N"
+	wtDeclared := []string{"PATH=/usr/bin", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144"}
+
+	got := runLaunchNotes(t, "claude", guess, wtDeclared, "")
+	if !strings.Contains(got, "using the default 262144") || !strings.Contains(got, wantFix) || strings.Count(got, "wt: note:") != 1 {
+		t.Errorf("claude, wt declared: notes = %q, want the default-window note once", got)
+	}
+	if got := runLaunchNotes(t, "claude", guess, wtDeclared, "500000"); got != "" {
+		t.Errorf("claude, user env declared: notes = %q, want none", got)
+	}
+	replaced := []string{"PATH=/usr/bin", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=100000"}
+	if got := runLaunchNotes(t, "claude", guess, replaced, ""); got != "" {
+		t.Errorf("claude, cmd.Env declares another value: notes = %q, want none", got)
+	}
+	unknown := config.Model{ID: "omlx/b"}
+	if got := runLaunchNotes(t, "claude", unknown, wtDeclared, ""); got != "" {
+		t.Errorf("claude, unknown window with a declaration: notes = %q, want none", got)
+	}
+	if got := runLaunchNotes(t, "claude", unknown, []string{"PATH=/usr/bin"}, ""); !strings.Contains(got, "has no known context window") {
+		t.Errorf("claude, unknown window, no declaration: notes = %q, want the unknown note", got)
+	}
+	if got := runLaunchNotes(t, "pi", guess, nil, ""); !strings.Contains(got, "using the default 262144") {
+		t.Errorf("pi: notes = %q, want the default-window note", got)
+	}
+}
+
 // agentSessionFixture sets up what used to make wt resume by itself: a fake
 // `claude` that records its arguments, a HOME holding a prior claude session
 // for the launch directory, and a non-native model on the model server's

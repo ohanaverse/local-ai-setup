@@ -318,6 +318,61 @@ func TestWindowNoteDefaultSource(t *testing.T) {
 	}
 }
 
+// TestEnvWindowValue pins the helper that reads the window variable out of an
+// exec.Cmd-style environment: the last entry wins (as in a process
+// environment), an absent variable is not found, and an empty value is found.
+func TestEnvWindowValue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		env   []string
+		want  string
+		found bool
+	}{
+		{"absent", []string{"A=1", "CLAUDE_CODE_MAX_CONTEXT_TOKENS_X=2"}, "", false},
+		{"one", []string{"A=1", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=5"}, "5", true},
+		{"last wins", []string{"CLAUDE_CODE_MAX_CONTEXT_TOKENS=5", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=7"}, "7", true},
+		{"empty", []string{"CLAUDE_CODE_MAX_CONTEXT_TOKENS="}, "", true},
+	} {
+		if got, found := EnvWindowValue(tc.env); got != tc.want || found != tc.found {
+			t.Errorf("%s: EnvWindowValue = (%q, %v), want (%q, %v)", tc.name, got, found, tc.want, tc.found)
+		}
+	}
+}
+
+// TestLaunchWindowNote pins when a single-model launch prints the window
+// note: a claude default-source model is noted although wt declared it in the
+// command's environment, silenced by the user's own declaration or a
+// different value in the command's environment; an unknown window is
+// silenced by any declaration; other agents follow WindowNote.
+func TestLaunchWindowNote(t *testing.T) {
+	guess := config.Model{ID: "omlx/g", HostContext: 262144, HostContextSource: "default"}
+	unknown := config.Model{ID: "omlx/b"}
+	stated := config.Model{ID: "omlx/s", HostContext: 1000, HostContextSource: "set"}
+	own := []string{claudeContextVar + "=262144"}
+	other := []string{claudeContextVar + "=100000"}
+	for _, tc := range []struct {
+		name     string
+		agent    string
+		m        config.Model
+		cmd, usr []string
+		note     bool
+	}{
+		{"default, wt declared", "claude", guess, own, nil, true},
+		{"default, user declared", "claude", guess, own, other, false},
+		{"default, cmd differs", "claude", guess, other, nil, false},
+		{"default, cmd silent", "claude", guess, nil, nil, true},
+		{"unknown, wt-less", "claude", unknown, nil, nil, true},
+		{"unknown, cmd declared", "claude", unknown, own, nil, false},
+		{"unknown, user declared", "claude", unknown, nil, own, false},
+		{"stated", "claude", stated, []string{claudeContextVar + "=1000"}, nil, false},
+		{"pi default", "pi", guess, nil, own, true},
+	} {
+		if got := LaunchWindowNote(tc.agent, tc.m, tc.cmd, tc.usr); (got != "") != tc.note {
+			t.Errorf("%s: note = %q, want note=%v", tc.name, got, tc.note)
+		}
+	}
+}
+
 // TestSlotWindowNoteDefaultSource pins the same note for a slot profile: a
 // profile with no `context` whose default slot (or another slot with a
 // window) rests on a default window names that model and the fix, though the

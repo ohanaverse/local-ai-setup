@@ -203,6 +203,48 @@ func EnvDeclaresWindow(env []string) bool {
 	return false
 }
 
+// EnvWindowValue is the value env ("KEY=VALUE" entries, as an exec.Cmd
+// carries them) gives Claude Code's context-window variable, and whether env
+// names it at all. The last entry wins, as it does for a process environment.
+func EnvWindowValue(env []string) (string, bool) {
+	value, found := "", false
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, claudeContextVar+"="); ok {
+			value, found = v, true
+		}
+	}
+	return value, found
+}
+
+// LaunchWindowNote is the note a single-model launch prints: WindowNote for
+// agent and m, held back when someone else already settled the window. cmdEnv
+// is the built command's environment (wt's own declaration included, so for
+// claude it is never a reason to stay quiet about a default window) and
+// userEnv the environment wt was started from. For claude: the user's own
+// declaration silences every note; a default-source model is noted unless
+// cmdEnv declares a value other than the model's (a profile overlay replaced
+// wt's); an unknown window is noted only while neither environment declares
+// one. Other agents are noted as WindowNote says.
+func LaunchWindowNote(agent string, m config.Model, cmdEnv, userEnv []string) string {
+	note := WindowNote(agent, m)
+	if note == "" || agent != "claude" {
+		return note
+	}
+	if EnvDeclaresWindow(userEnv) {
+		return ""
+	}
+	if !m.Native && m.HostContext > 0 {
+		if v, ok := EnvWindowValue(cmdEnv); ok && v != "" && v != strconv.Itoa(m.HostContext) {
+			return ""
+		}
+		return note
+	}
+	if EnvDeclaresWindow(cmdEnv) {
+		return ""
+	}
+	return note
+}
+
 // SlotWindowNote is WindowNote for a slot-profile launch: "" unless the
 // profile declares no window at all (no `context` key, no window for the
 // default slot, nothing in the profile's env), in which case it names the
