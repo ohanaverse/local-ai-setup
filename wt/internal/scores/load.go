@@ -35,6 +35,9 @@ type loader struct {
 	mu sync.Mutex // held for the whole load: one read and parse at a time
 	// limit is the most bytes read (MaxFileSize; tests lower it).
 	limit int64
+	// beforeOpen, when set, runs between the stat and the open (a test swaps
+	// the file for a named pipe there).
+	beforeOpen func()
 	// afterOpen, when set, runs after the open and the cache check and before
 	// the read (a test grows the file there).
 	afterOpen func()
@@ -63,7 +66,9 @@ func Load(path string, cat *identity.Catalog) Result {
 
 // load is Load on one loader. The order is the safety property: the path is
 // statted before it is opened, so a named pipe is refused without being
-// opened (an open would block); the size is judged from the stat, so an
+// opened (an open would block), and the open itself never waits
+// (openNoBlock), so a pipe swapped in between is refused from the opened
+// file's own stat, before any read; the size is judged from the stat, so an
 // oversized file is never read; and the read stops one byte past the limit, so
 // a file that grows after the stat cannot be read without bound. Nothing a
 // failure produced is cached.
@@ -84,7 +89,10 @@ func (l *loader) load(path string, cat *identity.Catalog) Result {
 	if p := l.refuse(fi); p != "" {
 		return fail(p)
 	}
-	f, err := os.Open(path)
+	if l.beforeOpen != nil {
+		l.beforeOpen()
+	}
+	f, err := openNoBlock(path)
 	if err != nil {
 		return fail(statProblem(err))
 	}

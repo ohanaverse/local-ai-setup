@@ -222,7 +222,10 @@ reader resolves it — the key is never printed, only masked.
   `/Users/user_name/.config/local-ai/scores.toml` (the file's format:
   [wt-scores.md](wt-scores.md)). A value that is not a
   string, or is blank, is ignored with one warning naming the key and the
-  type (never the value) and the default file is used. `litellm set` and
+  type (never the value) and the default file is used; a `scoring` that is
+  not a table at all (`scoring = 3`) gets one warning of the same kind. The
+  warnings come from `config.ScoringSettings`; `config.ScoringFile`, the bare
+  path, drops them, so a caller that can print uses the former. `litellm set` and
   `wt-model gateway` keep the table as written; an older `wt-model litellm
   set` or `wt litellm set` drops it, as it does `[gateway]`.
 - The key is the file's content with surrounding whitespace trimmed. A

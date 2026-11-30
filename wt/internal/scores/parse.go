@@ -31,10 +31,17 @@ const notePrefix = "scores: "
 const (
 	maxNesting = 64 // brackets and braces open at once
 	maxKeyDots = 16 // dots outside strings and comments in one key or value
+	// maxTableHeaders bounds the `[[` array-table headers that start a line. The
+	// decoder builds a table for every one before maxEntries is applied, so a
+	// file under MaxFileSize made only of `[[models]]` lines would cost hundreds
+	// of MiB. It is above maxEntries on purpose: a file with a few more entries
+	// than wt reads still parses, with the note that counts the rest.
+	maxTableHeaders = 4 * maxEntries
 )
 
 // nestingTooDeep scans the file's bytes once, with no allocation, for a
-// bracket or brace depth over maxNesting or a run of more than maxKeyDots dots
+// bracket or brace depth over maxNesting, more than maxTableHeaders `[[`
+// headers at the start of a line, or a run of more than maxKeyDots dots
 // outside strings and comments, skipping strings of every kind and comments.
 // The dots are counted per key: the count starts again at a newline, an `=`, a
 // comma or a bracket or brace, so a one-line array of floats (one dot each) is
@@ -42,11 +49,15 @@ const (
 // square of its length, is refused. It is deliberately crude: a header's own
 // brackets count, a closer with nothing open is ignored, and a false positive
 // only costs a hostile-looking file its scores. A file a scorer writes stays
-// far under both bounds.
+// far under all three bounds.
 func nestingTooDeep(data []byte) bool {
-	depth, dots := 0, 0
+	depth, dots, headers := 0, 0, 0
+	lineStart := true // only blanks since the last newline
 	for i := 0; i < len(data); i++ {
-		switch c := data[i]; c {
+		c := data[i]
+		atStart := lineStart
+		lineStart = c == '\n' || (atStart && (c == ' ' || c == '\t'))
+		switch c {
 		case '\n', '=', ',':
 			dots = 0
 		case '#':
@@ -55,6 +66,11 @@ func nestingTooDeep(data []byte) bool {
 			}
 		case '[', '{':
 			dots = 0
+			if c == '[' && atStart && i+1 < len(data) && data[i+1] == '[' {
+				if headers++; headers > maxTableHeaders {
+					return true
+				}
+			}
 			if depth++; depth > maxNesting {
 				return true
 			}
@@ -300,13 +316,19 @@ func modelsOf(v any) []any {
 // ignored.
 func (d *rawDoc) parseHeader(doc map[string]any) {
 	d.info.StaleSources = []string{}
-	if s, ok := doc["scorer"].(string); ok && validLabel(s) {
+	scorer, hasScorer := doc["scorer"]
+	if s, ok := scorer.(string); ok && validLabel(s) {
 		d.info.Scorer = s
+	} else if !hasScorer {
+		d.note("scorer is missing")
 	} else {
 		d.note("scorer is not a valid label (ignored)")
 	}
-	if s, ok := timeString(doc["generated_at"]); ok {
+	generated, hasGenerated := doc["generated_at"]
+	if s, ok := timeString(generated); ok {
 		d.info.GeneratedAt = s
+	} else if !hasGenerated {
+		d.note("generated_at is missing")
 	} else {
 		d.note("generated_at is not an RFC 3339 time")
 	}

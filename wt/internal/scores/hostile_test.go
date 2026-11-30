@@ -60,6 +60,10 @@ func TestNestingScanLimits(t *testing.T) {
 		{"many keys at the limit on one line", "x = {" + strings.Repeat(strings.Repeat("a.", maxKeyDots)+"a = 1, ", 500) + "b = 1}\n", false},
 		{"600 floats on one line", "x = [" + strings.Repeat("1.5, ", 600) + "]\n", false},
 		{"600 floats in a details array", hdr + "[models.details]\nrows = [" + strings.Repeat("0.25,\n", 600) + "]\n", false},
+		{"table headers at the limit", strings.Repeat("[[models]]\n", maxTableHeaders), false},
+		{"table headers over the limit", strings.Repeat("[[models]]\n", maxTableHeaders+1), true},
+		{"indented table headers over the limit", strings.Repeat("  \t[[models]]\n", maxTableHeaders+1), true},
+		{"double brackets mid-line are not headers", strings.Repeat("x = [[1], [2]]\n", maxTableHeaders+1), false},
 		{"dots in a version value", "v = 1.2.3\nw = 2026-11-29T12:00:00.123Z\n", false},
 	}
 	for _, c := range cases {
