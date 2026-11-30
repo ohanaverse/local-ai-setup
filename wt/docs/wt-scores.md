@@ -13,8 +13,9 @@ This page is the specification of the file for the author of a scorer.
 program that writes this format works the same way. The parser is
 `wt/internal/scores`; the fixture
 [`docs/contracts/scores.sample.toml`](../../docs/contracts/scores.sample.toml)
-is exactly what `modeltiers run` writes over its test fixtures, and wt's tests
-read it, so the format cannot change in one place only.
+is the file modeltiers' writer must reproduce over its test fixtures (checked
+by the writer's tests once the stack's last PR flips it), and wt's tests read
+it, so the format cannot change in one place only.
 
 ## Where wt reads it
 
@@ -41,22 +42,43 @@ session machine.
 - `scorer` is a label to show, not an authority: nothing is granted to a file
   because of the name it gives itself.
 - Every string wt takes from the file reaches a screen only if it is
-  printable text within its cap. Control characters, invalid UTF-8 and over-long
-  strings drop the entry (or the header value) with a note.
+  printable text within its cap. Control characters and over-long strings drop
+  the entry (or the header value) with a note. Invalid UTF-8 anywhere is not
+  valid TOML: it rejects the whole file (`scores file is not valid TOML`), not
+  one entry.
 - The file is read to at most 16 MiB; a larger one, a special file (a named
   pipe, a device) and a directory are refused without being read.
+
+### Limits
+
+What a hostile or broken file can make wt do is bounded:
+
+| limit | value | what happens past it |
+|---|---|---|
+| file size | 16 MiB | `scores file is over 16 MiB`, no scores |
+| open brackets and braces at once | 64 | `scores file is not valid TOML`, no scores |
+| dots in one key (a run of dots with no `=`, `,`, bracket, brace or newline between) | 16 | `scores file is not valid TOML`, no scores. A one-line array of floats is fine; a dotted key of 18 parts is not |
+| entries | 5000 | the rest are ignored, one note counts them |
+| stale sources listed | 64 | the rest are ignored, one note counts them |
+| notes | 20 | one last line counts the others |
+| `identity_name`, `identity_family` | 80 characters | the entry is dropped |
+| `display`, `label`, `summary` | 12, 24, 120 characters | the entry is dropped |
+| `scorer_version`, `catalog_version`, a source name | 40 characters | the value is ignored (a source: skipped) with a note |
+
+A file a scorer writes stays far under all of them (the shipped catalog has a
+few dozen identities).
 
 ## Top-level keys
 
 | key | type | required | rule |
 |---|---|---|---|
 | `schema` | integer | yes | must be `1`. Absent or not an integer, or any other number: no scores at all |
-| `scorer` | string | no | `[a-z0-9._-]{1,40}`. Anything else is ignored with a note |
+| `scorer` | string | yes | `[a-z0-9._-]{1,40}`. Absent too, or anything else: ignored with a note, and the scores stay usable with no scorer name to show |
 | `scorer_version` | string | no | at most 40 printable characters. Otherwise ignored with a note |
-| `generated_at` | RFC 3339 time | yes | a TOML datetime or an RFC 3339 string, shown in UTC. Absent or invalid: a note, and no generated time |
+| `generated_at` | RFC 3339 time | yes | a TOML datetime or an RFC 3339 string, with an offset (or `Z`), shown in UTC. A local datetime, a bare date or time, a string without an offset, an instant past year 9999 UTC, absent or invalid: a note, and no generated time |
 | `catalog_version` | string | no | the `version` of the identity catalog the scorer joined against; at most 40 printable characters. A value that differs from wt's catalog is a `Problem` that keeps the scores (see the join) |
-| `[sources.<name>]` | table | no | one per data source; `status = "ok"` means fresh, any other status (or none) marks the source stale. wt reads only `status`; a name over 40 characters or not printable is skipped with a note |
-| `[[models]]` | array of tables | yes | the entries below. A file with no usable entry gives no scores |
+| `[sources.<name>]` | table | no | one per data source; `status = "ok"` means fresh, any other status (or none) marks the source stale, and the first 64 stale ones (by name) are listed. wt reads only `status`; an empty name, a name over 40 characters or one that is not printable is skipped with a note |
+| `[[models]]` | array of tables | yes | the entries below, the first 5000 of them. A file with no usable entry gives no scores |
 
 Unknown keys and tables are ignored at every level. A scorer may keep private
 tables of its own (modeltiers writes `[inventory]`, `[alignment]`,
@@ -68,7 +90,7 @@ tables of its own (modeltiers writes `[inventory]`, `[alignment]`,
 |---|---|---|---|
 | `identity_name` | string | yes | the identity catalog's canonical model name; at most 80 printable characters; the join key. Empty, missing or not printable drops the entry |
 | `identity_family` | string | no | the catalog's family for that identity; at most 80 printable characters. A value that differs from the catalog's is a note and the entry is still used |
-| `display` | string | yes | 1 to 12 printable characters, the table cell (`S44`). `"-"` means the model is listed but not scored. Anything else drops the entry |
+| `display` | string | yes | 1 to 12 printable characters with no leading or trailing space, the table cell (`S44`). `"-"` means the model is listed but not scored. Anything else drops the entry |
 | `sort` | number | no | a finite number (an integer counts), higher sorts first. Absent, non-numeric, `nan` or `inf` on a scored entry: the entry is kept, shows its `display`, sorts last, and costs one note. Ignored when `display = "-"` |
 | `[models.attributes]` | table | no | facts about the model, below |
 | `[models.assessment]` | table | no | the scorer's verdict, below |
@@ -90,7 +112,7 @@ tables of its own (modeltiers writes `[inventory]`, `[alignment]`,
 | `label` | string | at most 24 printable characters (`standard`). Over the cap drops the entry |
 | `summary` | string | at most 120 printable characters, one line. Over the cap drops the entry |
 | `confidence` | string | `high`, `medium`, `low` or `none`; any other value reads as absent |
-| `measured_at` | RFC 3339 time | when the score was measured, shown in UTC; invalid reads as absent |
+| `measured_at` | RFC 3339 time | when the score was measured, with an offset (or `Z`) as for `generated_at`, shown in UTC; anything else reads as absent |
 
 `[models.details]` is read by nobody in wt. Put whatever helps a person see how
 a score came about (modeltiers writes the registry rows it reached, the source
@@ -114,8 +136,8 @@ provider's own model name:
   the file and joins it, and reports that the scorer's catalog was another
   version. A fatal problem is never replaced by this one.
 - **Unknown identities are counted, not dropped.** Entries the catalog lacks
-  stay in the index and cost one note giving how many (`3 scored identities are
-  not in the catalog (they are never joined)`).
+  (`-` entries included) stay in the index and cost one note giving how many
+  (`3 identities in the file are not in the catalog (they are never joined)`).
 
 A model with no entry shows no score. Nothing in wt rates a model itself.
 
@@ -133,7 +155,7 @@ line once the cutover lands; nothing prints either yet.
 | the file cannot be opened or read | `scores file cannot be read` |
 | the path is not a regular file | `scores file is not a regular file` |
 | the file is over 16 MiB | `scores file is over 16 MiB` |
-| not valid TOML (also an absurd nesting depth) | `scores file is not valid TOML` |
+| not valid TOML (invalid UTF-8, a nesting depth or a dotted key over the limits above too) | `scores file is not valid TOML` |
 | `schema` absent or not an integer | `scores file has no integer schema (wt reads schema 1)` |
 | `schema` is another number, here `N` | `scores file schema N is not supported (wt reads schema 1)` |
 | no entry survived its rules | `scores file has no usable entries` |
@@ -144,13 +166,18 @@ An entry is dropped, with a note naming its position in the file, when:
 - it is not a table;
 - `identity_name` is empty, missing or not printable text, or over 80 characters;
 - `identity_family` is not printable or over 80 characters;
-- `display` is empty, over 12 characters or not printable;
-- `label` or `summary` is over its cap or not printable.
+- `display` is empty, over 12 characters, not printable or has a leading or
+  trailing space;
+- `label` or `summary` is over its cap or not printable;
+- it is past the first 5000 entries (one note counts all of those).
+
+A repeated identity is dropped too (also after `supersedes`): the first entry
+is kept and one note names the repeat.
 
 An entry is kept with a note, never dropped, for an absent or unusable `sort`
-(it sorts last), a repeated identity (the first is used) and a family that
-differs from the catalog's. Notes are one line each, start with `scores: `, and
-are capped at 20 with a final line counting the rest.
+(it sorts last) and a family that differs from the catalog's. Notes are one
+line each, start with `scores: `, and are capped at 20 with a final line
+counting the rest. A result with no notes has an empty list, never none.
 
 ## How the file is cached
 
@@ -159,16 +186,18 @@ modification time in nanoseconds and the size. Edit the file and the next read
 sees it. A rewrite that keeps both the size and the modification time (an
 in-place rewrite of identical length within one filesystem timestamp tick) is
 not seen until either changes; a scorer that writes a new file and renames it
-over the old one always changes the time. The cache holds what the file says,
+over the old one normally changes the time (it does not on a filesystem whose
+clock ticks slower than two writes). The cache holds what the file says,
 not a join, so a change of the identity catalog takes effect with the file
 untouched.
 
 ## Writing a scorer
 
-1. Write `schema = 1`, a `scorer` label and `generated_at` in RFC 3339.
+1. Write `schema = 1`, a `scorer` label and `generated_at` in RFC 3339 with an
+   offset or `Z` (a naive local datetime is not a time to wt).
 2. Write `catalog_version` as the `version` of the identity catalog you joined
-   against (`wt-model identity list` shows the catalog; the shipped one is
-   mirrored at
+   against (`wt-model identity list --json` gives it as `catalog_version`; the
+   shipped catalog is mirrored at
    [`docs/contracts/identity-catalog.toml`](../../docs/contracts/identity-catalog.toml)).
 3. One `[[models]]` per identity, keyed by the catalog's `identity_name`. Add
    an entry with `display = "-"` for a model you know and chose not to score;
@@ -178,16 +207,17 @@ untouched.
    leave the key out; do not write `nan`.
 6. Put private working under `[models.details]` or in tables of your own.
 7. Write the file to a temporary name and rename it over the target, so a
-   reader never sees half a file and the size or time always changes.
+   reader never sees half a file and the size or time normally changes.
 8. Check the result against this page and the fixture; once the cutover lands,
    `wt-model model list` shows the score each row is given and says why when
    the file gives none.
 
 ## Example
 
-The head and first entry of the contract fixture. The file is what
-modeltiers writes; `[models.details]` and the private tables (`[inventory]`,
-`[sources.*]` beyond `status`, `[alignment]`) are opaque to wt.
+An abridged example: the head and first entry of the contract fixture (its
+other entries, the `[inventory]` and `[alignment]` tables and the rest of the
+sources are left out). `[models.details]`, the private tables and every source
+key beyond `status` are opaque to wt.
 
 ```toml
 schema = 1
