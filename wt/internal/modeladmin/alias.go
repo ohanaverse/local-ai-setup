@@ -398,7 +398,8 @@ func AliasViews(cfg *config.Config) []AliasView {
 				v.Targets[i].Order = i + 1
 			}
 		}
-		v.Context, v.Limiting = windows.Alias(cfg, a)
+		w, limiting := windows.Alias(cfg, a)
+		v.Context, v.Limiting = w.Tokens, limiting
 		out = append(out, v)
 	}
 	return out
@@ -599,10 +600,12 @@ type WindowChange struct {
 func AliasWindowChange(cfg *config.Config, req AliasRequest) WindowChange {
 	w := WindowChange{}
 	w.After, w.Alias = ConfigWithAlias(cfg, req)
-	w.New, _ = windows.Alias(w.After, w.Alias)
+	after, _ := windows.Alias(w.After, w.Alias)
+	w.New = after.Tokens
 	if old, ok := cfg.AliasByID(req.ID); ok {
 		w.Had = true
-		w.Old, _ = windows.Alias(cfg, old)
+		before, _ := windows.Alias(cfg, old)
+		w.Old = before.Tokens
 	}
 	w.Shrinks = w.Had && w.Old > 0 && (w.New <= 0 || w.New < w.Old)
 	return w

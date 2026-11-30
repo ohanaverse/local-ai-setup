@@ -47,57 +47,88 @@ func aliasCfg() *config.Config {
 	}
 }
 
-// TestAliasWindowWithheldWhenATargetIsUnknown pins Review Focus 4: an alias
-// declares no window (0) when any one target's window is unknown, or a
-// target names no model, and `limiting` names that target. A min over the
-// known targets alone would over-declare, and Claude would compact too late
-// on the target with the smaller window.
-func TestAliasWindowWithheldWhenATargetIsUnknown(t *testing.T) {
-	cfg := aliasCfg()
-	a := config.Alias{ID: "alias/x", Targets: []config.AliasTarget{{Model: "openrouter/a", Order: 1}, {Model: "ollama/b", Order: 2}}}
-	if got, lim := Alias(cfg, a); got != 0 || lim != "ollama/b" {
-		t.Errorf("Alias = (%d, %q), want (0, ollama/b): the local target's window is unknown", got, lim)
+// TestEffective pins the per-model step of the chain: a stated registry window
+// is "set", an absent or malformed one falls to the default floor, and a native
+// model, whose window its agent owns, has none at all unless one is stated.
+func TestEffective(t *testing.T) {
+	cases := []struct {
+		name string
+		m    config.Model
+		want Window
+	}{
+		{"stated", config.Model{ContextWindow: 131072}, Window{131072, SourceSet}},
+		{"cloud, none", config.Model{ID: "openrouter/a", ProviderID: "openrouter"}, Window{DefaultFloor, SourceDefault}},
+		{"local, none", config.Model{ID: "ollama/b", ProviderID: "ollama"}, Window{DefaultFloor, SourceDefault}},
+		{"malformed", config.Model{ContextWindow: config.MalformedContextTokens}, Window{DefaultFloor, SourceDefault}},
+		{"native, none", config.Model{Native: true}, Window{}},
+		{"native, stated", config.Model{Native: true, ContextWindow: 1000000}, Window{1000000, SourceSet}},
 	}
-	a.Targets[1].Model = "ollama/ghost"
-	if got, lim := Alias(cfg, a); got != 0 || lim != "ollama/ghost" {
-		t.Errorf("Alias = (%d, %q), want (0, ollama/ghost): a missing target", got, lim)
-	}
-	if got, _ := Alias(cfg, config.Alias{ID: "alias/empty"}); got != 0 {
-		t.Errorf("an alias with no targets read %d, want 0", got)
-	}
-}
-
-// TestAliasWindowIsTheMinimum pins Review Focus 4 from the other side: with
-// every target's registry window known, the alias declares the smallest and
-// names the target that sets it.
-func TestAliasWindowIsTheMinimum(t *testing.T) {
-	cfg := aliasCfg()
-	cfg.Models[1].ContextWindow = 128000
-	cfg.Models[2].ContextWindow = 32768
-	a := config.Alias{ID: "alias/x", Targets: []config.AliasTarget{
-		{Model: "openrouter/a", Order: 1}, {Model: "openrouter/t", Order: 2}, {Model: "ollama/b", Order: 3}}}
-	if got, lim := Alias(cfg, a); got != 32768 || lim != "ollama/b" {
-		t.Errorf("Alias = (%d, %q), want (32768, ollama/b)", got, lim)
-	}
-	a.Targets = a.Targets[:2]
-	if got, lim := Alias(cfg, a); got != 128000 || lim != "openrouter/t" {
-		t.Errorf("Alias = (%d, %q), want (128000, openrouter/t)", got, lim)
+	for _, c := range cases {
+		if got := Effective(c.m); got != c.want {
+			t.Errorf("%s: Effective = %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
 
-// TestAliasWindowWithheldWhenACloudTargetHasNoRegistryWindow pins that a cloud
-// target needs its own registry window to complete an alias: with none on
-// openrouter/t the alias is withheld and names it, and giving it one
-// declares the minimum.
-func TestAliasWindowWithheldWhenACloudTargetHasNoRegistryWindow(t *testing.T) {
+// TestSmallest pins how a group of windows collapses to one and where its
+// provenance comes from: the minimum, "default" when a default member sits at
+// the minimum (the answer then rests on a guess), "derived" otherwise, and no
+// window at all for no members or any unknown one (a minimum over the known
+// members alone would over-state what a session can hold). A member with an
+// empty Source counts as stated.
+func TestSmallest(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []Window
+		want Window
+	}{
+		{"tie prefers default", []Window{{262144, SourceSet}, {262144, SourceDefault}}, Window{262144, SourceDefault}},
+		{"stated minimum", []Window{{1000000, SourceSet}, {262144, SourceSet}}, Window{262144, SourceDerived}},
+		{"default at the minimum", []Window{{262144, SourceDefault}, {1000000, SourceSet}}, Window{262144, SourceDefault}},
+		{"default above the minimum", []Window{{1000000, SourceDefault}, {262144, SourceSet}}, Window{262144, SourceDerived}},
+		{"empty source is stated", []Window{{262144, ""}, {1000000, SourceDefault}}, Window{262144, SourceDerived}},
+		{"none", nil, Window{}},
+		{"a zero member", []Window{{262144, SourceSet}, {}}, Window{}},
+	}
+	for _, c := range cases {
+		if got := Smallest(c.in...); got != c.want {
+			t.Errorf("%s: Smallest = %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestDerivedAndAlias pins the alias step: Derived is the smallest effective
+// window over every target and names the target that sets it (the first on a
+// tie), a target that is missing or fails the row check gives no window and is
+// named, and Alias returns the alias's own override first while still naming
+// Derived's limiting target.
+func TestDerivedAndAlias(t *testing.T) {
 	cfg := aliasCfg()
+	cfg.Models[0].ContextWindow = 1000000
 	a := config.Alias{ID: "alias/x", Targets: []config.AliasTarget{{Model: "openrouter/a", Order: 1}, {Model: "openrouter/t", Order: 2}}}
-	if got, lim := Alias(cfg, a); got != 0 || lim != "openrouter/t" {
-		t.Errorf("Alias = (%d, %q), want (0, openrouter/t): no registry window", got, lim)
+	if got, lim := Derived(cfg, a); got != (Window{DefaultFloor, SourceDefault}) || lim != "openrouter/t" {
+		t.Errorf("Derived = (%+v, %q), want ({262144 default}, openrouter/t)", got, lim)
 	}
-	cfg.Models[1].ContextWindow = 100000
-	if got, lim := Alias(cfg, a); got != 100000 || lim != "openrouter/t" {
-		t.Errorf("Alias = (%d, %q), want (100000, openrouter/t)", got, lim)
+	if got, lim := Alias(cfg, a); got != (Window{DefaultFloor, SourceDefault}) || lim != "openrouter/t" {
+		t.Errorf("Alias without an override = (%+v, %q), want Derived's", got, lim)
+	}
+
+	tie := config.Alias{ID: "alias/t", Targets: []config.AliasTarget{{Model: "openrouter/t", Order: 1}, {Model: "ollama/b", Order: 2}}}
+	if got, lim := Derived(cfg, tie); got != (Window{DefaultFloor, SourceDefault}) || lim != "openrouter/t" {
+		t.Errorf("tie: Derived = (%+v, %q), want the first target", got, lim)
+	}
+
+	a.ContextWindow = 500000
+	if got, lim := Alias(cfg, a); got != (Window{500000, SourceSet}) || lim != "openrouter/t" {
+		t.Errorf("Alias with an override = (%+v, %q), want ({500000 set}, openrouter/t)", got, lim)
+	}
+
+	missing := config.Alias{ID: "alias/m", Targets: []config.AliasTarget{{Model: "openrouter/a", Order: 1}, {Model: "ollama/ghost", Order: 2}}}
+	if got, lim := Derived(cfg, missing); got != (Window{}) || lim != "ollama/ghost" {
+		t.Errorf("missing target: Derived = (%+v, %q), want (zero, ollama/ghost)", got, lim)
+	}
+	if got, lim := Derived(cfg, config.Alias{ID: "alias/empty"}); got != (Window{}) || lim != "" {
+		t.Errorf("no targets: Derived = (%+v, %q), want (zero, \"\")", got, lim)
 	}
 }
 
