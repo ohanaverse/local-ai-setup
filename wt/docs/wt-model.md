@@ -398,7 +398,7 @@ when it is positive, else 262144. An alias row's is the smallest of its
 targets', never withheld (a target on the default counts at 262144 and the
 alias reads `default`); an `[[aliases]]` entry may carry its own
 `context_window` (a positive whole number), which replaces the derived value
-(source `set`) and is written by `wt-model alias set --context-window N`
+(source `set`) and is written by `wt-model alias set <alias> --target ID... --context-window N`
 ([the alias commands](#wt-model-alias)). A native row that states no
 window has none: no `context`, no `context_source`, `-` in the picker. Claude Code reads it to declare
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` ([claude-wt.md](wt-agents/claude-wt.md#context-window-of-a-gateway-model)).
@@ -556,7 +556,12 @@ write, so the preview says what the write does.
 
 `--context-window N` gives the alias its own window in tokens (a whole number
 from 1; a negative or too large value is a plain error, exit 1), which replaces
-the smallest-of-targets window. `0` removes the override. Left out, a set keeps
+the smallest-of-targets window. `set` replaces the whole target list and needs
+at least one `--target`, so to change only the window read the current targets
+(`alias list`, or `alias list --toml`) and restate them. **Install gate:** an
+older `wt-model` freezes an alias holding a key it does not know, so install
+this build on every machine that reads the registry (and restart `wt-model
+serve`) before the first override is written. `0` removes the override. Left out, a set keeps
 the override the alias already holds, so re-pointing the targets never drops
 it. The shrink rule above compares effective windows, so lowering an override,
 or removing a 500000 one that leaves a 262144 window, asks. The dry run's
@@ -629,8 +634,8 @@ A file entry may carry `context_window = N` (a positive whole number): it is
 written as `set --context-window N` is, and the entry is `no change` only when
 its targets and that number equal the registry's. An entry **without** the key
 keeps the override the registry holds (the dry run's `context:` line shows it
-unchanged); apply is additive and never removes one, so clearing is `alias set
---context-window 0`. The same override note is printed on stderr for each
+unchanged); apply is additive and never removes one, so clearing is `alias set <alias>
+--target ID... --context-window 0`. The same override note is printed on stderr for each
 changed alias that earns one, and `list --toml` prints `context_window` after
 `targets` for an alias that has one, so `apply` of its output is a no-op.
 When any window gets smaller, **one** question

@@ -235,6 +235,33 @@ func TestAliasApplyRefusesTheWholeFileOnOneBadAlias(t *testing.T) {
 	}
 }
 
+// TestAliasApplyRefusesAZeroWindowWithItsRemedy pins that a file alias with
+// `context_window = 0` is refused with the way to clear one (apply never
+// removes an override), while another bad value keeps the reader's plain
+// message, and the registry stays byte-identical.
+func TestAliasApplyRefusesAZeroWindowWithItsRemedy(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry)
+	before := mustRead(t, path)
+	syncs := stubRouteSync(h, "")
+	for val, want := range map[string]string{
+		"0":  "apply never removes one: `alias set <alias> --target ID... --context-window 0`",
+		"-5": "context_window must be a positive whole number of tokens",
+	} {
+		body := "[[aliases]]\nid = \"alias/bad\"\ncontext_window = " + val + "\ntargets = [{ model = \"openrouter/big\" }]\n"
+		_, _, err := execAlias(t, h, "alias", "apply", writeAliasFile(t, body))
+		if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), want) {
+			t.Errorf("context_window = %s: err %v (exit %d), want %q", val, err, exitcode.Of(err), want)
+			continue
+		}
+		if val != "0" && strings.Contains(err.Error(), "never removes") {
+			t.Errorf("context_window = %s: the zero-window remedy leaked into %v", val, err)
+		}
+	}
+	if mustRead(t, path) != before || *syncs != 0 {
+		t.Fatalf("a refused file changed the registry (%v) or synced (%d)", mustRead(t, path) != before, *syncs)
+	}
+}
+
 // aliasRegistryWithRedirect is aliasRegistryWithX plus alias/old, a redirect
 // to alias/x (#687).
 const aliasRegistryWithRedirect = aliasRegistryWithX + `
@@ -356,7 +383,7 @@ targets = [{ model = "openrouter/unknown" }]
 `
 
 // TestAliasApplyAsksOnceForSeveralShrinks pins decision 7 for a file: when
-// several aliases would get a smaller or unknown window, one question names
+// several aliases would get a smaller window, one question names
 // each of them (ShrinkSentence), not one question per alias; with no
 // terminal the file is refused with exit 3 naming --accept-smaller-window
 // and nothing is changed, and an answered no is exit 3 too.

@@ -27,7 +27,7 @@ import (
 //   - The form takes the targets as free text in the command's own syntax
 //     ("model[:order], model[:order]"), validated by the real checks
 //     (modeladmin.ParseAliasTargetsText, CheckAlias), not a picker.
-//   - A save that makes the window smaller or unknown asks first, in the
+//   - A save that makes the window smaller asks first, in the
 //     command's own sentence (modeladmin.WindowChange.ShrinkSentence); only y
 //     writes.
 //   - A remove is refused, with no prompt, while a client session uses the
@@ -480,7 +480,7 @@ func (m *model) aliasPromptView(question string, hints []string) string {
 }
 
 // aliasShrinkQuestion is the question over a save that makes the window
-// smaller or unknown: the command's own sentence, then the ask.
+// smaller: the command's own sentence, then the ask.
 func (m *model) aliasShrinkQuestion() string {
 	al := &m.aliases
 	count := -1

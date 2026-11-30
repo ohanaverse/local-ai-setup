@@ -331,7 +331,10 @@ func aliasSetCmd(h *host, rec servestate.Store) *cobra.Command {
 			"already running keep the window they launched with); --accept-smaller-window\n" +
 			"answers yes. A set without --context-window keeps the override the alias\n" +
 			"already holds; one above what its targets can hold is written and a stderr\n" +
-			"note says which target limits it, so a session may compact too late on it.\n\n" +
+			"note says which target limits it, so a session may compact too late on it.\n" +
+			"An older wt-model freezes an alias holding a key it does not know: install\n" +
+			"this build on every machine that reads the registry (and restart\n" +
+			"`wt-model serve`) before the first override is written.\n\n" +
 			"The LiteLLM routes are synced once afterwards: the alias's database rows are\n" +
 			"added before the old ones are deleted, so a re-point has no gap. When the\n" +
 			"database cannot be reached the registry is still written, a warning says so,\n" +
@@ -454,7 +457,7 @@ func aliasApplyCmd(h *host, rec servestate.Store) *cobra.Command {
 			"An order left out is the target's position in its list\n" +
 			"(docs/contracts/alias-apply.sample.toml is a sample). An alias without a\n" +
 			"context_window keeps the one the registry holds: apply never removes it\n" +
-			"(`alias set --context-window 0` does). It never removes aliases absent from\n" +
+			"(`alias set <alias> --target ID... --context-window 0` does). It never removes aliases absent from\n" +
 			"the file and creates no models: register the targets first.\n\n" +
 			"Every alias is checked as `alias set` checks it before anything is asked or\n" +
 			"written, and one that fails (a target that names no model, a redirect id, an\n" +
@@ -537,6 +540,10 @@ func parseAliasFile(data []byte) ([]modeladmin.AliasRequest, error) {
 		var a config.Alias
 		_ = a.UnmarshalTOML(plain)
 		switch {
+		case plain["context_window"] == int64(0) && strings.Contains(a.Malformed, "context_window must be a positive"):
+			// The flag and the Aliases tab read 0 as "remove the override",
+			// so a file will try it: say that apply never removes one.
+			return nil, fmt.Errorf("aliases[%d]: alias %q: %s; apply never removes one: `alias set <alias> --target ID... --context-window 0` does", i, a.ID, a.Malformed)
 		case a.Malformed != "":
 			return nil, fmt.Errorf("aliases[%d]: alias %q: %s", i, a.ID, a.Malformed)
 		case a.RedirectTo != "":

@@ -168,7 +168,7 @@ func TestAliasSetMarksADefaultWindow(t *testing.T) {
 // the registry (PR 1 refused it): a new alias gets it, the dry run shows the
 // `context:` change, the same file again is `no change`, a different value is
 // a change, and an entry without the key over a stored override keeps it (apply
-// is additive and never removes: clearing is `alias set --context-window 0`),
+// is additive and never removes: clearing is `alias set <alias> --target ID... --context-window 0`),
 // with the dry run showing the window kept. The override-above-target note goes
 // to stderr once per alias that earns one.
 func TestAliasApplyReadsContextWindow(t *testing.T) {
