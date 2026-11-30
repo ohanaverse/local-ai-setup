@@ -213,6 +213,17 @@ reader resolves it — the key is never printed, only masked.
   mode off at the next `serve` restart (the safe direction) and brings serve
   back on plain HTTP (sessions configured with `https://` then fail at the
   handshake, never in clear).
+- The same `config.toml` may hold a `[scoring]` table with one hand-edited
+  key, `file = "/Users/user_name/.config/local-ai/scores.toml"`: the scores
+  file wt-model reads (a leading `~` is expanded; a relative path is kept as
+  written, so under launchd it reads as no scores file). The environment
+  variable `WT_SCORES_FILE` overrides it, and with neither set the file is
+  `$XDG_CONFIG_HOME/local-ai/scores.toml`, else
+  `/Users/user_name/.config/local-ai/scores.toml`. A value that is not a
+  string, or is blank, is ignored with one warning naming the key and the
+  type (never the value) and the default file is used. `litellm set` and
+  `wt-model gateway` keep the table as written; an older `wt-model litellm
+  set` or `wt litellm set` drops it, as it does `[gateway]`.
 - The key is the file's content with surrounding whitespace trimmed. A
   missing or empty key file is no key at all, and `--api-key ""` clears the
   value without deleting the file. wt never deletes the file.
