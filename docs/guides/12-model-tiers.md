@@ -136,10 +136,11 @@ candidates: 2 (list them with --candidates)
 | 2 | Written, with a source that fell back to its last good snapshot | The source's line says `stale`. Run again later; the tiers from that source are as old as its `fetched` time |
 | 3 | Not written: a sentinel model's votes or tier moved | Step 5 |
 
-Two more flags:
+Three more flags:
 
 - `--offline` fetches nothing and reads each source's newest good snapshot. Every source is then `stale` and the exit code is still 0.
 - `--inventory FILE` reads saved `wt-model model list --json` output and does not run wt-model.
+- `--catalog FILE` reads saved `wt-model identity list --json` output and does not run wt-model.
 
 ### 2. Read the result
 
@@ -388,9 +389,11 @@ and backs your overlay up first.
 catalog does not have that identity: it is the key modeltiers scores the
 identity under, found with (d). Leave it out for a model models.dev does not
 list — the row then stays unscored, which is what an `[[ignore]]` used to do
-for a row — and never write one beside a shipped identity: its own key
-decides, and the extra line is flagged and stops the next `identity add` from
-rewriting your overlay until you remove it.
+for a row — and never write one beside a shipped identity: the shipped entry's
+key decides, and a differing line beside it is at most flagged as a note. What
+does stop the next `identity add` from rewriting your overlay is a line the
+parser cannot read — a key the file does not know (a typo), an unquoted date —
+until you fix it by hand.
 
 **The rule: a catalog identity or an alias needs evidence that identifies the
 model, and its `evidence` (an identity) or `note` (an alias) says what the

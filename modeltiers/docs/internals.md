@@ -73,7 +73,7 @@ The order is the spec's and is fixed: votes, base tier, marathon promotion, sent
 - **Marathon** is reached one way: base tier `deep` and the Arena record's `score_ci_lower` at or above `marathon_ci_lower`.
 - **Sentinels** pin votes and the pre-gate tier, so a source drifting under an unchanged median is still caught. A failure writes nothing (exit 3) and there is no override flag.
 - **Gates.** Tool calling: the key has models.dev rows and none has `tool_call`. Context: below the tier's `context_min` the entry drops to the highest tier it meets, with a `gate_context:` note, or to `unrated`. Context is the cloud row's own host row's (`context_basis = "host"`); else the largest among the key's rows (noted; `context_basis = "largest_row"`, which the gate takes and a reader that declares a window as served must not); unknown for a local build and for a key with no models.dev rows (noted, gate skipped).
-- **`reason`** is on every `unrated` entry: `no_votes`, `below_floor`, `gate_tool_call`, `gate_context`, `not_applicable` (an `[[ignore]]`d row).
+- **`reason`** is on every `unrated` entry: `no_votes`, `below_floor`, `gate_tool_call`, `gate_context`.
 - **Confidence** comes from the votes alone: `high` (two or more, equal), `medium` (ranks span one), `low` (one vote, or a span of two or more), `none`.
 - **Re-calibrating** is editing `src/modeltiers/data/contracts.toml`: a floor, a context minimum or a sentinel's pinned values. See "The two data files" below.
 

@@ -24,7 +24,7 @@ Run from the repo root as `uv run --directory modeltiers modeltiers <command>`, 
 | Exit | Meaning |
 |---|---|
 | 0 | Written. Every source `ok`, or `stale` because `--offline` was given |
-| 1 | Not written: an invalid `aliases.toml` or `contracts.toml`, a sentinel naming an unknown key, an inventory or catalog wt-model cannot give, the alias bridge the catalog fails, a redirected registry (without `--dry-run`), a source with no usable data. Also `show`/`explain` with no readable file or no match |
+| 1 | Not written: an invalid `aliases.toml` or `contracts.toml`, a sentinel naming an unknown key, an inventory or catalog wt-model cannot give, an alias the bridge refuses, a redirected registry (without `--dry-run`), a source with no usable data. Also `show`/`explain` with no readable file or no match |
 | 2 | Written, with a source that fell back to a snapshot |
 | 3 | Not written: a sentinel's pinned votes or tier differ. The sentinel table is printed; the fix is an edit to `contracts.toml` |
 
@@ -53,7 +53,7 @@ An ad-hoc run from a shell must set `MODELTIERS_CACHE` and `MODELTIERS_OUT` to s
 
 One module per stage (`inventory`, `catalog`, `fetch`, `snapshots`, `sources/*`, `loader`, `configfile`, `tokens`, `aliases`, `identity`, `contracts`, `assign`, `align`, `pipeline`, `cards`, `output`, `report`, `changes`, `show`, `page`, `ladder`, `cli`), plain frozen dataclasses (`records.py`) in and out. Per-module jobs and function lists: [internals, Pipeline](docs/internals.md#pipeline-module-map). Rules that bite:
 
-- The inventory join key is (`provider_id`, `model_name`), never the registry `id`; rows with `model_name` `native` are dropped.
+- A row reaches the catalog by its `identity_name`, never the registry `id`; (`provider_id`, `model_name`) is how a row is named in output and lookups; rows with `model_name` `native` are dropped.
 - Sources are pure parsers (bytes to records); an unrecognised shape or a count under `min_rows` raises `SourceParseError`. A models.dev *provider* entry with no `models` object is a shape change that fails the whole source (falls back to its newest good snapshot), never a quiet empty provider.
 - Snapshots: `<cache>/<source>/<UTC stamp>.<ext>`; bad ones are renamed `<stamp>.bad.<ext>`; `prune` keeps 4 good and 2 bad and runs only after a successful write, never under `--dry-run` or `--offline`, never after a failed sentinel check. The store takes no lock; tolerate a shared stamp and a vanished file.
 - `aliases.py` refuses, before any fetch, an `inventory` key (the pairs live in the identity catalog now), an unknown key, a matched string with leading/trailing space, an `[[ignore]]` without a reason or without a source and id, and a source id claimed twice; `check_bridge`, run right after the catalog is read, refuses an alias whose canonical no catalog identity carries unless the entry says `candidate = true`; once models.dev has loaded, `check_anchored` refuses an alias whose canonical is not a models.dev key and lists no source id, and `check_spelling` refuses a declared key whose token sequence another key already has.
@@ -73,7 +73,7 @@ The order is the spec's and is fixed: votes, base tier, marathon promotion, sent
 - `coding_index` and `agentic_index` are written to `scores` and never vote; only `intelligence_index`, `arena_agent` and `eci` vote.
 - Base tier is the lower median of the votes. Marathon is reached one way: base `deep` and the Arena `score_ci_lower` at or above `marathon_ci_lower`.
 - Sentinels pin votes and the pre-gate tier. A failure writes nothing (exit 3) and there is no override flag.
-- Every `unrated` entry has a `reason` (`no_votes`, `below_floor`, `gate_tool_call`, `gate_context`, `not_applicable`).
+- Every `unrated` entry has a `reason` (`no_votes`, `below_floor`, `gate_tool_call`, `gate_context`).
 - Re-calibrating is editing `src/modeltiers/data/contracts.toml`. Votes, gates and confidence: [internals, Assignment](docs/internals.md#assignment).
 
 ## The two data files
