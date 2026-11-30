@@ -101,10 +101,16 @@ An alias window is the minimum over its targets, so the OpenRouter fallbacks (`z
 
 Claude Code sessions on those slots compact at about 262k where they compacted at about 1M. Raising them again means raising those three rows, which the rule does not allow.
 
+### The two OpenRouter MiniMax models, in the aliases
+
+Added later the same day, at the owner's request: neither `minimax/minimax-m3` nor `minimax/minimax-m3.1-flash` is free, and both belong in the alias groups.
+
+- The registry id of the m3 row was `openrouter/minimax--minimax-m3:free` although its model name is the paid `minimax/minimax-m3` and its prices are the paid ones ($0.30 in, $0.06 cached, $1.20 out per million tokens). An id cannot be edited, so the row was removed and added again as `openrouter/minimax--minimax-m3` with the same prices, family, curated source and a 262,144 window. Nothing but a stale survey line named the old id. The `m3:free` rows in the tables above and in the rollback block are that old row.
+- `openrouter/minimax--minimax-m3` joined `alias/open-pro` (order 2), `alias/claude-fable` and `alias/claude-opus` (order 3). `openrouter/minimax--minimax-m3.1-flash` joined `alias/open-flash` (order 2), `alias/claude-sonnet` and `alias/claude-haiku` (order 3). Each sits at the order of the alias's other OpenRouter rows. One `wt-model alias apply` set all six; its dry run showed every alias window staying at 262,144.
+
 ## Not changed
 
 - `ollama/glm-5.3-flash:cloud` stays at 1,000,000. The daemon says 1,048,576, but the conservative preference and a 4.6% gain do not justify moving it.
-- `openrouter/minimax--minimax-m3:free`: the id says `:free`, its model name is the paid `minimax/minimax-m3`. Not touched here; check whether the id is a leftover.
 - `wt-model cloud-sync --only openrouter` also proposed two price updates (`z-ai/glm-5.3-flash`, `moonshotai/kimi-k2.7-code`); not applied, only the removal was.
 
 ## Not verified
@@ -115,7 +121,7 @@ Claude Code sessions on those slots compact at about 262k where they compacted a
 
 ## Rollback
 
-Values before this change (the removed `nex-agi` row would be re-added with `wt-model model add`):
+Windows before the audit's edits (the removed `nex-agi` row would be re-added with `wt-model model add`; the `m3:free` row is not listed because it was replaced, see above, and its old window was 1,048,576):
 
 ```sh
 wt-model model edit ollama/clef:cloud --context-window 0
@@ -124,7 +130,6 @@ wt-model model edit ollama/glm-5.2:cloud --context-window 976000
 wt-model model edit openrouter/deepseek--deepseek-v4-flash-0731 --context-window 1048576
 wt-model model edit openrouter/deepseek--deepseek-v4-pro-0813 --context-window 1048576
 wt-model model edit openrouter/minimax--minimax-m3.1-flash --context-window 1048576
-wt-model model edit openrouter/minimax--minimax-m3:free --context-window 1048576
 wt-model model edit openrouter/moonshotai--kimi-k3 --context-window 1048576
 wt-model model edit openrouter/qwen--qwen3.8-27b --context-window 1024000
 wt-model model edit openrouter/qwen--qwen3.8-flash --context-window 1000000
