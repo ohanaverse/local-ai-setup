@@ -550,3 +550,66 @@ targets = [{ model = "openrouter/big", order = "first" }, { model = "openrouter/
 		t.Fatal("a refused set changed the registry")
 	}
 }
+
+// TestKeepStoredTargetsNamesTheRemedyThatCanWork pins the window-only set's
+// refusal over an alias malformed beyond its window: a fault in the targets
+// says to restate them with --target (that repairs it), a fault elsewhere in
+// the alias table (an unknown key, a non-string notes) says to edit it by hand
+// or run alias rm, since restating the targets would pass this check and then
+// be refused for the same fault.
+func TestKeepStoredTargetsNamesTheRemedyThatCanWork(t *testing.T) {
+	scratchRegistry(t, aliasRegistry+`
+[[aliases]]
+id = "alias/t"
+targets = [{ model = "openrouter/big", order = "first" }]
+
+[[aliases]]
+id = "alias/k"
+targets = [{ model = "openrouter/big" }]
+priority = 3
+
+[[aliases]]
+id = "alias/n"
+targets = [{ model = "openrouter/big" }]
+notes = 5
+`)
+	cfg := loadCfg(t)
+	_, err := KeepStoredTargets(cfg, AliasRequest{ID: "alias/t", ContextWindow: intp(200000), KeepTargets: true})
+	if err == nil || !strings.Contains(err.Error(), "restate them with --target") {
+		t.Errorf("target fault: err = %v, want the --target remedy", err)
+	}
+	for _, id := range []string{"alias/k", "alias/n"} {
+		_, err := KeepStoredTargets(cfg, AliasRequest{ID: id, ContextWindow: intp(200000), KeepTargets: true})
+		if err == nil || strings.Contains(err.Error(), "restate them") || !strings.Contains(err.Error(), "by hand") || !strings.Contains(err.Error(), "alias rm "+id) {
+			t.Errorf("%s: err = %v, want the by-hand and alias rm remedy, not --target", id, err)
+		}
+	}
+}
+
+// TestSetAliasWindowOnlyDoesNotRewriteTheTargets pins at the writer that a
+// KeepTargets request writes the window and leaves the targets array as the
+// file spells it (omitted orders stay omitted), and that PlanAliasesAs says
+// so: an alias already holding the window is no change.
+func TestSetAliasWindowOnlyDoesNotRewriteTheTargets(t *testing.T) {
+	path := scratchRegistry(t, aliasRegistry+`
+[[aliases]]
+id = "alias/o"
+targets = [{ model = "openrouter/big" }, { model = "openrouter/small" }]
+`)
+	req := AliasRequest{ID: "alias/o", ContextWindow: intp(500000), KeepTargets: true}
+	if changed, err := PlanAliasesAs([]AliasRequest{req}, "set"); err != nil || !slices.Equal(changed, []string{"alias/o"}) {
+		t.Fatalf("plan before = %v, %v", changed, err)
+	}
+	if changed, err := SetAlias(req); err != nil || !changed {
+		t.Fatalf("set = %v, %v", changed, err)
+	}
+	if strings.Contains(read(t, path), "order") {
+		t.Fatalf("the targets were rewritten with orders:\n%s", read(t, path))
+	}
+	if changed, err := PlanAliasesAs([]AliasRequest{req}, "set"); err != nil || len(changed) != 0 {
+		t.Fatalf("plan after = %v, %v, want no change", changed, err)
+	}
+	if changed, err := SetAlias(req); err != nil || changed {
+		t.Fatalf("repeat set = %v, %v, want no change", changed, err)
+	}
+}

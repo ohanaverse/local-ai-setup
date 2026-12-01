@@ -563,11 +563,14 @@ it. With `--target`, `set` replaces the whole target list; **without
 `--target`** the form `alias set <alias> --context-window N` changes only the
 window of an alias that exists and keeps its stored targets and their orders
 (restating every target to change one number invites a typo that re-points
-live routing). It refuses, exit 1 and nothing changed, an alias that does not
-exist (`alias "alias/x" does not exist: pass --target ID[:ORDER] to create
-it`), a redirect, an alias malformed in a way the window does not explain (its
-stored targets cannot be trusted: restate them with `--target`) and a call
-with neither `--target` nor `--context-window`. It has the dry run, the shrink
+live routing); its targets array is not rewritten at all, so an `order` the file
+leaves out stays out. It refuses, exit 1 and nothing changed, an alias that does
+not exist (`alias "alias/x" does not exist: pass --target ID[:ORDER] to create
+it`), a redirect, an alias malformed in a way the window does not explain (a
+fault in its targets: restate them with `--target`; a fault elsewhere in the
+alias table, such as an unknown key: edit it by hand or `alias rm`, since
+restating the targets cannot repair that) and a call with neither `--target`
+nor `--context-window`. It has the dry run, the shrink
 question and the exit 3 of any set, and it repairs an alias whose only fault is
 a malformed `context_window`. **Install gate:** an older `wt-model` freezes an
 alias holding a key it does not know, so install this build on every machine
@@ -576,8 +579,10 @@ override is written. The shrink rule above compares effective windows, so loweri
 or removing a 500000 one that leaves a 262144 window, asks. The dry run's
 `context: <old> -> <new>` line shows both windows, a `*` marking one that rests
 on the default, and a dry run refuses what the real run refuses (an alias
-malformed outside its targets included) and prints the override note below too,
-so the advice arrives before the write. An override **above** the smallest target window is written
+malformed outside its targets included, in the real run's words) and prints the
+override note below too, so the advice arrives before the write; on an alias the
+real run would leave alone it prints `no change: <id>` and the footer, and no
+note. An override **above** the smallest target window is written
 (you may know better than the registry) and one stderr line says which target
 limits it: `wt-model: note: alias/x: 1,000,000 is above target openrouter/big
 at 262,144; a session may compact too late on it`, exit 0. When that target

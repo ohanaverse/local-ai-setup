@@ -183,3 +183,112 @@ func TestAliasSetDryRunPrintsTheOverrideNote(t *testing.T) {
 		t.Fatalf("below: err %v stderr %q, want none", err, errOut)
 	}
 }
+
+// omittedOrderAlias is an alias whose file leaves every order out (the
+// supported spelling; the reader reads each as its position), so a window-only
+// set that rewrote the targets would add `order` keys.
+const omittedOrderAlias = `
+[[aliases]]
+id = "alias/o"
+targets = [{ model = "openrouter/big" }, { model = "openrouter/small" }]
+`
+
+// TestAliasSetWindowOnlyKeepsTheFilesOrderSpelling pins that a window-only set
+// changes the window and nothing else in the file: an alias whose targets
+// leave `order` out still leaves it out afterwards (the stored targets are
+// kept, so they are not rewritten), a repeat is `no change` in the real run
+// and the dry run alike, and neither the repeat nor the dry run prints the
+// override note, which belongs to a write.
+func TestAliasSetWindowOnlyKeepsTheFilesOrderSpelling(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry+omittedOrderAlias)
+	if strings.Contains(mustRead(t, path), "order") {
+		t.Fatal("the fixture already holds an order key")
+	}
+	out, _, err := execAlias(t, h, "alias", "set", "alias/o", "--context-window", "500000")
+	if err != nil || !strings.HasPrefix(out, "set alias: alias/o\n") {
+		t.Fatalf("set: err %v stdout %q", err, out)
+	}
+	if strings.Contains(mustRead(t, path), "order") {
+		t.Fatalf("a window-only set added order keys:\n%s", mustRead(t, path))
+	}
+	if a := registryAlias(t, "alias/o"); a.ContextWindow != 500000 || len(a.Targets) != 2 {
+		t.Fatalf("alias = %+v, want the window written and both targets kept", a)
+	}
+	after := mustRead(t, path)
+	for _, args := range [][]string{
+		{"alias", "set", "alias/o", "--context-window", "500000"},
+		{"alias", "set", "alias/o", "--context-window", "500000", "--dry-run"},
+	} {
+		out, errOut, err := execAlias(t, h, args...)
+		want := "no change: alias/o\n"
+		if len(args) == 6 {
+			want += "dry run: nothing was changed\n"
+		}
+		if err != nil || out != want || errOut != "" {
+			t.Errorf("%v: err %v stdout %q stderr %q, want stdout %q and no stderr", args[3:], err, out, errOut, want)
+		}
+	}
+	if mustRead(t, path) != after {
+		t.Fatal("a repeat changed the registry")
+	}
+}
+
+// TestAliasSetDryRunSaysNoChangeLikeTheRealRun pins that the dry run of
+// `alias set` reports what the plan says (modeladmin.PlanAliasesAs): on an
+// alias the real run would leave alone it prints `no change:` and the footer,
+// not `would set alias` and an override note, as `alias apply --dry-run` does;
+// on one it would change it still prints the block and the note.
+func TestAliasSetDryRunSaysNoChangeLikeTheRealRun(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry+twoTargetAlias)
+	if _, _, err := execAlias(t, h, "alias", "set", "alias/a", "--context-window", "500000"); err != nil {
+		t.Fatal(err)
+	}
+	before := mustRead(t, path)
+	out, errOut, err := execAlias(t, h, "alias", "set", "alias/a", "--context-window", "500000", "--dry-run")
+	if err != nil || out != "no change: alias/a\ndry run: nothing was changed\n" || errOut != "" {
+		t.Fatalf("unchanged: err %v stdout %q stderr %q", err, out, errOut)
+	}
+	out, errOut, err = execAlias(t, h, "alias", "set", "alias/a", "--target", "openrouter/small:2", "--target", "openrouter/big:1", "--context-window", "500000", "--dry-run")
+	if err != nil || out != "no change: alias/a\ndry run: nothing was changed\n" || errOut != "" {
+		t.Fatalf("restated targets, same everything: err %v stdout %q stderr %q", err, out, errOut)
+	}
+	out, errOut, err = execAlias(t, h, "alias", "set", "alias/a", "--context-window", "600000", "--dry-run")
+	if err != nil || !strings.HasPrefix(out, "would set alias: alias/a\n") || !strings.Contains(errOut, "600,000 is above target openrouter/small") {
+		t.Fatalf("changed: err %v stdout %q stderr %q", err, out, errOut)
+	}
+	if mustRead(t, path) != before {
+		t.Fatal("a dry run wrote the registry")
+	}
+}
+
+// TestAliasSetDryRunRefusesInTheRealRunsWords pins that the dry run's refusal
+// of an alias malformed outside its targets is the real run's, word for word
+// (the verb the remedy names is `set`, not apply's): over a malformed window
+// without the flag, and over an unknown key.
+func TestAliasSetDryRunRefusesInTheRealRunsWords(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry+`
+[[aliases]]
+id = "alias/m"
+targets = [{ model = "openrouter/big" }]
+context_window = "big"
+
+[[aliases]]
+id = "alias/k"
+targets = [{ model = "openrouter/big" }]
+priority = 3
+`)
+	before := mustRead(t, path)
+	for _, id := range []string{"alias/m", "alias/k"} {
+		_, _, realErr := execAlias(t, h, "alias", "set", id, "--target", "openrouter/big")
+		_, _, dryErr := execAlias(t, h, "alias", "set", id, "--target", "openrouter/big", "--dry-run")
+		if realErr == nil || dryErr == nil || realErr.Error() != dryErr.Error() {
+			t.Errorf("%s:\n real: %v\n dry:  %v\nwant the same error", id, realErr, dryErr)
+		}
+		if realErr != nil && strings.Contains(realErr.Error(), "apply") {
+			t.Errorf("%s: a set's refusal names apply: %v", id, realErr)
+		}
+	}
+	if mustRead(t, path) != before {
+		t.Fatal("a refused run wrote the registry")
+	}
+}

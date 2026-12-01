@@ -412,11 +412,18 @@ func (h *host) runAliasSet(ctx context.Context, out, errOut io.Writer, rec serve
 	if dryRun {
 		// The write's own apply over a detached copy of the registry, so the
 		// dry run refuses what the real run refuses (an alias malformed
-		// outside the targets, which the rewrite keeps), in the same words.
+		// outside the targets, which the rewrite keeps), in the same words,
+		// and says `no change` where the real run would, with no note.
 		plain := req
 		plain.Guard = nil
-		if _, err := modeladmin.PlanAliases([]modeladmin.AliasRequest{plain}); err != nil {
+		changed, err := modeladmin.PlanAliasesAs([]modeladmin.AliasRequest{plain}, "set")
+		if err != nil {
 			return err
+		}
+		if len(changed) == 0 {
+			fmt.Fprintf(out, "no change: %s\n", req.ID)
+			fmt.Fprintln(out, "dry run: nothing was changed")
+			return nil
 		}
 		printOverrideNotes(errOut, cfg, req)
 		return h.printAliasDryRun(out, wc)
@@ -569,7 +576,7 @@ func parseAliasFile(data []byte) ([]modeladmin.AliasRequest, error) {
 		switch {
 		case a.Malformed != "" && zero && strings.Contains(a.Malformed, "context_window must be a positive"):
 			return nil, fmt.Errorf("aliases[%d]: alias %q: %s; %s", i, a.ID, a.Malformed, zeroRemedy)
-		case a.Malformed != "" && zero:
+		case a.Malformed != "" && zero && a.RedirectTo == "":
 			return nil, fmt.Errorf("aliases[%d]: alias %q: %s; and its context_window = 0 is refused too: %s", i, a.ID, a.Malformed, zeroRemedy)
 		case a.Malformed != "":
 			return nil, fmt.Errorf("aliases[%d]: alias %q: %s", i, a.ID, a.Malformed)

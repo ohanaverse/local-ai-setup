@@ -292,6 +292,23 @@ func TestAliasApplyZeroWindowRemedyWithAnEarlierFault(t *testing.T) {
 	}
 }
 
+// TestAliasApplyRedirectWithAZeroWindowGetsNoUnusableRemedy pins that a file
+// entry that is a redirect and holds context_window = 0 is refused for the
+// redirect (a redirect holds no window), without the zero-window remedy:
+// `alias set <alias> --context-window 0` is refused for a redirect too, so
+// the advice could not be followed.
+func TestAliasApplyRedirectWithAZeroWindowGetsNoUnusableRemedy(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry)
+	before := mustRead(t, path)
+	_, _, err := execAlias(t, h, "alias", "apply", writeAliasFile(t, "[[aliases]]\nid = \"alias/r\"\nredirect_to = \"alias/a\"\ncontext_window = 0\n"))
+	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "a redirect holds no context_window") || strings.Contains(err.Error(), "apply never removes") {
+		t.Fatalf("err %v (exit %d), want the redirect fault alone", err, exitcode.Of(err))
+	}
+	if mustRead(t, path) != before {
+		t.Fatal("a refused file changed the registry")
+	}
+}
+
 // aliasRegistryWithRedirect is aliasRegistryWithX plus alias/old, a redirect
 // to alias/x (#687).
 const aliasRegistryWithRedirect = aliasRegistryWithX + `
