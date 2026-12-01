@@ -87,9 +87,12 @@ type modelForm struct {
 	// native is true for an edit of a native model: its window is its
 	// agent's own, so the Context field is shown and not editable.
 	native bool
-	cursor int
-	err    string
-	saving bool
+	// nativeProviders are the providers whose models are native; an add
+	// decides native from the provider chosen at the moment.
+	nativeProviders map[string]bool
+	cursor          int
+	err             string
+	saving          bool
 }
 
 // modelSavedMsg reports a save of the form.
@@ -121,11 +124,21 @@ func (f *modelForm) value(field int) string {
 	return strings.TrimSpace(f.text[field].Value())
 }
 
+// isNative reports whether the model the form writes is native: the edited
+// model's own flag, or in an add the provider chosen now. Its window is its
+// agent's own, so Context is shown read-only and never sent.
+func (f *modelForm) isNative() bool {
+	if f.mode == modelFormEdit {
+		return f.native
+	}
+	return f.nativeProviders[f.value(mfProvider)]
+}
+
 // editable reports whether the cursor can land on a field. The provider and
 // the model name are fixed once a model exists (or was found on disk): usage
 // history and profiles key on the id they make.
 func (f *modelForm) editable(field int) bool {
-	if field == mfContext && f.native {
+	if field == mfContext && f.isNative() {
 		return false
 	}
 	return f.mode == modelFormAdd || (field != mfProvider && field != mfName)
@@ -197,7 +210,10 @@ func (m *model) openModelForm(row *modeladmin.Row) {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	f := &modelForm{mode: modelFormAdd, providers: formProviders(cfg)}
+	f := &modelForm{mode: modelFormAdd, providers: formProviders(cfg), nativeProviders: map[string]bool{}}
+	for _, p := range cfg.Providers {
+		f.nativeProviders[p.ID] = p.Auth.Type == "native"
+	}
 	// An add starts on ollama: the provider most models are added to, and
 	// one that is always among the choices.
 	f.choice[mfProvider] = max(0, slices.Index(f.providers, "ollama"))
@@ -396,7 +412,7 @@ func (m *model) saveModelFormCmd() tea.Cmd {
 		return &v
 	}
 	var window *int
-	if f.native {
+	if f.isNative() {
 		// Its agent's own window: nothing is sent.
 	} else if v := given(mfContext); v != nil {
 		tokens, ok, err := modeladmin.ParseContextWindow(*v)
@@ -701,7 +717,7 @@ func (m *model) modelFormView() string {
 	for field := first; field < first+count; field++ {
 		value := f.value(field)
 		switch {
-		case field == mfContext && f.native:
+		case field == mfContext && f.isNative():
 			value = "(its agent's own)"
 		case !f.editable(field):
 			value = middleCut(value, m.modelFieldRoom(field))

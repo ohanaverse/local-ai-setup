@@ -1005,7 +1005,7 @@ The same rows as `wt-model model list`, as a table: FAMILY, MODEL, CONTEXT, LOC,
 STATUS, RUNNING, SIZE. CONTEXT is the window a session gets, abbreviated:
 `262k` for a stated `context_window`, `262k*` for the default 262144 that a
 model with none stated reads, and `-` for a native model, whose window is its
-agent's own. On a narrow terminal it gives up SIZE, then LOC, then FAMILY —
+agent's own (whatever the registry holds for it: a launch never applies one). On a narrow terminal it gives up SIZE, then LOC, then FAMILY —
 never MODEL, CONTEXT, STATUS or RUNNING (at 40 columns the RUNNING header is one
 character short, the one case a header is cut). When an id is still too long for the MODEL
 column it loses its middle to an ellipsis
@@ -1055,7 +1055,8 @@ removes the key; an untouched field is never rewritten. Anything else (`262k`,
 `262,144`, a fraction, a negative number, above 2147483647) is refused on the
 form with `context window must be a whole number of tokens from 1; 0 clears
 it` and the cursor on the field. A native model's Context reads `(its agent's
-own)` and the cursor skips it.
+own)` and the cursor skips it; in the add form that follows the Provider
+choice, and a window typed before switching to a native provider is not written.
 
 | Key | Does |
 |---|---|

@@ -1166,3 +1166,53 @@ func TestModelFormAddWithContext(t *testing.T) {
 		_ = m
 	}
 }
+
+// TestModelFormAddOnANativeProviderSendsNoContext verifies that choosing a
+// native provider in the add form makes Context read-only, as in an edit, and
+// that a window typed before the provider was changed is not written: a
+// native model's window is its agent's own, so a stored one would be listed
+// and never used.
+func TestModelFormAddOnANativeProviderSendsNoContext(t *testing.T) {
+	tm := newTabMachine(t, tabNativeRegistry)
+	m := keys(t, modelsEditor(t, tm, 100, 30), "n")
+	f := m.models.form
+	for f.value(mfProvider) != "ollama" {
+		m = keys(t, m, "right")
+	}
+	// A window typed while the provider is not native...
+	m = typeText(t, moveTo(t, m, mfContext), "150000")
+	// ...then the provider becomes claude (native).
+	m = moveTo(t, m, mfProvider)
+	for m.models.form.value(mfProvider) != "claude" {
+		m = keys(t, m, "right")
+	}
+	if m.models.form.editable(mfContext) || !strings.Contains(m.View(), "(its agent's own)") {
+		t.Fatalf("Context should be read-only on a native provider:\n%s", m.View())
+	}
+	m = typeText(t, keys(t, m, "down"), "opus")
+	m = typeText(t, keys(t, m, "down"), "claude")
+	_ = keys(t, m, "ctrl+s")
+	text := tm.text(t)
+	row := text[strings.Index(text, `id = "claude/opus"`):]
+	if strings.Contains(row, "context_window") {
+		t.Errorf("a native model must be written with no window:\n%s", row)
+	}
+}
+
+// TestModelsTabNativeRowListsDashEvenWithAStatedWindow verifies a native row
+// reads `-` in CONTEXT whatever its registry holds, agreeing with the form
+// (which shows the field as its agent's own) and with the launch, which never
+// applies a registry window to a native model.
+func TestModelsTabNativeRowListsDashEvenWithAStatedWindow(t *testing.T) {
+	reg := strings.Replace(tabNativeRegistry, `model_name = "native"
+location = "cloud"
+tags = []`, `model_name = "native"
+location = "cloud"
+tags = []
+context_window = 150000`, 1)
+	tm := newTabMachine(t, reg)
+	m := modelsEditor(t, tm, 100, 30)
+	if got := contextCell(t, m, "claude/native"); got != "-" {
+		t.Errorf("a native row lists %q, want -", got)
+	}
+}

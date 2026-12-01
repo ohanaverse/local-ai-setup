@@ -15,6 +15,17 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/windows"
 )
 
+// rowWindow is the window a row lists: what a session gets
+// (windows.Effective), and none for a native model, whose window is its
+// agent's own: a launch never applies a registry window to one, so listing a
+// stated one would show a number no session gets.
+func rowWindow(m config.Model) windows.Window {
+	if m.Native {
+		return windows.Window{}
+	}
+	return windows.Effective(m)
+}
+
 // Status says whether a row's model is there to be used.
 type Status string
 
@@ -136,7 +147,7 @@ func Rows(cfg *config.Config, snap localmodels.Snapshot) []Row {
 			ID: m.ID, Family: m.Family, ProviderID: m.ProviderID, ModelName: m.ModelName,
 			Tags: m.Tags, Registered: true, Cost: m.Cost, Malformed: m.Malformed(), ServeArgs: slices.Clone(m.ServeArgs.Args),
 			ServeArgsRefused: m.ServeArgsRefused(),
-			Context:          windows.Effective(m), Native: m.Native,
+			Context:          rowWindow(m), Native: m.Native,
 		}
 		loc, err := cfg.ResolveLocation(m)
 		switch {
