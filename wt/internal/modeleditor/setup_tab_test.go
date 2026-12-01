@@ -1780,6 +1780,54 @@ func TestSetupTabGatewayKeyTogglesTheSwitch(t *testing.T) {
 	}
 }
 
+// TestSetupTabGatewayTextFitsInRemoteAndNative pins that, in remote and native
+// mode, the g prompt and the status after the write name `wt-model restart`,
+// never launchctl or kickstart, and that no rendered line (the view with the
+// gateway row, the prompt, the status) is wider than an 80 column terminal at
+// 24 rows. Why: the non-local prompt is the longest new text of the
+// restart-hint change and it must wrap cleanly. Native puts R out of reach (the
+// tab's choice is native), so its texts name the command on the host and never
+// "press R"; a remote config shows the local choice, where R works behind its
+// "run anyway" question, so its after-write status may still say R.
+func TestSetupTabGatewayTextFitsInRemoteAndNative(t *testing.T) {
+	for _, mode := range []modelmode.Mode{modelmode.ModeRemote, modelmode.ModeNative} {
+		for _, on := range []bool{false, true} {
+			st := fullState()
+			st.Resolution = modelmode.Resolution{Mode: mode, Source: modelmode.SourceStored}
+			st.Gateway = modelsetup.GatewayState{SubscriptionPassthrough: on}
+			sm := &setupMachine{states: []modelsetup.State{st}, gatewayWrite: config.GatewayWrite{Changed: true, Path: "/h/config.toml", Backup: "/h/backups/b1"}}
+			m := setupEditor(t, sm, 80, 24)
+			screens := map[string]string{"view": plain(m)}
+			m = keys(t, m, "g")
+			screens["prompt"] = plain(m)
+			if m.setup.phase != setupConfirm {
+				t.Fatalf("%s on=%v: g did not ask (phase %v, status %q):\n%s", mode, on, m.setup.phase, m.setup.status, plain(m))
+			}
+			m = keys(t, m, "y")
+			screens["after"] = plain(m)
+			for name, screen := range screens {
+				if name != "view" && !strings.Contains(flat(screen), flat("wt-model restart")) {
+					t.Errorf("%s on=%v %s: does not name wt-model restart:\n%s", mode, on, name, screen)
+				}
+				if strings.Contains(screen, "launchctl") || strings.Contains(screen, "kickstart") {
+					t.Errorf("%s on=%v %s: names launchctl or kickstart:\n%s", mode, on, name, screen)
+				}
+				if mode == modelmode.ModeNative && strings.Contains(screen, "press R") {
+					t.Errorf("%s on=%v %s: names a key that does not work here:\n%s", mode, on, name, screen)
+				}
+				for _, line := range strings.Split(screen, "\n") {
+					if w := ansi.StringWidth(line); w > 80 {
+						t.Errorf("%s on=%v %s: line of %d columns on an 80 column terminal: %q", mode, on, name, w, line)
+					}
+				}
+			}
+			if mode == modelmode.ModeNative && !strings.Contains(m.setup.status, "wt-model restart on the host") {
+				t.Errorf("%s on=%v: status %q", mode, on, m.setup.status)
+			}
+		}
+	}
+}
+
 func onOffWord(on bool) string {
 	if on {
 		return "on"
