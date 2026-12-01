@@ -72,9 +72,19 @@ func (h *host) refreshPrices(ctx context.Context, cfg *config.Config, errOut io.
 		case strings.HasPrefix(line, "openrouter: refreshed "), strings.HasPrefix(line, "openrouter: no "):
 			say("%s", strings.TrimPrefix(line, "openrouter: "))
 			said = true
+		case strings.HasPrefix(line, "openrouter: OpenRouter's list has "):
+			// plan.Withheld: the list looks truncated, so no removal was
+			// planned. The run goes on, but the log must say it was degraded.
+			say("%s", strings.TrimPrefix(line, "openrouter: "))
 		case strings.Contains(line, ": warning: "), strings.HasPrefix(line, "routes:"):
 			say("%s", line)
 		}
+	}
+	if err != nil && ctx.Err() != nil {
+		// Serve is shutting down: the run was cut short, not refused, and
+		// the next start's refresh is its retry.
+		say("stopped: serve is shutting down (%s)", strings.TrimPrefix(err.Error(), "cloud-sync: "))
+		return
 	}
 	if err != nil {
 		say("not applied: %s; review it with `%s`", strings.TrimPrefix(err.Error(), "cloud-sync: "), priceRefreshReview)

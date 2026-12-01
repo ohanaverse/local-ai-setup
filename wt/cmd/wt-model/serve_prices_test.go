@@ -274,3 +274,35 @@ func TestServeWithoutTheKeyNeverRefreshesPrices(t *testing.T) {
 		t.Errorf("serve with no [cloud_sync] key fetched %q and logged:\n%s", rec.all(), readErr())
 	}
 }
+
+// TestRefreshPricesSaysWhenOpenRouterListLooksTruncated pins that the plan's
+// "no removals are planned" explanation reaches serve's log: the run goes on,
+// but a short list is a signal an operator reading the log must be able to see.
+func TestRefreshPricesSaysWhenOpenRouterListLooksTruncated(t *testing.T) {
+	h := testHost()
+	_, cfg := cloudSyncHome(t, h, vanishedRegistry("old"))
+	stubRouteSync(h, "")
+	stubCloudFetch(t, h, map[string]string{cloudsync.OpenRouterModelsURL: `{"data": [{"id": "vendor/gpt", "pricing": {"prompt": "0.0000025", "completion": "0.00001"}}]}`})
+	var log bytes.Buffer
+	h.refreshPrices(context.Background(), cfg, &log)
+	if !strings.Contains(log.String(), "wt-model: price refresh: OpenRouter's list has 1 models (fewer than 20), so no removals are planned\n") {
+		t.Errorf("log lacks the withheld-removals line:\n%s", log.String())
+	}
+}
+
+// TestRefreshPricesCutShortByShutdownIsNotARefusal pins that a run whose
+// context ended is logged as stopped, not as a refusal that sends the reader
+// to review a plan.
+func TestRefreshPricesCutShortByShutdownIsNotARefusal(t *testing.T) {
+	h := testHost()
+	_, cfg := cloudSyncHome(t, h, vanishedRegistry())
+	stubRouteSync(h, "")
+	h.cloudFetch = func(ctx context.Context, url string) ([]byte, error) { return nil, ctx.Err() }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var log bytes.Buffer
+	h.refreshPrices(ctx, cfg, &log)
+	if strings.Contains(log.String(), "review it with") {
+		t.Errorf("a shutdown was logged as a refusal:\n%s", log.String())
+	}
+}
