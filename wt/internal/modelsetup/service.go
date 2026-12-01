@@ -40,6 +40,9 @@ type ServiceWant struct {
 	// NoRestart (rotate only) replaces the token file and leaves the server
 	// running on the old one.
 	NoRestart bool
+	// ScanTranscripts (rotate only) adds the agents' transcript directories to
+	// the stale-copy scan.
+	ScanTranscripts bool
 }
 
 // SessionsOutcome says what ObserveService learned about the server's client
