@@ -32,9 +32,11 @@ func restartCmd(h *host, rec servestate.Store) *cobra.Command {
 			"says how many sessions use it. A token value is never printed.\n\n" +
 			"Exit codes:\n" +
 			"  0  restarted and answering (or --dry-run)\n" +
-			"  1  could not start (no agent, not macOS, the running server is not the\n" +
-			"     agent's, a bad token file, a bad flag)\n" +
-			"  2  the restart was issued but the new server did not answer in time\n" +
+			"  1  could not start, nothing changed (no agent, not macOS, the running\n" +
+			"     server is not the agent's, a bad token file or [gateway] TLS pair, a\n" +
+			"     hand-written plist wt cannot restart, a refused bootout, a bad flag)\n" +
+			"  2  the restart was issued but the new server did not answer in time, or\n" +
+			"     a reload step after an accepted bootout failed\n" +
 			"  3  approval missing or declined",
 		Example: "  wt-model restart --dry-run\n  wt-model restart --yes",
 		Args:    cobra.NoArgs,

@@ -390,10 +390,12 @@ tls_key  = "~/.config/wt-model/tls/server.key"
   and waits on the new url. The Mode tab swaps only the scheme of a stored
   loopback url (`127.0.0.1`, `::1`, `localhost`, any port; a non-loopback or
   hand-written url is kept) and, since a session cannot restart serve, notes
-  that it must be restarted on the host (`wt-model setup` or `wt-model restart` does it).
-- **Rotation and renewal.** Replace both files and reload the LaunchAgent
-  ([Renewal and rotation](#renewal-and-rotation)). There is no hot reload,
-  and a restart cuts the streams in flight.
+  that it must be restarted on the host (`wt-model setup` or
+  `wt-model restart` does it).
+- **Rotation and renewal.** Replace both files and run `wt-model restart`
+  ([Renewal and rotation](#renewal-and-rotation)); it refuses, before it
+  stops anything, a key pair serve would refuse. There is no hot reload, and
+  a restart cuts the streams in flight.
 
 ### Making a certificate
 

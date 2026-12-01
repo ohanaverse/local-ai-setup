@@ -234,8 +234,9 @@ aliases don't use it. The general VM/two-machine layout is
      listen from the managed plist;
    - entering the suggested `127.0.0.1:<port>` there still applies, and the
      plan's **overwrite** of wt's plist silently restores loopback — dropping
-     the VM bind. Put the loopback address back and reload yourself once the
-     test is done, or expect setup to rewrite it on the next local apply.
+     the VM bind. Put the loopback address back and run `wt-model restart`
+     once the test is done, or expect setup to rewrite it on the next local
+     apply.
 2. **VM — get the token onto the VM.** The canonical spot is
    `~/.config/agent-wt/remote-model-server.token` (0600), which `wt config`'s
    Mode tab → `remote` writes when it pings a remote server and saves a pasted
