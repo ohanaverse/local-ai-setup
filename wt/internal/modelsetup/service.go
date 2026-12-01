@@ -143,14 +143,20 @@ type ServiceState struct {
 	TLSPair string
 }
 
-// ServiceObserve says how ObserveService reads. It is empty for now.
-type ServiceObserve struct{}
+// ServiceObserve says how ObserveService reads.
+type ServiceObserve struct {
+	// SkipSessions leaves the client sessions unasked: a read-only command
+	// that only wants the agent, the record and the token file (token
+	// status) asks no session endpoint, and Sessions.Outcome stays
+	// SessionsNoServer.
+	SkipSessions bool
+}
 
 // ObserveService reads the agent, the runtime record, the token file as serve
 // will load it, the live client sessions and whether this process is inside a
 // session of this server. It writes nothing, holds no token and never pings:
 // the sessions seam reads the record's token file itself.
-func ObserveService(ctx context.Context, env Env, _ ServiceObserve) ServiceState {
+func ObserveService(ctx context.Context, env Env, o ServiceObserve) ServiceState {
 	var st ServiceState
 	st.Platform = observePlatform(env)
 	st.Agent = observeAgent(ctx, env, st.Platform)
@@ -187,7 +193,9 @@ func ObserveService(ctx context.Context, env Env, _ ServiceObserve) ServiceState
 		st.TLSPair = env.TLSPair(env.Host.Now())
 	}
 
-	st.Sessions = observeSessions(ctx, env, st.Record)
+	if !o.SkipSessions {
+		st.Sessions = observeSessions(ctx, env, st.Record)
+	}
 
 	for _, listen := range []string{st.Agent.Listen, st.Record.Record.Listen} {
 		if listen != "" && insideServerSession(env.Host.Getenv, listen) {
