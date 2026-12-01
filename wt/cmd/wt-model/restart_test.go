@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -116,6 +118,26 @@ func TestRestartNoTerminalIsExit3(t *testing.T) {
 	}
 	if want := "approval missing: pass --yes (there is no terminal to ask); nothing was changed"; !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %q, want it to contain %q", err, want)
+	}
+	if m := f.mutations(); len(m) != 0 {
+		t.Errorf("mutations = %q", m)
+	}
+}
+
+// TestRestartPromptFailureIsNotNoTerminal pins that a prompt error other than
+// cli.ErrNoTerminal (a terminal that opened and then failed to write) is
+// returned as it is, exit 1, and not worded as "there is no terminal", with
+// no launchd change. It matters because "pass --yes" would be wrong advice
+// for a broken terminal, and the change must still not happen.
+func TestRestartPromptFailureIsNotNoTerminal(t *testing.T) {
+	f, h := restartRig(t)
+	f.answerErr = errors.New("tty write failed")
+	_, _, err := f.exec(t, h, "restart")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v (exit %d), want exit 1", err, exitcode.Of(err))
+	}
+	if strings.Contains(err.Error(), "no terminal") || !strings.Contains(err.Error(), "tty write failed") {
+		t.Errorf("err = %q, want the prompt's own error and not the no-terminal wording", err)
 	}
 	if m := f.mutations(); len(m) != 0 {
 		t.Errorf("mutations = %q", m)
@@ -306,43 +328,84 @@ func TestRestartErrorsReportAsOneLine(t *testing.T) {
 	}
 }
 
-// TestRealShieldSwallowsHupAndPipeUntilReleased pins realShield, the shield
-// the real env installs: SIGHUP and SIGPIPE sent to this process do not end
-// it, and releasing twice is safe. It matters because the reload may stop the
-// very terminal session that issued it. SIGINT and SIGTERM share the same
-// Notify call and are not sent: go test and the sharding runner use them on
-// the test process.
-func TestRealShieldSwallowsHupAndPipeUntilReleased(t *testing.T) {
-	// A second listener, so the test knows the signal was delivered before it
-	// releases the shield (a signal arriving after release would take its
-	// default action and end the binary).
-	seen := make(chan os.Signal, 4)
-	signal.Notify(seen, syscall.SIGHUP, syscall.SIGPIPE)
-	defer signal.Stop(seen)
+// shieldChildEnv names the mode a re-exec'd test binary runs the shield
+// helper in: "shielded" (realShield held) or "bare" (no shield at all).
+const shieldChildEnv = "WT_MODEL_TEST_SHIELD_CHILD"
 
-	release := realShield()
+// TestShieldChildProcess is not a test of its own: it is the body the shield
+// test below re-execs this binary into, so a signal is sent to a process with
+// no other listener than the one under test. In a normal run it skips.
+func TestShieldChildProcess(t *testing.T) {
+	mode := os.Getenv(shieldChildEnv)
+	if mode == "" {
+		t.Skip("helper process of TestRealShieldSwallowsHupAndPipeUntilReleased")
+	}
+	if signal.Ignored(syscall.SIGHUP) {
+		os.Stdout.WriteString("ignored\n")
+		os.Exit(0)
+	}
+	release := func() {}
+	if mode == "shielded" {
+		release = realShield()
+	}
 	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGPIPE} {
 		if err := syscall.Kill(os.Getpid(), sig); err != nil {
-			t.Fatal(err)
+			os.Stdout.WriteString("kill failed\n")
+			os.Exit(2)
 		}
-		// The Go runtime on darwin does not hand a SIGPIPE sent by kill to
-		// Notify channels at all (a write to a broken pipe is the runtime's
-		// own case), so only SIGHUP's delivery can be required; SIGPIPE is
-		// given a moment, and the process surviving is the check.
-		wait := 5 * time.Second
-		if sig == syscall.SIGPIPE {
-			wait = 300 * time.Millisecond
-		}
-		select {
-		case <-seen:
-		case <-time.After(wait):
-			if sig != syscall.SIGPIPE {
-				t.Fatalf("%v was never delivered", sig)
-			}
-		}
+		time.Sleep(300 * time.Millisecond)
 	}
+	os.Stdout.WriteString("survived\n")
 	release()
-	release()
+	release() // once-safe
+	if mode == "shielded" {
+		// Released: the default action is back, so a SIGHUP now ends the
+		// process by the signal and the last line is never written.
+		time.Sleep(100 * time.Millisecond)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
+		time.Sleep(2 * time.Second)
+		os.Stdout.WriteString("released but still alive\n")
+	}
+	os.Exit(0)
+}
+
+// runShieldChild runs TestShieldChildProcess in a fresh process in the given
+// mode with stdin /dev/null and returns its stdout and the wait error.
+func runShieldChild(t *testing.T, mode string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestShieldChildProcess$", "-test.count=1")
+	cmd.Env = append(os.Environ(), shieldChildEnv+"="+mode)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+// TestRealShieldSwallowsHupAndPipeUntilReleased pins realShield, the shield
+// the real env installs: in a re-exec'd child with no other signal listener,
+// SIGHUP and SIGPIPE sent to the process do not end it while the shield is
+// held, release twice is safe, and after the release SIGHUP takes its default
+// action again. A control child with no shield dies of the same SIGHUP, so
+// the test fails for a no-op realShield. It matters because the reload may
+// stop the very terminal session that issued it. SIGINT and SIGTERM share the
+// same Notify call and are not sent: go test and the sharding runner use them
+// on the test process.
+func TestRealShieldSwallowsHupAndPipeUntilReleased(t *testing.T) {
+	bare, err := runShieldChild(t, "bare")
+	if strings.Contains(bare, "ignored") {
+		t.Skip("SIGHUP is ignored in this environment, so there is no default action to shield")
+	}
+	if err == nil || strings.Contains(bare, "survived") {
+		t.Fatalf("control child with no shield survived SIGHUP (err %v, out %q): the test cannot tell a shield from none", err, bare)
+	}
+
+	out, err := runShieldChild(t, "shielded")
+	if !strings.Contains(out, "survived") {
+		t.Fatalf("shielded child did not survive SIGHUP/SIGPIPE (err %v, out %q)", err, out)
+	}
+	if err == nil || strings.Contains(out, "released but still alive") {
+		t.Errorf("after release SIGHUP should end the child (err %v, out %q): release did not lift the shield", err, out)
+	}
 }
 
 // TestRestartHelp pins the help text: the three flags, the four exit codes,
