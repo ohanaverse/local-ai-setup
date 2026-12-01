@@ -152,6 +152,56 @@ type fakeEnv struct {
 
 	routes    []string
 	routesErr error
+
+	// scanFiles is what the Scan seam holds by path (see putScan).
+	scanFiles map[string]scanFile
+}
+
+// scanFile is one file of the fake Scan seam: its content (the first bytes
+// only, for ScanSkipped) and the status ReadCapped answers.
+type scanFile struct {
+	data []byte
+	st   ScanStatus
+}
+
+// putScan places a file in the fake Scan seam.
+func (f *fakeEnv) putScan(path, content string, st ScanStatus) {
+	if f.scanFiles == nil {
+		f.scanFiles = map[string]scanFile{}
+	}
+	f.scanFiles[path] = scanFile{data: []byte(content), st: st}
+}
+
+// fakeScan is the in-memory ScanFS. It records "Scan.ReadCapped path" and
+// "Scan.Walk root", never data.
+type fakeScan struct{ f *fakeEnv }
+
+func (x fakeScan) ReadCapped(p string, _ int64) ([]byte, ScanStatus, error) {
+	x.f.rec("Scan.ReadCapped %s", p)
+	sf, ok := x.f.scanFiles[p]
+	if !ok {
+		return nil, ScanAbsent, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
+	}
+	return append([]byte(nil), sf.data...), sf.st, nil
+}
+
+// Walk visits the files under root in sorted order and stops at the first
+// error visit returns.
+func (x fakeScan) Walk(root string, visit func(string) error) error {
+	x.f.rec("Scan.Walk %s", root)
+	var paths []string
+	for p := range x.f.scanFiles {
+		if strings.HasPrefix(p, root+"/") {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if err := visit(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // newFakeEnv returns a darwin host with a fixed clock, launchd available, and
@@ -194,6 +244,7 @@ func (f *fakeEnv) Env() Env {
 			return f.routes, f.routesErr
 		},
 		Record: f.recordStore(),
+		Scan:   fakeScan{f},
 		Sessions: func(context.Context, servestate.Record) (map[string]int, error) {
 			f.rec("Sessions")
 			f.sessionsCalls++

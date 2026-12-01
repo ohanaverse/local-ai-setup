@@ -1,0 +1,370 @@
+package modelsetup
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
+)
+
+const (
+	scanOld      = "SENTINEL-old-token-4c1e7"
+	scanModels   = plHome + "/.pi/agent/models.json"
+	scanSlots    = plConfigHome + "/agent-wt/slot-profiles.toml"
+	scanCfg      = plConfigHome + "/agent-wt/config.toml"
+	scanRemote   = plConfigHome + "/agent-wt/remote-model-server.token"
+	scanOrphan   = plConfigHome + "/agent-wt/model-server.token"
+	scanClaude   = plHome + "/.claude/projects"
+	scanPiSess   = plHome + "/.pi/agent/sessions"
+	scanOldToken = plLocalTok
+)
+
+func scanState() ServiceState {
+	st := baseServiceState()
+	st.Token.Path = scanOldToken
+	return st
+}
+
+func scanCalls(f *fakeEnv, prefix string) []string {
+	var out []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			out = append(out, strings.TrimPrefix(c, prefix))
+		}
+	}
+	return out
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// TestScanStaleNamesOnlyAndSkipsTheTokenFile plants the old token in two of
+// the fixed files and checks that the report names exactly those paths in
+// list order, never lists the server's own token file, and holds no byte of
+// the token. It matters because the report is printed where logs capture it.
+func TestScanStaleNamesOnlyAndSkipsTheTokenFile(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putScan(scanModels, `{"apiKey":"`+scanOld+`"}`, ScanRead)
+	f.putScan(scanSlots, "key = '"+scanOld+"'", ScanRead)
+	f.putScan(scanCfg, "nothing", ScanRead)
+	f.putScan(scanOldToken, scanOld, ScanRead)
+
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{})
+	if want := []string{scanModels, scanSlots}; !reflect.DeepEqual(r.Holding, want) {
+		t.Errorf("Holding = %v, want %v", r.Holding, want)
+	}
+	if contains(r.Checked, scanOldToken) || contains(scanCalls(f, "Scan.ReadCapped "), scanOldToken) {
+		t.Errorf("the server's token file was scanned: %v", r.Checked)
+	}
+	if out := fmt.Sprintf("%+v %#v", r, r); strings.Contains(out, scanOld) {
+		t.Errorf("the report holds the token: %s", out)
+	}
+	if len(r.Reminders) != 2 {
+		t.Errorf("Reminders = %v", r.Reminders)
+	}
+}
+
+// TestScanStaleEmptyTokenMatchesNothing checks that an empty token (no old
+// token known) finds no holder in files that hold anything. It matters
+// because bytes.Contains with an empty needle is always true.
+func TestScanStaleEmptyTokenMatchesNothing(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putScan(scanModels, "anything", ScanRead)
+	f.putScan(scanSlots, "", ScanRead)
+	r := ScanStale(context.Background(), f.Env(), scanState(), "", ScanOptions{Transcripts: true})
+	if len(r.Holding) != 0 {
+		t.Errorf("Holding = %v, want none", r.Holding)
+	}
+}
+
+// TestScanStaleOversizeIsPartialAndSkipped checks that a file over the cap
+// is Skipped and still Holding when the token is in the bytes that were
+// read. It matters because a partial read can prove a copy but never clear
+// a file.
+func TestScanStaleOversizeIsPartialAndSkipped(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putScan(scanModels, scanOld+" and more", ScanSkipped)
+	f.putScan(scanSlots, "no token in the first bytes", ScanSkipped)
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{})
+	if !reflect.DeepEqual(r.Holding, []string{scanModels}) {
+		t.Errorf("Holding = %v", r.Holding)
+	}
+	if !reflect.DeepEqual(r.Skipped, []string{scanModels, scanSlots}) {
+		t.Errorf("Skipped = %v", r.Skipped)
+	}
+}
+
+// TestScanStaleTranscriptsOnlyWhenAsked checks the transcript roots are
+// looked at only with Transcripts, that the files there are read, and that
+// more than ScanMaxTranscriptFiles stops the walk with one line naming the
+// root and the cap. It matters because transcripts can be huge.
+func TestScanStaleTranscriptsOnlyWhenAsked(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putScan(scanClaude+"/p/a.jsonl", "x "+scanOld, ScanRead)
+	f.putScan(scanClaude+"/p/b.jsonl", "clean", ScanRead)
+
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{})
+	if contains(r.Checked, scanClaude) || len(r.Holding) != 0 || f.called("Scan.Walk") {
+		t.Errorf("transcripts scanned without being asked: %+v", r)
+	}
+
+	r = ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+	if !contains(r.Checked, scanClaude) || !contains(r.Checked, scanPiSess) {
+		t.Errorf("Checked = %v", r.Checked)
+	}
+	if !reflect.DeepEqual(r.Holding, []string{scanClaude + "/p/a.jsonl"}) {
+		t.Errorf("Holding = %v", r.Holding)
+	}
+
+	g := newFakeEnv(t)
+	for i := 0; i < ScanMaxTranscriptFiles+5; i++ {
+		g.putScan(fmt.Sprintf("%s/s/%05d.jsonl", scanClaude, i), "clean", ScanRead)
+	}
+	r = ScanStale(context.Background(), g.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+	if n := len(scanCalls(g, "Scan.ReadCapped "+scanClaude)); n != ScanMaxTranscriptFiles {
+		t.Errorf("read %d transcript files, want %d", n, ScanMaxTranscriptFiles)
+	}
+	var lines []string
+	for _, s := range r.Skipped {
+		if strings.HasPrefix(s, scanClaude+":") {
+			lines = append(lines, s)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], fmt.Sprint(ScanMaxTranscriptFiles)) {
+		t.Errorf("Skipped lines for the root = %v", lines)
+	}
+}
+
+// TestScanStaleCancelledContextStopsTheTranscriptWalk checks a cancelled
+// context skips both transcript roots (one line each, no Holding from
+// them) while the cheap fixed-list files are still read. It matters because
+// Ctrl-C must end the slow part without hiding the quick answer.
+func TestScanStaleCancelledContextStopsTheTranscriptWalk(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putScan(scanModels, scanOld, ScanRead)
+	f.putScan(scanClaude+"/a.jsonl", scanOld, ScanRead)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := ScanStale(ctx, f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+	if !reflect.DeepEqual(r.Holding, []string{scanModels}) {
+		t.Errorf("Holding = %v", r.Holding)
+	}
+	var roots int
+	for _, s := range r.Skipped {
+		if strings.HasPrefix(s, scanClaude+":") || strings.HasPrefix(s, scanPiSess+":") {
+			roots++
+		}
+	}
+	if roots != 2 {
+		t.Errorf("Skipped = %v, want one line per transcript root", r.Skipped)
+	}
+	if f.called("Scan.Walk") {
+		t.Error("a transcript root was walked after cancel")
+	}
+}
+
+// TestScanStaleTranscriptBudgetStopsTheWalk shrinks the time budget to a
+// nanosecond and checks the walk stops at the first file with one line
+// naming the root and the time bound. It matters because a slow disk must
+// not hold the command up.
+func TestScanStaleTranscriptBudgetStopsTheWalk(t *testing.T) {
+	old := ScanTranscriptBudget
+	ScanTranscriptBudget = time.Nanosecond
+	t.Cleanup(func() { ScanTranscriptBudget = old })
+
+	f := newFakeEnv(t)
+	for i := 0; i < 50; i++ {
+		f.putScan(fmt.Sprintf("%s/s/%03d.jsonl", scanClaude, i), scanOld, ScanRead)
+	}
+	time.Sleep(2 * time.Millisecond)
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+	if n := len(scanCalls(f, "Scan.ReadCapped "+scanClaude)); n != 0 {
+		t.Errorf("read %d transcript files after the budget ran out", n)
+	}
+	if len(r.Holding) != 0 {
+		t.Errorf("Holding = %v", r.Holding)
+	}
+	found := false
+	for _, s := range r.Skipped {
+		if strings.HasPrefix(s, scanClaude+":") && strings.Contains(s, "time bound") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Skipped = %v, want a line naming the root and the time bound", r.Skipped)
+	}
+}
+
+// TestScanStaleReadsTheModelServerTokenFileWhenItDiffers checks the
+// [model-server] token_file is scanned when it is another path than the
+// server's token file, and not when it is the same. It matters because a
+// client config can point at a copy.
+func TestScanStaleReadsTheModelServerTokenFileWhenItDiffers(t *testing.T) {
+	f := newFakeEnv(t)
+	other := plHome + "/elsewhere.token"
+	f.configFile.Table = &config.ModelServerState{TokenFile: other}
+	f.putScan(other, scanOld, ScanRead)
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{})
+	if !contains(r.Checked, other) || !contains(r.Holding, other) {
+		t.Errorf("Checked = %v, Holding = %v", r.Checked, r.Holding)
+	}
+
+	g := newFakeEnv(t)
+	g.configFile.Table = &config.ModelServerState{TokenFile: scanOldToken}
+	r = ScanStale(context.Background(), g.Env(), scanState(), scanOld, ScanOptions{})
+	if contains(r.Checked, scanOldToken) {
+		t.Errorf("the same path was checked: %v", r.Checked)
+	}
+}
+
+// TestScanStaleSkipOptionAndOrphan checks Skip leaves a path out of Checked
+// and that the orphan file sets Orphan without being read. It matters
+// because token status lists its own files and the orphan is a token file.
+func TestScanStaleSkipOptionAndOrphan(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putFile(scanOrphan, scanOld, 0o600)
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Skip: []string{scanRemote}})
+	if contains(r.Checked, scanRemote) || !contains(r.Checked, scanModels) {
+		t.Errorf("Checked = %v", r.Checked)
+	}
+	if r.Orphan != scanOrphan {
+		t.Errorf("Orphan = %q", r.Orphan)
+	}
+	if contains(scanCalls(f, "Scan.ReadCapped "), scanOrphan) || contains(r.Holding, scanOrphan) {
+		t.Error("the orphan file was read")
+	}
+}
+
+// TestScanStaleWithoutAScanSeamReportsEverythingSkipped checks a nil Env.Scan
+// reads nothing and reports each location as not available. It matters
+// because an Env built by hand must never read a user's files by accident.
+func TestScanStaleWithoutAScanSeamReportsEverythingSkipped(t *testing.T) {
+	f := newFakeEnv(t)
+	env := f.Env()
+	env.Scan = nil
+	r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{Transcripts: true})
+	if len(r.Skipped) != len(r.Checked) || len(r.Checked) == 0 {
+		t.Fatalf("Skipped = %v, Checked = %v", r.Skipped, r.Checked)
+	}
+	for _, s := range r.Skipped {
+		if !strings.Contains(s, "scan not available") {
+			t.Errorf("Skipped line %q", s)
+		}
+	}
+	if len(r.Holding) != 0 {
+		t.Errorf("Holding = %v", r.Holding)
+	}
+}
+
+// TestScanStaleSlotProfilesPathMatchesTheProfilesPackage checks the scan's
+// slot-profiles path is the one the profiles package writes. It matters
+// because a drift would leave the file unscanned without any failure.
+func TestScanStaleSlotProfilesPathMatchesTheProfilesPackage(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	st := scanState()
+	st.Home = home
+	st.ConfigHome = filepath.Join(home, ".config")
+	f := newFakeEnv(t)
+	r := ScanStale(context.Background(), f.Env(), st, scanOld, ScanOptions{})
+	if want := profiles.SlotPath(); !contains(r.Checked, want) {
+		t.Errorf("Checked = %v, want it to hold %s", r.Checked, want)
+	}
+}
+
+// TestOsScanRefusesFifoDeviceAndSymlinkToOne runs the real osScan on a temp
+// directory: a FIFO and a link to it fail without blocking, an oversize file
+// returns exactly max bytes as skipped, a missing path is absent and a
+// directory fails. It matters because a user's config home may hold a FIFO.
+func TestOsScanRefusesFifoDeviceAndSymlinkToOne(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(fifo, link); err != nil {
+		t.Fatal(err)
+	}
+	big := filepath.Join(dir, "big")
+	if err := os.WriteFile(big, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := filepath.Join(dir, "reg")
+	if err := os.WriteFile(reg, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	regLink := filepath.Join(dir, "reglink")
+	if err := os.Symlink(reg, regLink); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s := osScan{}
+		for _, p := range []string{fifo, link, dir} {
+			if _, st, err := s.ReadCapped(p, 100); st != ScanFailed || err == nil {
+				t.Errorf("ReadCapped(%s) = %v, %v; want ScanFailed", filepath.Base(p), st, err)
+			}
+		}
+		if d, st, _ := s.ReadCapped(big, 4); st != ScanSkipped || string(d) != "0123" {
+			t.Errorf("oversize = %q, %v", d, st)
+		}
+		if d, st, _ := s.ReadCapped(reg, 100); st != ScanRead || string(d) != "abc" {
+			t.Errorf("regular = %q, %v", d, st)
+		}
+		if d, st, _ := s.ReadCapped(regLink, 100); st != ScanRead || string(d) != "abc" {
+			t.Errorf("link to a regular file = %q, %v", d, st)
+		}
+		if _, st, _ := s.ReadCapped(filepath.Join(dir, "missing"), 100); st != ScanAbsent {
+			t.Errorf("missing = %v", st)
+		}
+		if _, st, _ := s.ReadCapped(filepath.Join(dir, "dangling-none"), 100); st != ScanAbsent {
+			t.Errorf("missing = %v", st)
+		}
+		// Walk visits regular files only: not the FIFO, not either link.
+		var seen []string
+		if err := s.Walk(dir, func(p string) error { seen = append(seen, filepath.Base(p)); return nil }); err != nil {
+			t.Errorf("Walk: %v", err)
+		}
+		if !contains(seen, "big") || !contains(seen, "reg") || contains(seen, "fifo") || contains(seen, "link") || contains(seen, "reglink") {
+			t.Errorf("Walk visited %v", seen)
+		}
+		if err := s.Walk(filepath.Join(dir, "none"), func(string) error { t.Error("visited"); return nil }); err != nil {
+			t.Errorf("Walk of a missing root: %v", err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("osScan blocked on a FIFO")
+	}
+}
+
+// TestRealScanRefusesUnderTest checks realScan reads nothing in a test
+// binary. It matters because DefaultEnv sets it and a test that forgot to
+// swap the seam must not read the developer's agent files.
+func TestRealScanRefusesUnderTest(t *testing.T) {
+	if _, _, err := (realScan{}).ReadCapped("/etc/hosts", 10); err == nil {
+		t.Error("ReadCapped did not refuse")
+	}
+	if err := (realScan{}).Walk(t.TempDir(), func(string) error { return nil }); err == nil {
+		t.Error("Walk did not refuse")
+	}
+}

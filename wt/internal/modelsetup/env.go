@@ -161,6 +161,9 @@ type Env struct {
 	// reload runs (the reload may stop the very session that issued it) and
 	// returns the function that lifts it. Nil is a no-op shield.
 	Shield func() (release func())
+	// Scan is the read-only file access of the stale-copy scan (ScanStale).
+	// Nil reads nothing and reports every location as skipped.
+	Scan ScanFS
 }
 
 // DefaultEnv is the real machine. Its launchctl, lsof and ps seams refuse in
@@ -177,6 +180,7 @@ func DefaultEnv() Env {
 		LiteLLM:    realLiteLLM{},
 		TLSPair:    realTLSPair,
 		Record:     servestate.Default(),
+		Scan:       realScan{},
 	}
 }
 
