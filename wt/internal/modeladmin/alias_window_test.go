@@ -1,6 +1,7 @@
 package modeladmin
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -420,8 +421,8 @@ targets = [{ model = "openrouter/missing" }]
 // TestApplyAliasesMalformedWindowNamesTheRepair pins the message when a
 // hand-written malformed context_window freezes an alias and the request
 // names no window: the rewrite of the targets keeps the bad key, so the
-// refusal must name the way out (a window in the file or `alias set
-// --context-window`, 0 removing it), not only a hand edit or `alias rm`. A
+// refusal must name the way out (a window in the file or `alias set <alias>
+// --context-window N`, 0 removing it), not only a hand edit or `alias rm`. A
 // request that names a window repairs it.
 func TestApplyAliasesMalformedWindowNamesTheRepair(t *testing.T) {
 	scratchRegistry(t, aliasRegistry+`
@@ -466,5 +467,52 @@ priority = 1
 	}
 	if read(t, path) != before {
 		t.Fatal("a refused set changed the registry")
+	}
+}
+
+// TestSetAliasKeepTargetsReadsTheTargetsUnderTheLock pins the window-only set
+// at the writer (#779): a KeepTargets request carries stale targets from the
+// caller's read, and SetAlias resolves the stored ones again inside the write,
+// so a target change made in between is kept and only the window is written;
+// PlanAliases says the same over a copy; an alias that is missing, a redirect
+// and one malformed outside its window are refused with nothing written.
+func TestSetAliasKeepTargetsReadsTheTargetsUnderTheLock(t *testing.T) {
+	path := scratchRegistry(t, aliasRegistry)
+	if _, err := SetAlias(AliasRequest{ID: "alias/a", Targets: targets("openrouter/big", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	stale := AliasRequest{ID: "alias/a", Targets: targets("openrouter/big", 1), ContextWindow: intp(400000), KeepTargets: true}
+	// Another program re-points the alias after the caller read it.
+	if _, err := SetAlias(AliasRequest{ID: "alias/a", Targets: targets("openrouter/small", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := PlanAliases([]AliasRequest{stale})
+	if err != nil || len(changed) != 1 || changed[0] != "alias/a" {
+		t.Fatalf("plan: %v %v", changed, err)
+	}
+	before, _ := os.ReadFile(path)
+	if ok, err := SetAlias(stale); err != nil || !ok {
+		t.Fatalf("set: %v %v", ok, err)
+	}
+	a, _ := loadCfg(t).AliasByID("alias/a")
+	if a.ContextWindow != 400000 || len(a.Targets) != 1 || a.Targets[0].Model != "openrouter/small" {
+		t.Fatalf("alias = %+v, want the window written over the targets the file held", a)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) == string(after) {
+		t.Fatal("nothing written")
+	}
+	for name, req := range map[string]AliasRequest{
+		"missing": {ID: "alias/none", ContextWindow: intp(5000), KeepTargets: true},
+	} {
+		if _, err := SetAlias(req); err == nil || !strings.Contains(err.Error(), "does not exist") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := PlanAliases([]AliasRequest{req}); err == nil || !strings.Contains(err.Error(), "does not exist") {
+			t.Errorf("%s plan: %v", name, err)
+		}
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(after) {
+		t.Fatal("a refused request wrote the registry")
 	}
 }

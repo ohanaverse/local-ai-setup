@@ -28,7 +28,9 @@ func registryAlias(t *testing.T, id string) config.Alias {
 	return a
 }
 
-// TestAliasSetContextWindow pins `alias set --context-window`: a dry run
+// TestAliasSetContextWindow pins `alias set --target ID... --context-window N`
+// (the window with its targets restated; the window-only form is
+// alias_window_only_test.go's): a dry run
 // prints `context: <old> -> <new>` with the new effective window and changes
 // nothing, the real run writes the key, setting targets without the flag keeps
 // it, 0 clears it (which shrinks the window back to the derived one, so it
@@ -168,7 +170,7 @@ func TestAliasSetMarksADefaultWindow(t *testing.T) {
 // the registry (PR 1 refused it): a new alias gets it, the dry run shows the
 // `context:` change, the same file again is `no change`, a different value is
 // a change, and an entry without the key over a stored override keeps it (apply
-// is additive and never removes: clearing is `alias set <alias> --target ID... --context-window 0`),
+// is additive and never removes: clearing is `alias set <alias> --context-window 0`),
 // with the dry run showing the window kept. The override-above-target note goes
 // to stderr once per alias that earns one.
 func TestAliasApplyReadsContextWindow(t *testing.T) {
@@ -177,7 +179,11 @@ func TestAliasApplyReadsContextWindow(t *testing.T) {
 		"[[aliases]]\nid = \"alias/b\"\ntargets = [{ model = \"openrouter/big\" }]\n")
 	before := mustRead(t, path)
 	out, errOut, err := execAlias(t, h, "alias", "apply", file, "--dry-run")
-	if err != nil || !strings.Contains(out, "context: - -> 1000000\n") || !strings.Contains(out, "context: - -> 262144\n") || errOut != "" {
+	// The dry run prints the same override note as the real run (#779): the
+	// advice that the 1,000,000 is above the target has to arrive before the
+	// write, since the docs say to start with --dry-run. It is stderr, once,
+	// for alias/a only (alias/b has no override).
+	if err != nil || !strings.Contains(out, "context: - -> 1000000\n") || !strings.Contains(out, "context: - -> 262144\n") || errOut != aliasWindowNote {
 		t.Fatalf("dry run: err %v stdout %q stderr %q", err, out, errOut)
 	}
 	if mustRead(t, path) != before {
