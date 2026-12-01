@@ -214,6 +214,40 @@ func TestObserveLeavesTokenCheckUncheckedWhenAnEnvOverrideChangedThePing(t *test
 	}
 }
 
+// TestObserveLeavesTokenCheckUncheckedWhenThePingWentToAnotherServer pins that
+// a local mode whose stored url is not the local server's (a different host),
+// or whose caller asked for a check url (CheckURL), leaves the token check
+// unchecked, while the stored url that is the local one still checks. It
+// matters because the ping used the file's token against whatever url won, and
+// the row must not say what the local server holds from another server's answer.
+func TestObserveLeavesTokenCheckUncheckedWhenThePingWentToAnotherServer(t *testing.T) {
+	good := modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+	fp := tokenfile.Fingerprint(obsFakeToken)
+	cases := []struct {
+		name string
+		url  string
+		opts ObserveOptions
+		want TokenCheck
+	}{
+		{"stored url is the local one", "http://127.0.0.1:8787", ObserveOptions{}, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsYes}},
+		{"no stored url", "", ObserveOptions{}, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsYes}},
+		{"stored url is another host", "http://gpu.example:8787", ObserveOptions{}, TokenCheck{}},
+		{"check url", "", ObserveOptions{ObserveOptions: modelmode.ObserveOptions{CheckURL: "http://127.0.0.1:9999", CheckToken: modelmode.Secret("tok-OTHER-0123456789")}}, TokenCheck{}},
+	}
+	for _, c := range cases {
+		f := obsConfigured(t)
+		f.ping = good
+		f.configFile.Table.URL = c.url
+		st := Observe(context.Background(), f.Env(), c.opts)
+		if !st.Server.Checked {
+			t.Errorf("%s: the ping was not made, so the case proves nothing: %+v", c.name, st.Server)
+		}
+		if st.TokenCheck != c.want {
+			t.Errorf("%s: TokenCheck = %+v, want %+v", c.name, st.TokenCheck, c.want)
+		}
+	}
+}
+
 // TestObserveHonoursACancelledContext pins that a cancelled context stops the
 // network steps instead of running them.
 func TestObserveHonoursACancelledContext(t *testing.T) {

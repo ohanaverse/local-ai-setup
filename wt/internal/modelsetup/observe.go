@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/litellm"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
@@ -344,7 +345,7 @@ func Observe(ctx context.Context, env Env, opts ObserveOptions) State {
 		st.TLSPair = env.TLSPair(env.Host.Now())
 	}
 
-	st.TokenCheck = observeTokenCheck(env, st)
+	st.TokenCheck = observeTokenCheck(env, opts, st)
 
 	// LiteLLM checks: only where the local model server is in use.
 	if st.Resolution.Mode == modelmode.ModeLocal && ctx.Err() == nil {
@@ -374,11 +375,24 @@ func Observe(ctx context.Context, env Env, opts ObserveOptions) State {
 // already made. The ping used the token file only when no WT_MODEL_TOKEN
 // literal beat it and no WT_MODEL_URL pointed it elsewhere, so under either
 // override nothing is claimed about the file.
-func observeTokenCheck(env Env, st State) TokenCheck {
+func observeTokenCheck(env Env, opts ObserveOptions, st State) TokenCheck {
 	getenv := env.Host.Getenv
 	if st.Resolution.Mode != modelmode.ModeLocal || st.Token.Path == "" || !st.Server.Checked ||
-		getenv("WT_MODEL_TOKEN") != "" || getenv("WT_MODEL_URL") != "" {
+		getenv("WT_MODEL_TOKEN") != "" || getenv("WT_MODEL_URL") != "" ||
+		strings.TrimSpace(opts.CheckURL) != "" {
 		return TokenCheck{}
+	}
+	// A url stored under [model-server] is what the ping used instead of the
+	// derived local one; it counts as the local server only when it is that
+	// url, so a local mode left pointing at another host claims nothing.
+	if stored := st.Config.Table.URL; stored != "" {
+		listen := st.Agent.Listen
+		if listen == "" {
+			listen = modelmode.DefaultListen
+		}
+		if st.LocalTLS.Err != "" || stored != modelmode.LocalURL(listen, st.LocalTLS.On) {
+			return TokenCheck{}
+		}
 	}
 	tf := readTokenFile(env, st.Token.Path)
 	if tf.Problem != "" || tf.Fingerprint == "" {
