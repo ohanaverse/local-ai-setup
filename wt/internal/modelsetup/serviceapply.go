@@ -200,7 +200,13 @@ func pingNewServer(ctx context.Context, env Env, p ServicePlan, rec servestate.R
 		}
 		head = "the new wt-model has not answered at " + servestate.DialAddr(addr)
 	}
-	if cause := modelping.Clean(perr.Error()); cause != "" {
+	cause := modelping.Clean(perr.Error())
+	if tok != "" {
+		// An error from a seam may quote what it was given; the token never
+		// reaches a message, whatever the cause says.
+		cause = strings.ReplaceAll(cause, tok, "[token]")
+	}
+	if cause != "" {
 		head += ": " + cause
 	}
 	return head

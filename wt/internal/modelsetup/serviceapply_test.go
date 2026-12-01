@@ -197,3 +197,38 @@ func TestApplyServiceNeverReadsSessions(t *testing.T) {
 		t.Errorf("sessions calls = %d, want 0", f.sessionsCalls)
 	}
 }
+
+// TestApplyServiceRedactsATokenAFailureQuotes pins that a ping error which
+// quotes the token it was given (a seam's or a proxy's wording is not ours to
+// vouch for) reaches the result without it: the invariant is that no message
+// holds the token, whatever the cause says.
+func TestApplyServiceRedactsATokenAFailureQuotes(t *testing.T) {
+	f := applyServiceFake(t)
+	f.putFile(plLocalTok, svcSentinel+"\n", 0o600)
+	f.pingErr = fmt.Errorf("bad gateway for Bearer %s", svcSentinel)
+	res := ApplyService(context.Background(), f.Env(), kickstartPlan(t), nil)
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "has not answered") {
+		t.Fatalf("Err = %v, want the has-not-answered text", res.Err)
+	}
+	if out := fmt.Sprintf("%+v|%v|%q", res, res.Err, res.Recovery); strings.Contains(out, svcSentinel) {
+		t.Errorf("the quoted token reached the result: %s", out)
+	}
+}
+
+// TestApplyServiceFallsBackToPlainHTTPWhenTheRecordGivesNoEndpoint pins the
+// brief's fallback: a record whose certificate cannot be read gives no
+// endpoint, so the wait pings the plan's listen address over plain http
+// instead of failing on the record.
+func TestApplyServiceFallsBackToPlainHTTPWhenTheRecordGivesNoEndpoint(t *testing.T) {
+	f := applyServiceFake(t)
+	f.onKickstart = func(f *fakeEnv) {
+		f.setRecord(servestate.Record{PID: 5000, Listen: DefaultListen, TokenFile: plLocalTok, Started: f.now.Add(time.Second), TLSCert: "/no/such/cert.pem"})
+	}
+	res := ApplyService(context.Background(), f.Env(), kickstartPlan(t), nil)
+	if res.Err != nil {
+		t.Fatalf("Err = %v", res.Err)
+	}
+	if !f.called("Net.Ping http://" + servestate.DialAddr(DefaultListen)) {
+		t.Errorf("calls = %q, want a plain-http ping of the plan's listen address", f.calls)
+	}
+}
