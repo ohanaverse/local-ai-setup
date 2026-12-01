@@ -47,7 +47,7 @@ An alias or profile whose minimum is set by a default member says so in its sour
 
 `[[aliases]]` accepts one more optional key, `context_window` (whole tokens, positive; `ContextTokens`, so a malformed value reads as absent and `Malformed()` names it).
 
-- **Writers.** `wt-model alias set <alias/name> --target ID... --context-window N` (0 clears; `set` restates the targets), the `[[aliases]]` file `alias apply` reads and `alias list --toml` prints, and a field on the Aliases tab. `docs/contracts/alias-apply.sample.toml` shows it.
+- **Writers.** `wt-model alias set <alias/name> --context-window N` (0 clears; with no `--target` the stored targets are kept, and with `--target ID...` they are restated), the `[[aliases]]` file `alias apply` reads and `alias list --toml` prints, and a field on the Aliases tab. `docs/contracts/alias-apply.sample.toml` shows it.
 - **A value above the derived minimum** is allowed and prints one note naming the smallest target (`alias/x: 1,000,000 is above target ollama/... at 262,144; a session may compact too late on it`). It is an override, so it is the owner's call; nothing is refused.
 - **A value below it** is a legitimate cap (compact earlier on purpose) and prints nothing.
 - **Rollout order matters.** An older `wt-model` reads an alias with any key it does not know as malformed and freezes it (`wt/CLAUDE.md`, the `[[aliases]]` rule), so the key must be readable on every machine before any machine writes one. The reader ships first (PR 1) and both machines run `make install` before PR 2's writers are used; PR 2's description carries that install gate, as #766's did.
