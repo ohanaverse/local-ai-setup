@@ -75,7 +75,8 @@ scores models.
 - The tab must fit 40/80/120 columns by 12/24/50 rows
   (`TestAliasesTabFitsTheTerminal` is the precedent). A per-target table with
   seven columns does not fit 40 columns: it drops columns in a stated order
-  (PRICED, then SCORE, then IN/OUT; ORD, MODEL and TIER are kept).
+  (PRICED, then CONF, then IN/OUT, then WINDOW; ORD, MODEL and TIER are kept;
+  the selected target's detail line always carries what a dropped column held).
 - Control characters in registry text never reach the terminal (`visible`).
 - Docs move with the code (list below). CLAUDE.md rule: a quoted function name
   that changes is grepped across docs and test comments.
