@@ -74,22 +74,29 @@ ocr version                                        # open-code-review v1.14.5 (â
   [`open-code-review-skill-claude-code.patch`](open-code-review-skill-claude-code.patch)
   fixes it: `scripts/review_pr.py` drops `ANTHROPIC_CUSTOM_HEADERS` from the
   `ocr` child's environment, and `SKILL.md` says to prefix direct `ocr` calls
-  with `env -u ANTHROPIC_CUSTOM_HEADERS`. It is made against upstream's
-  `skills/open-code-review` at `main` of 2026-11-30. From the repo root:
+  with `env -u ANTHROPIC_CUSTOM_HEADERS` (it writes the prefix into its command
+  table and first example, so a copied row works). It is made against
+  upstream's `skills/open-code-review` at commit `de86a3b8` (release v1.14.5,
+  the same commit `ocr version` prints): both files' git blob hashes match that
+  commit's, so a failed hunk later means upstream changed those lines, not that
+  the patch was wrong. From the repo root:
 
   ```bash
   for d in ~/.claude/skills/open-code-review ~/.pi/agent/skills/open-code-review; do
     [ -d "$d" ] || continue
-    if grep -q ANTHROPIC_CUSTOM_HEADERS "$d/scripts/review_pr.py"; then
+    if grep -q ANTHROPIC_CUSTOM_HEADERS "$d/scripts/review_pr.py" &&
+       grep -q ANTHROPIC_CUSTOM_HEADERS "$d/SKILL.md"; then
       echo "$d: already patched"
     else
-      patch -p1 -d "$d" < docs/tools/open-code-review-skill-claude-code.patch
+      patch -N -p1 -d "$d" < docs/tools/open-code-review-skill-claude-code.patch
     fi
   done
   ```
 
   A fresh `npx skills add` or copy brings back the unpatched files, so rerun
-  the loop afterwards; it skips a copy that is already patched. A failed hunk
+  the loop afterwards; it skips a copy whose two files are both patched, and
+  `-N` makes `patch` skip a hunk it finds already applied (saved as a `.rej`)
+  instead of asking to reverse it. A failed hunk
   (`1 out of 1 hunks failed`) means upstream changed those lines. `patch`
   still applied the other file's hunks and left `*.rej` and `*.orig` beside
   the file, so delete those, make the same two edits by hand (the patch is

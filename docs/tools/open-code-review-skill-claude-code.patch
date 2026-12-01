@@ -1,14 +1,36 @@
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -38,6 +38,8 @@
+@@ -38,10 +38,12 @@
  
  **Otherwise run `ocr review` directly.** Do not probe with `command -v ocr` or `ocr --version` first; that adds an unnecessary tool call on the normal path.
  
-+**Run every `ocr` command with `ANTHROPIC_CUSTOM_HEADERS` unset** — write `env -u ANTHROPIC_CUSTOM_HEADERS ocr review ...` (the same prefix for `ocr llm test`). Inside a Claude Code session that variable can carry a gateway token header (`X-Wt-Model-Token`) which `ocr` forwards beside its own `Authorization`; a wt-model gateway rejects that pair with a misleading `401 missing or wrong bearer token`. `scripts/review_pr.py` already strips it for its `ocr` child, so PR mode needs no prefix. The commands below omit the prefix for brevity.
++**Run every `ocr` command with `ANTHROPIC_CUSTOM_HEADERS` unset** — write `env -u ANTHROPIC_CUSTOM_HEADERS ocr review ...` (the same prefix for `ocr llm test`). Inside a Claude Code session that variable can carry a gateway token header (`X-Wt-Model-Token`) which `ocr` forwards beside its own `Authorization`; a wt-model gateway rejects that pair with a misleading `401 missing or wrong bearer token`. `scripts/review_pr.py` already strips it for its `ocr` child, so PR mode needs no prefix. The table and the first example below carry the prefix; add it to any other `ocr` command you run.
 +
  For a workspace review, omit revision flags and `--analysis`. **Pass business context via `--background`** when available:
  
  ```bash
+-ocr review --audience agent --background "business context here"
++env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent --background "business context here"
+ ```
+ 
+ **Argument handling:**
+@@ -60,11 +62,11 @@
+ 
+ | User says | Command to run |
+ |-----------|---------------|
+-| "review my changes" / "review the working copy" | `ocr review --audience agent -b "context"` |
+-| "review feature branch" | `ocr review --audience agent -b "context" --from <base> --to <branch> --analysis --format json` |
+-| "review the current branch against main" | `ocr review --audience agent -b "context" --from main --analysis --format json` |
+-| "review commit abc123" | `ocr review --audience agent -b "context" --commit abc123 --analysis --format json` |
+-| "what would be reviewed?" (dry-run) | `ocr review --preview` |
++| "review my changes" / "review the working copy" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context"` |
++| "review feature branch" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context" --from <base> --to <branch> --analysis --format json` |
++| "review the current branch against main" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context" --from main --analysis --format json` |
++| "review commit abc123" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context" --commit abc123 --analysis --format json` |
++| "what would be reviewed?" (dry-run) | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --preview` |
+ 
+ **Behavior and impact analysis:**
+ 
 @@ -182,6 +184,7 @@
  ## Gotchas
  
