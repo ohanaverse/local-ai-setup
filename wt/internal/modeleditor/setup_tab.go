@@ -694,10 +694,10 @@ func (m *model) applySetupGateway(msg setupGatewayMsg) tea.Cmd {
 }
 
 // setupRotateBlocked is why T does nothing now, or "" when it may plan a
-// rotation. It is setupControlBlocked's predicate plus the local token file,
-// in its own words because that predicate's name names s, x and R. A
-// dangling or symlinked token file is not checked here: the engine refuses it
-// (PR 2) and its refusal text is shown.
+// rotation. It adds the local-agent and served-token checks to the write/mode/
+// platform predicate, in its own words because setupControlBlocked names s, x
+// and R. A dangling or symlinked token file is not checked here: the engine
+// refuses it and its refusal text is shown.
 func (m *model) setupRotateBlocked() string {
 	st := &m.setup
 	if why := m.setupWriteBlocked(); why != "" {
@@ -708,7 +708,13 @@ func (m *model) setupRotateBlocked() string {
 		return "T rotates the local model server's token: choose local first"
 	case !st.state.Platform.OK:
 		return "the local model server cannot run here, so T does nothing"
-	case st.state.Token.Path == "" || !st.state.Token.Exists:
+	case !st.state.Agent.Present:
+		fact := "no wt-model LaunchAgent plist"
+		if st.state.Agent.PlistPath != "" {
+			fact += " at " + st.state.Agent.PlistPath
+		}
+		return fact + "; run wt-model setup on this machine; nothing was changed"
+	case st.state.ServedToken.Path == "" || !st.state.ServedToken.Exists:
 		return "there is no token file to rotate: press a to create one; nothing was changed"
 	}
 	return ""
@@ -793,9 +799,10 @@ func (m *model) setupRotateApplyCmd() tea.Cmd {
 }
 
 // setupRotateResult says what a rotation did and what it left stale: the
-// progress lines, then the new fingerprint and the server it restarted, or
-// the failure in words that match whether anything changed, then the names
-// of the copies that still hold the old token (names only) and what the tab
+// progress lines, then the new fingerprint and the server it restarted, or a
+// failure worded as a confirmed change, an uncertain write or a certain
+// pre-write refusal, then the names of the copies that still hold the old
+// token (names only) and what the tab
 // did not check. It never formats a token: only the engine's names and
 // fingerprint reach it.
 func setupRotateResult(res modelsetup.ServiceResult, progress []string) (text string, notes []string) {
@@ -816,18 +823,31 @@ func setupRotateResult(res modelsetup.ServiceResult, progress []string) (text st
 		if res.Err != nil {
 			why = editorkit.Scrub(res.Err.Error())
 		}
-		if res.Changed {
+		switch {
+		case res.Changed:
 			lines = append(lines, "token rotation did not finish: "+why+"; the token file or the server may already have changed: wt-model token status says which")
-		} else {
-			lines = append(lines, "token not rotated: "+why+"; nothing was changed")
+		case res.Uncertain:
+			lines = append(lines, "token rotation did not finish: "+why+"; no restart was issued, but the token file may already have been replaced: wt-model token status says which")
+		default:
+			if !strings.Contains(why, "nothing was changed") {
+				why += "; nothing was changed"
+			}
+			lines = append(lines, "token not rotated: "+why)
 		}
 	}
 	text = strings.Join(lines, "\n")
 	notes = append([]string{}, res.Warnings...)
 	notes = append(notes, res.Notes...)
-	if ok {
-		if len(res.Stale.Holding) > 0 {
+	if res.Changed {
+		// The engine computes this one-time report after every token write,
+		// including when the restart or its verification then failed.
+		switch {
+		case res.Stale.NoToken:
+			notes = append(notes, "the old token could not be read: no scan for its copies was made")
+		case len(res.Stale.Holding) > 0:
 			notes = append(notes, "still holding the old token: "+strings.Join(res.Stale.Holding, ", "))
+		default:
+			notes = append(notes, "no known file holds the old token")
 		}
 		if len(res.Stale.Skipped) > 0 {
 			notes = append(notes, "not read (skipped): "+strings.Join(res.Stale.Skipped, ", "))
@@ -837,7 +857,14 @@ func setupRotateResult(res modelsetup.ServiceResult, progress []string) (text st
 		}
 		notes = append(notes, res.Stale.Reminders...)
 	}
-	notes = append(notes, "agent transcripts are not scanned from this tab; wt-model token rotate --scan-transcripts scans them")
+	switch {
+	case res.Changed:
+		notes = append(notes, "agent transcripts were not scanned from this tab; a later rotation cannot scan for the token this one replaced")
+	case res.Uncertain:
+		notes = append(notes, "agent transcripts were not scanned from this tab; if the write replaced the token, a later rotation cannot scan for its old value")
+	default:
+		notes = append(notes, "agent transcripts are not scanned from this tab; wt-model token rotate --scan-transcripts scans them")
+	}
 	for i, n := range notes {
 		notes[i] = editorkit.Scrub(n)
 	}

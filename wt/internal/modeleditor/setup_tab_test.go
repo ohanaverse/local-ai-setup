@@ -251,6 +251,7 @@ func fullState() modelsetup.State {
 			PlistPath: "/Users/dev/Library/LaunchAgents/local.wt-model.serve.plist", Present: true, Managed: true,
 			Job: modelsetup.LaunchdJob{Loaded: true, Running: true, PID: 4123},
 		},
+		ServedToken: modelsetup.TokenFileState{Path: "/Users/dev/.config/wt-model/server.token", Exists: true},
 		LiteLLM: modelsetup.LiteLLMState{
 			Checked:      true,
 			Reachable:    modelsetup.Check{Status: modelsetup.CheckOK},
@@ -1285,7 +1286,7 @@ func TestSetupTabHintsNameOnlyKeysThatAct(t *testing.T) {
 		t.Errorf("before the first observation the hints are %q", h)
 	}
 	noTok := fullState()
-	noTok.Token.Exists = false
+	noTok.ServedToken.Exists = false
 	cases := []struct {
 		name     string
 		st       modelsetup.State
@@ -1321,8 +1322,8 @@ func TestSetupTabHintsNameOnlyKeysThatAct(t *testing.T) {
 // TestSetupTabRotateHintIsInTheFirstTwoTiersOnly pins the T5 rule for T and
 // the tier rule it shares with g: the key is named, with its label, in the
 // fullest tier, as a bare key in the second, and not at all in the
-// narrowest (a 40-column terminal), and it is never named while it is
-// blocked (busy, no token file).
+// narrowest (a 40-column terminal), and it is never named while busy (the
+// no-token-file rule is pinned in TestSetupTabHintsNameOnlyKeysThatAct).
 func TestSetupTabRotateHintIsInTheFirstTwoTiersOnly(t *testing.T) {
 	m := setupEditor(t, &setupMachine{states: []modelsetup.State{fullState()}}, 140, 24)
 	tiers := m.setupHints()
@@ -2151,7 +2152,7 @@ func TestSetupTabRotateBlockedSaysWhy(t *testing.T) {
 	native := fullState()
 	native.Resolution.Mode = modelmode.ModeNative
 	noTok := fullState()
-	noTok.Token.Exists = false
+	noTok.ServedToken.Exists = false
 	off := offMacState()
 	off.Resolution = modelmode.Resolution{Mode: modelmode.ModeLocal, Source: modelmode.SourceStored}
 	cases := []struct {
@@ -2179,25 +2180,209 @@ func TestSetupTabRotateBlockedSaysWhy(t *testing.T) {
 	}
 }
 
-// TestSetupTabRotateFailureNamesWhatChanged pins the two failure words: a
-// rotation that failed before any change says nothing was changed; one that
-// failed after the file or the server changed says so and points at
-// `wt-model token status`; the engine's recovery text reaches the result
-// screen either way.
-func TestSetupTabRotateFailureNamesWhatChanged(t *testing.T) {
+// TestSetupTabRotateKeyFollowsTheServedToken pins T's T5 reachability across
+// the session/server path split. A literal session token or missing client copy
+// does not hide a sound served file; an existing client copy neither enables T
+// without a local agent nor substitutes for a missing served file.
+func TestSetupTabRotateKeyFollowsTheServedToken(t *testing.T) {
+	literal := fullState()
+	literal.Token = modelsetup.TokenState{}
+	missingCopy := fullState()
+	missingCopy.Token = modelsetup.TokenState{Path: "/Users/dev/.config/agent-wt/missing.token", Exists: false}
 	for _, c := range []struct {
-		changed bool
-		want    string
+		name string
+		st   modelsetup.State
 	}{
-		{false, "token not rotated: the new server never answered; nothing was changed"},
-		{true, "token rotation did not finish: the new server never answered; the token file or the server may already have changed: wt-model token status says which"},
+		{"literal session token", literal},
+		{"missing session copy", missingCopy},
 	} {
-		res := modelsetup.ServiceResult{Err: errors.New("the new server never answered"), Changed: c.changed, Recovery: "wt-model restart"}
-		sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: res}
-		m := keys(t, setupEditor(t, sm, 140, 40), "T", "y")
-		if m.setup.result == nil || m.setup.result.Recovery != "wt-model restart" || !strings.Contains(m.setup.result.Text, c.want) {
-			t.Errorf("changed=%v: result %+v, want text %q and the recovery", c.changed, m.setup.result, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			sm := &setupMachine{states: []modelsetup.State{c.st}, rotatePlan: rotatePlanFixture()}
+			m := setupEditor(t, sm, 140, 40)
+			if h := hintLine(m); !strings.Contains(h, "T rotate token") {
+				t.Errorf("hints %q hide T although the served token can rotate", h)
+			}
+			m = keys(t, m, "T")
+			if sm.rotatePlans != 1 || m.setup.phase != setupConfirm {
+				t.Errorf("plans = %d phase = %v status = %q, want the served-file plan", sm.rotatePlans, m.setup.phase, m.setup.status)
+			}
+		})
+	}
+
+	missingServed := fullState()
+	missingServed.ServedToken.Exists = false
+	sm := &setupMachine{states: []modelsetup.State{missingServed}, rotatePlan: rotatePlanFixture()}
+	m := setupEditor(t, sm, 140, 40)
+	m = keys(t, m, "T")
+	if sm.rotatePlans != 0 || !strings.Contains(m.setup.status, "no token file to rotate") || strings.Contains(hintLine(m), "T rotate") {
+		t.Errorf("missing served file: plans = %d status = %q hints = %q", sm.rotatePlans, m.setup.status, hintLine(m))
+	}
+
+	remoteCopy := remoteState()
+	remoteCopy.Token = modelsetup.TokenState{Path: "/Users/dev/.config/agent-wt/remote-model-server.token", Exists: true}
+	sm = &setupMachine{states: []modelsetup.State{remoteCopy}, rotatePlan: rotatePlanFixture()}
+	m = setupEditor(t, sm, 140, 40)
+	m = keys(t, m, "T")
+	if sm.rotatePlans != 0 || !strings.Contains(m.setup.status, "no wt-model LaunchAgent plist") || !strings.Contains(m.setup.status, "run wt-model setup") || strings.Contains(hintLine(m), "T rotate") {
+		t.Errorf("remote copy without an agent: plans = %d status = %q hints = %q", sm.rotatePlans, m.setup.status, hintLine(m))
+	}
+}
+
+// TestSetupTabRotateFailureNamesWhatChanged pins the three failure outcomes:
+// a failure before the write says nothing was changed; a durable write whose
+// result is uncertain never makes that claim; and a failure after a confirmed
+// change points at `wt-model token status`. The engine's recovery text reaches
+// the result screen in every case, and an error's own unchanged clause is not
+// repeated.
+func TestSetupTabRotateFailureNamesWhatChanged(t *testing.T) {
+	cases := []struct {
+		name    string
+		res     modelsetup.ServiceResult
+		want    string
+		notWant string
+	}{
+		{
+			name: "before the write",
+			res: modelsetup.ServiceResult{
+				Err:      errors.New("rotate token: entropy source failed"),
+				Failed:   &modelsetup.Step{Kind: modelsetup.StepRotateToken},
+				Recovery: "nothing was changed: the token file is as it was",
+			},
+			want: "token not rotated: rotate token: entropy source failed; nothing was changed",
+		},
+		{
+			name: "durable write unconfirmed",
+			res: modelsetup.ServiceResult{
+				Err:       errors.New("rotate token: disk full"),
+				Failed:    &modelsetup.Step{Kind: modelsetup.StepRotateToken},
+				Uncertain: true,
+				Recovery:  "no restart was issued, but the write may already have replaced the token file: check with wt-model token status",
+			},
+			want:    "token rotation did not finish: rotate token: disk full; no restart was issued, but the token file may already have been replaced: wt-model token status says which",
+			notWant: "nothing was changed",
+		},
+		{
+			name: "after the write",
+			res: modelsetup.ServiceResult{
+				Err:      errors.New("the new server never answered"),
+				Changed:  true,
+				Recovery: "wt-model restart",
+			},
+			want: "token rotation did not finish: the new server never answered; the token file or the server may already have changed: wt-model token status says which",
+		},
+		{
+			name: "unchanged clause already present",
+			res: modelsetup.ServiceResult{
+				Err:      errors.New("the rotate plan has no token step; nothing was changed"),
+				Recovery: "nothing was changed: no step ran",
+			},
+			want: "token not rotated: the rotate plan has no token step; nothing was changed",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: c.res}
+			m := keys(t, setupEditor(t, sm, 140, 40), "T", "y")
+			if m.setup.result == nil || m.setup.result.Recovery != c.res.Recovery || !strings.Contains(m.setup.result.Text, c.want) {
+				t.Errorf("result %+v, want text %q and recovery %q", m.setup.result, c.want, c.res.Recovery)
+			}
+			if c.notWant != "" && strings.Contains(m.setup.result.Text, c.notWant) {
+				t.Errorf("result text %q falsely contains %q", m.setup.result.Text, c.notWant)
+			}
+			if got := strings.Count(m.setup.result.Text, "nothing was changed"); got > 1 {
+				t.Errorf("result text %q repeats the unchanged claim %d times", m.setup.result.Text, got)
+			}
+		})
+	}
+}
+
+// TestSetupTabRotateStaleReportAfterAnyTokenWrite pins the report's lifetime:
+// once the token file was written, holders, skipped locations, the orphan and
+// reminders reach the result even when the restart fails, because the old token
+// is kept nowhere and a later status scan cannot reconstruct that report. An
+// unreadable old token says no scan was made, a clean scan says so explicitly,
+// and a pre-write failure prints no stale-copy outcome.
+func TestSetupTabRotateStaleReportAfterAnyTokenWrite(t *testing.T) {
+	holding := "~/.pi/agent/models.json"
+	skipped := "~/.claude/projects: stopped after the 20s time bound"
+	orphan := "~/.config/agent-wt/model-server.token"
+	relaunch := "running agent sessions hold the old token in their environment: relaunch them"
+	remote := "remote clients hold their own copy: send the new token with wt-model token copy-to HOST"
+	cases := []struct {
+		name     string
+		res      modelsetup.ServiceResult
+		want     []string
+		notWant  []string
+		wantText string
+	}{
+		{
+			name: "restart failed after the write",
+			res: modelsetup.ServiceResult{
+				Err: errors.New("wait for the new server: the new server did not answer"), Changed: true,
+				Failed:         &modelsetup.Step{Kind: modelsetup.StepWait, Action: modelsetup.ActionWaitNewServer},
+				NewFingerprint: "3fa91c07", Recovery: "run wt-model restart, then wt-model token status",
+				Stale: modelsetup.StaleReport{Holding: []string{holding}, Skipped: []string{skipped}, Orphan: orphan, Reminders: []string{relaunch, remote}},
+			},
+			want: []string{
+				"still holding the old token: " + holding,
+				"not read (skipped): " + skipped,
+				"orphaned token file, nothing reads it: " + orphan,
+				relaunch, remote,
+			},
+			wantText: "token rotation did not finish",
+		},
+		{
+			name: "old token unreadable",
+			res: modelsetup.ServiceResult{
+				Changed: true, NewFingerprint: "3fa91c07",
+				Stale: modelsetup.StaleReport{NoToken: true, Reminders: []string{relaunch, remote}},
+			},
+			want:    []string{"the old token could not be read: no scan for its copies was made", relaunch, remote},
+			notWant: []string{"no known file holds the old token"},
+		},
+		{
+			name: "clean scan",
+			res: modelsetup.ServiceResult{
+				Changed: true, NewFingerprint: "3fa91c07",
+				Stale: modelsetup.StaleReport{Reminders: []string{relaunch, remote}},
+			},
+			want: []string{"no known file holds the old token", relaunch, remote},
+		},
+		{
+			name: "before the write",
+			res: modelsetup.ServiceResult{
+				Err: errors.New("rotate token: entropy source failed"), Failed: &modelsetup.Step{Kind: modelsetup.StepRotateToken},
+			},
+			notWant:  []string{"still holding the old token", "no known file holds the old token", relaunch, remote},
+			wantText: "token not rotated",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: c.res}
+			m := keys(t, setupEditor(t, sm, 140, 40), "T", "y")
+			if m.setup.result == nil || (c.wantText != "" && !strings.Contains(m.setup.result.Text, c.wantText)) {
+				t.Fatalf("result = %+v, want text containing %q", m.setup.result, c.wantText)
+			}
+			notes := strings.Join(m.setup.result.Notes, "\n")
+			for _, want := range c.want {
+				if !strings.Contains(notes, want) {
+					t.Errorf("notes lack %q: %q", want, m.setup.result.Notes)
+				}
+			}
+			for _, unwanted := range c.notWant {
+				if strings.Contains(notes, unwanted) {
+					t.Errorf("notes unexpectedly contain %q: %q", unwanted, m.setup.result.Notes)
+				}
+			}
+			if c.res.Changed {
+				for _, note := range m.setup.result.Notes {
+					if strings.Contains(note, "wt-model token rotate --scan-transcripts") {
+						t.Errorf("note %q suggests a later scan for the token this rotation already replaced", note)
+					}
+				}
+			}
+		})
 	}
 }
 
