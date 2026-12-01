@@ -154,10 +154,15 @@ func stepLabel(s Step) string {
 	case StepKickstart:
 		return "restart the LaunchAgent"
 	case StepWait:
-		if s.Action == ActionWaitLiteLLM {
+		switch s.Action {
+		case ActionWaitLiteLLM:
 			return "wait for LiteLLM"
+		case ActionWaitNewServer:
+			return "wait for the new wt-model"
 		}
 		return "wait for wt-model"
+	case StepRotateToken:
+		return "replace the token file"
 	case StepRemovePlist:
 		return "remove the LaunchAgent plist"
 	case StepLiteLLMPlist:

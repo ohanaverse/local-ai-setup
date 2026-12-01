@@ -318,4 +318,39 @@ func TestServiceNeverPrintsTheToken(t *testing.T) {
 	if out := fmt.Sprintf("%+v %#v", st, st); strings.Contains(out, svcSentinel) {
 		t.Errorf("the state of a loose file holds the token: %s", out)
 	}
+
+	// The restart plan and its refusals hold no token either.
+	f.putFile(svcToken, svcSentinel+"\n", 0o600)
+	st = ObserveService(context.Background(), f.Env(), ServiceObserve{})
+	checkPlan := func(what string, p ServicePlan, err error) {
+		t.Helper()
+		all := []string{p.Format(), p.Question, fmt.Sprintf("%+v %#v", p, p)}
+		for _, s := range p.Steps {
+			all = append(all, s.Detail, s.Path, s.Value)
+		}
+		all = append(all, p.Notes...)
+		for _, a := range p.Advice {
+			all = append(all, a.Text)
+		}
+		if err != nil {
+			all = append(all, err.Error())
+		}
+		for _, s := range all {
+			if strings.Contains(s, svcSentinel) {
+				t.Errorf("%s holds the token: %q", what, s)
+			}
+		}
+	}
+	p, err := BuildServicePlan(st, ServiceWant{Op: OpRestart})
+	if err != nil {
+		t.Fatalf("restart plan: %v", err)
+	}
+	checkPlan("restart plan", p, nil)
+	f.putFile(svcToken, svcSentinel+"\n", 0o644)
+	st = ObserveService(context.Background(), f.Env(), ServiceObserve{})
+	p, err = BuildServicePlan(st, ServiceWant{Op: OpRestart})
+	if err == nil {
+		t.Error("a loose token file did not refuse the restart plan")
+	}
+	checkPlan("restart refusal", p, err)
 }
