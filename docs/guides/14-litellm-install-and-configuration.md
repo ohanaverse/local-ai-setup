@@ -225,7 +225,7 @@ wt-model litellm set --url http://localhost:4000 --api-key <master key>
 wt-model litellm status      # url and masked key; the key is never printed
 ```
 
-The pair lives in `~/.config/wt-model/` (`config.toml` plus a `0600` `litellm.key`). **A running `wt-model` reads the pair once at startup: restart it afterwards** (the Optional LaunchAgent section below). `wt-model serve` exits 1 without a pair.
+The pair lives in `~/.config/wt-model/` (`config.toml` plus a `0600` `litellm.key`). **A running `wt-model` reads the pair once at startup: restart it afterwards** (`wt-model restart`) (the Optional LaunchAgent section below). `wt-model serve` exits 1 without a pair.
 
 ## Verification
 
@@ -262,7 +262,7 @@ The Setup tab of `wt-model setup` (design: [the model-server configuration spec]
 2. replace `LITELLM_MASTER_KEY` in the plist with a new generated key, keeping every other byte, written without group or other bits (a plist that is a symlink is written where it points, and stays a link);
 3. update wt-model's pair to the same key;
 4. reload LiteLLM: unload the job (`launchctl bootout`, waiting until launchd stops listing it) and bootstrap the edited plist, then wait until it answers and accepts the new key (a `kickstart -k` would restart the definition launchd already holds, which has the old key; startup takes about 15 seconds);
-5. restart wt-model so it reads the new pair.
+5. restart wt-model so it reads the new pair (`wt-model restart`).
 
 The plan refuses first when the LiteLLM job is not loaded (there is no running LiteLLM to move to the new key); it names the `launchctl bootstrap` command to load it.
 
@@ -330,7 +330,7 @@ Save as `~/Library/LaunchAgents/local.wt-model.serve.plist`:
 </plist>
 ```
 
-`PATH` must include wherever `ollama`, `omlx`, `mtplx`, `rec` and `sushi` live, or wt-model cannot start local models. Load it with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wt-model.serve.plist`. After `wt-model litellm set` or a token change, `launchctl kickstart -k gui/$(id -u)/local.wt-model.serve` restarts it. Do not run a second, hand-started `wt-model` on the same port: `KeepAlive` would loop on the bind failure.
+`PATH` must include wherever `ollama`, `omlx`, `mtplx`, `rec` and `sushi` live, or wt-model cannot start local models. Load it with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wt-model.serve.plist`. After `wt-model litellm set` or a token change, `wt-model restart` restarts it. Do not run a second, hand-started `wt-model` on the same port: `KeepAlive` would loop on the bind failure.
 
 This plist carries no "managed by wt" marker, so wt's local-mode setup treats it as hand-written: it never overwrites it and offers the native or remote mode instead — remove it yourself (after `launchctl bootout gui/$(id -u)/local.wt-model.serve`) if you want wt to write and manage one. The LiteLLM key rotate is the one plan that can go on with the file as written: it leaves the wt-model serve plist untouched and restarts the server with `launchctl kickstart -k` (the rotate still reloads LiteLLM and re-pairs wt-model with the new key), provided the server is loaded and the plist's `--listen` and `--token-file` match what the rotate would store; an unloaded server, or a plist wt cannot read back as arguments or that names another listen or token file, still refuses ([wt-model-server.md](../../wt/docs/wt-model-server.md)).
 
