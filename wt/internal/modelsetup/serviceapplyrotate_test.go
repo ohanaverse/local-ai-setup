@@ -317,6 +317,48 @@ func TestApplyServiceRotateReportsStaleCopiesByName(t *testing.T) {
 	}
 }
 
+// TestApplyServiceRotateCancelledDuringTheWaitStillScans pins that a Ctrl-C
+// during the restart wait ends a rotate with a changed, unconfirmed result
+// (the new token is written) and that the stale scan that follows does not
+// block or panic on the cancelled context: the quick fixed-list files are
+// still reported by name, and each transcript root is skipped with a line
+// that says the run was cancelled. It matters because the cancel must not
+// hide the one fact the operator needs, which clients hold the old token.
+func TestApplyServiceRotateCancelledDuringTheWaitStillScans(t *testing.T) {
+	f := rotateFixture(t)
+	f.onKickstart, f.onBootstrap = nil, nil
+	models := svcHome + "/.pi/agent/models.json"
+	f.putScan(models, `{"apiKey": "`+rotateOldToken+`"}`, ScanRead)
+	p := rotatePlan(t, f, rotateWant())
+	p.ScanTranscripts = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.onCall = func(call string) {
+		if strings.HasPrefix(call, "Launchd.Kickstart") {
+			cancel()
+		}
+	}
+	res := ApplyService(ctx, f.Env(), p, nil)
+	if !res.Changed || res.Err == nil || res.NewFingerprint == "" {
+		t.Fatalf("result = %+v, want changed with an unconfirmed outcome", res)
+	}
+	if !strings.Contains(res.Recovery, "wt-model restart") {
+		t.Errorf("Recovery = %q, want the restart hint", res.Recovery)
+	}
+	if len(res.Stale.Holding) != 1 || res.Stale.Holding[0] != models {
+		t.Errorf("Holding = %q, want [%s]", res.Stale.Holding, models)
+	}
+	var cancelled int
+	for _, s := range res.Stale.Skipped {
+		if strings.HasSuffix(s, "the run was cancelled") {
+			cancelled++
+		}
+	}
+	if cancelled != 2 || f.called("Scan.Walk") {
+		t.Errorf("Skipped = %q (walked: %v), want both transcript roots skipped as cancelled", res.Stale.Skipped, f.called("Scan.Walk"))
+	}
+}
+
 // TestRotateNeverPrintsTheToken is the rotate's sentinel: neither the old nor
 // the new token appears in the plan text, the progress lines, the result, the
 // error, the recovery, the notes, the stale report or any recorded call, on
