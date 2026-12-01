@@ -223,11 +223,10 @@ aliases don't use it. The general VM/two-machine layout is
    Editing the managed `local.wt-model.serve` plist's `--listen` instead is a
    **temporary test only** — wt owns that plist and keeps it loopback-only:
    - the edit is inert until the job is reloaded (a loaded job serves its old
-     arguments; `wt-model setup` itself always follows a plist change with a
-     bootout/bootstrap for exactly that reason):
+     arguments). `wt-model restart` reloads the job because the plist's
+     arguments changed:
      ```bash
-     launchctl bootout gui/$(id -u)/local.wt-model.serve
-     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wt-model.serve.plist
+     wt-model restart
      ```
    - while the plist holds a non-loopback address, every `wt-model setup`
      local-mode run refuses with `listen address <addr> is not loopback`
