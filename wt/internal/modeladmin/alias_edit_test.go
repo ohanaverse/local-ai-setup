@@ -250,3 +250,202 @@ func TestSetAliasEditKeepsTheSpellingOfUntouchedTargets(t *testing.T) {
 		t.Errorf("stored targets = %v", a.Targets)
 	}
 }
+
+// resolveEdit runs edit over the stored alias id through ResolveRequest, the
+// way the writer and the Aliases tab do, so the tests see the same filled
+// orders the constructors are handed.
+func resolveEdit(t *testing.T, cfg *config.Config, id string, edit AliasEdit) (AliasRequest, error) {
+	t.Helper()
+	return ResolveRequest(cfg, AliasRequest{ID: id, Edit: edit})
+}
+
+// TestAddTargetDefaultsToTheLastGroup pins that a target given with no order
+// joins the highest order the alias holds (here small's 2), so a person who
+// adds a model without thinking about orders gets a last-resort fallback,
+// never a reshuffle of the existing groups.
+func TestAddTargetDefaultsToTheLastGroup(t *testing.T) {
+	scratchRegistry(t, editRegistry)
+	got, err := resolveEdit(t, loadCfg(t), "alias/pair", AddTarget("openrouter/unknown"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := targets("openrouter/big", 1, "openrouter/small", 2, "openrouter/unknown", 2)
+	if !slices.Equal(got.Targets, want) {
+		t.Errorf("Targets = %v, want %v", got.Targets, want)
+	}
+}
+
+// TestAddTargetWithOrderAndRefusals pins the explicit order, the duplicate
+// refusal in the tab's own words, and the split of refusals: a bad id:order is
+// the constructor's (no flag name in the text, since the tab shows it), while
+// a bare id the registry does not know passes through and is refused by
+// CheckAlias, the one home of that rule.
+func TestAddTargetWithOrderAndRefusals(t *testing.T) {
+	scratchRegistry(t, editRegistry)
+	cfg := loadCfg(t)
+	got, err := resolveEdit(t, cfg, "alias/pair", AddTarget("openrouter/unknown:1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := targets("openrouter/big", 1, "openrouter/unknown", 1, "openrouter/small", 2)
+	if !slices.Equal(got.Targets, want) {
+		t.Errorf("Targets = %v, want %v", got.Targets, want)
+	}
+
+	_, err = resolveEdit(t, cfg, "alias/pair", AddTarget("openrouter/big:3"))
+	if err == nil || err.Error() != "target openrouter/big is already in alias/pair" {
+		t.Errorf("duplicate: err = %v", err)
+	}
+
+	_, err = resolveEdit(t, cfg, "alias/pair", AddTarget("openrouter/nope:2"))
+	if err == nil || !strings.Contains(err.Error(), "not a registry model") || strings.Contains(err.Error(), "--target") {
+		t.Errorf("bad id:order: err = %v", err)
+	}
+	for _, bad := range []string{"", "  "} {
+		if _, err = resolveEdit(t, cfg, "alias/pair", AddTarget(bad)); err == nil || strings.Contains(err.Error(), "--") {
+			t.Errorf("empty spec %q: err = %v", bad, err)
+		}
+	}
+
+	got, err = resolveEdit(t, cfg, "alias/pair", AddTarget("openrouter/nope"))
+	if err != nil {
+		t.Fatalf("a bare unknown id must reach CheckAlias, got %v", err)
+	}
+	if err := CheckAlias(cfg, got); err == nil || !strings.Contains(err.Error(), "names no model") {
+		t.Errorf("CheckAlias err = %v, want names no model", err)
+	}
+}
+
+// TestAddTargetModelIdEndingInDigits pins that AddTarget reads the spec with
+// ParseAliasTargets, which prefers a registered id over an id:order split: a
+// model id that itself ends in :digits (ollama/qwen3:8) is added whole, with
+// its own order when one is typed after it, and a value that is neither a
+// registered id nor a registered id plus an order is refused whole, naming the
+// value as typed.
+func TestAddTargetModelIdEndingInDigits(t *testing.T) {
+	scratchRegistry(t, editRegistry+`
+[[models]]
+id = "ollama/qwen3:8"
+family = "f"
+provider_id = "ollama"
+model_name = "qwen3:8"
+tags = []
+`)
+	cfg := loadCfg(t)
+	got, err := resolveEdit(t, cfg, "alias/pair", AddTarget("ollama/qwen3:8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := targets("openrouter/big", 1, "openrouter/small", 2, "ollama/qwen3:8", 2); !slices.Equal(got.Targets, want) {
+		t.Errorf("default order: Targets = %v, want %v", got.Targets, want)
+	}
+	got, err = resolveEdit(t, cfg, "alias/pair", AddTarget("ollama/qwen3:8:1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := targets("openrouter/big", 1, "ollama/qwen3:8", 1, "openrouter/small", 2); !slices.Equal(got.Targets, want) {
+		t.Errorf("order 1: Targets = %v, want %v", got.Targets, want)
+	}
+	_, err = resolveEdit(t, cfg, "alias/pair", AddTarget("ollama/qwen3:9"))
+	if err == nil || !strings.Contains(err.Error(), "ollama/qwen3:9") || !strings.Contains(err.Error(), "not a registry model") {
+		t.Errorf("unregistered: err = %v", err)
+	}
+}
+
+// TestRemoveTarget pins removing one target, the refusal for a model the
+// alias does not hold, and that removing the only target is not the
+// constructor's refusal: it returns the empty list and CheckAlias says it in
+// the writer's words, so the tab and the CLI cannot drift apart on it.
+func TestRemoveTarget(t *testing.T) {
+	scratchRegistry(t, editRegistry)
+	cfg := loadCfg(t)
+	got, err := resolveEdit(t, cfg, "alias/pair", RemoveTarget("openrouter/small"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := targets("openrouter/big", 1); !slices.Equal(got.Targets, want) {
+		t.Errorf("Targets = %v, want %v", got.Targets, want)
+	}
+	_, err = resolveEdit(t, cfg, "alias/pair", RemoveTarget("openrouter/spare"))
+	if err == nil || err.Error() != "target openrouter/spare is not in alias/pair" {
+		t.Errorf("absent: err = %v", err)
+	}
+	got, err = resolveEdit(t, cfg, "alias/main", RemoveTarget("openrouter/big"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Targets) != 0 {
+		t.Errorf("Targets = %v, want none", got.Targets)
+	}
+	if err := CheckAlias(cfg, got); err == nil || !strings.Contains(err.Error(), "at least one target") {
+		t.Errorf("CheckAlias err = %v, want at least one target", err)
+	}
+}
+
+// TestMoveTargetAllowsGapsAndMerges pins that a move changes one target's
+// order and nothing else: a gap (small to 3) and a merge into an existing
+// group (small to 1) are both sound, an order below 1 is refused in words the
+// tab can show, and a model the alias does not hold is refused.
+func TestMoveTargetAllowsGapsAndMerges(t *testing.T) {
+	scratchRegistry(t, editRegistry)
+	cfg := loadCfg(t)
+	got, err := resolveEdit(t, cfg, "alias/pair", MoveTarget("openrouter/small", 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := targets("openrouter/big", 1, "openrouter/small", 3); !slices.Equal(got.Targets, want) {
+		t.Errorf("gap: Targets = %v, want %v", got.Targets, want)
+	}
+	got, err = resolveEdit(t, cfg, "alias/pair", MoveTarget("openrouter/small", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := targets("openrouter/big", 1, "openrouter/small", 1); !slices.Equal(got.Targets, want) {
+		t.Errorf("merge: Targets = %v, want %v", got.Targets, want)
+	}
+	_, err = resolveEdit(t, cfg, "alias/pair", MoveTarget("openrouter/small", 0))
+	if err == nil || err.Error() != "an order must be a whole number from 1" {
+		t.Errorf("order 0: err = %v", err)
+	}
+	_, err = resolveEdit(t, cfg, "alias/pair", MoveTarget("openrouter/spare", 2))
+	if err == nil || err.Error() != "target openrouter/spare is not in alias/pair" {
+		t.Errorf("absent: err = %v", err)
+	}
+}
+
+// TestMoveTargetToItsOwnOrderIsNoChange pins that moving a target to the order
+// it already has yields a list the registry already holds, so the writer's
+// no-op check leaves the file alone instead of rewriting it.
+func TestMoveTargetToItsOwnOrderIsNoChange(t *testing.T) {
+	scratchRegistry(t, editRegistry)
+	cfg := loadCfg(t)
+	got, err := resolveEdit(t, cfg, "alias/pair", MoveTarget("openrouter/small", 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !AliasTargetsEqual(cfg, "alias/pair", got.Targets) {
+		t.Errorf("Targets = %v differ from the stored list", got.Targets)
+	}
+}
+
+// TestPerTargetEditsDoNotChangeTheirInput pins that the constructors return a
+// new list and leave cur alone: the writer may run an edit up to three times
+// over lists it still holds.
+func TestPerTargetEditsDoNotChangeTheirInput(t *testing.T) {
+	scratchRegistry(t, editRegistry)
+	cfg := loadCfg(t)
+	for name, edit := range map[string]AliasEdit{
+		"add":    AddTarget("openrouter/unknown:1"),
+		"remove": RemoveTarget("openrouter/big"),
+		"move":   MoveTarget("openrouter/big", 5),
+	} {
+		cur := targets("openrouter/big", 1, "openrouter/small", 2)
+		before := slices.Clone(cur)
+		if _, err := edit(cfg, "alias/pair", cur); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Equal(cur, before) {
+			t.Errorf("%s changed its input: %v, was %v", name, cur, before)
+		}
+	}
+}

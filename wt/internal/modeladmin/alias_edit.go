@@ -1,9 +1,11 @@
 package modeladmin
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/tomlw"
@@ -108,4 +110,82 @@ func (r AliasRequest) writeRows(d *config.RegistryDoc) []map[string]any {
 // as the file spells them, as a window-only request leaves them.
 func (r AliasRequest) editIsNoOp(cfg *config.Config) bool {
 	return r.Edit != nil && AliasTargetsEqual(cfg, r.ID, r.Targets)
+}
+
+// byOrder sorts ts by order, keeping the list position among equal orders,
+// which is the (order, position) order the per-target edits return.
+func byOrder(ts []config.AliasTarget) []config.AliasTarget {
+	slices.SortStableFunc(ts, func(a, b config.AliasTarget) int { return cmp.Compare(a.Order, b.Order) })
+	return ts
+}
+
+// targetIndex is the position of model in ts, or -1.
+func targetIndex(ts []config.AliasTarget, model string) int {
+	return slices.IndexFunc(ts, func(t config.AliasTarget) bool { return t.Model == model })
+}
+
+// AddTarget is the edit that adds one target to the alias. spec is
+// model[:order], read by ParseAliasTargets (so a model id that itself ends in
+// :digits, like ollama/qwen3:8, is taken whole when the registry has it); with
+// no order the target joins the highest order the alias holds (1 for an alias
+// holding none). It refuses a bad ID:ORDER and a model the alias already
+// holds. A bare id the registry does not know passes: CheckAlias refuses it
+// (it names no model) in the one wording every writer shares.
+func AddTarget(spec string) AliasEdit {
+	return func(cfg *config.Config, id string, cur []config.AliasTarget) ([]config.AliasTarget, error) {
+		spec := strings.TrimSpace(spec)
+		if spec == "" {
+			return nil, errors.New("a target is empty: name a registry model")
+		}
+		parsed, err := ParseAliasTargets(cfg, []string{spec})
+		if err != nil {
+			// The parser words its refusals for the command's --target flag;
+			// the edit's callers have no such flag.
+			return nil, errors.New(strings.TrimPrefix(err.Error(), "--target "))
+		}
+		t := parsed[0]
+		if targetIndex(cur, t.Model) >= 0 {
+			return nil, fmt.Errorf("target %s is already in %s", t.Model, id)
+		}
+		if t.Order < 1 {
+			t.Order = 1
+			for _, c := range cur {
+				t.Order = max(t.Order, c.Order)
+			}
+		}
+		return byOrder(append(slices.Clone(cur), t)), nil
+	}
+}
+
+// RemoveTarget is the edit that drops model from the alias. It refuses a model
+// the alias does not hold. Removing the only target is not its refusal: it
+// returns the empty list and CheckAlias refuses it in the writer's words.
+func RemoveTarget(model string) AliasEdit {
+	return func(_ *config.Config, id string, cur []config.AliasTarget) ([]config.AliasTarget, error) {
+		i := targetIndex(cur, model)
+		if i < 0 {
+			return nil, fmt.Errorf("target %s is not in %s", model, id)
+		}
+		out := slices.Clone(cur)
+		return slices.Delete(out, i, i+1), nil
+	}
+}
+
+// MoveTarget is the edit that gives model the order n. Gaps between orders and
+// joining an existing group are both allowed; moving a target to the order it
+// already has returns the list unchanged. It refuses an order below 1 and a
+// model the alias does not hold.
+func MoveTarget(model string, order int) AliasEdit {
+	return func(_ *config.Config, id string, cur []config.AliasTarget) ([]config.AliasTarget, error) {
+		if order < 1 {
+			return nil, errors.New("an order must be a whole number from 1")
+		}
+		i := targetIndex(cur, model)
+		if i < 0 {
+			return nil, fmt.Errorf("target %s is not in %s", model, id)
+		}
+		out := slices.Clone(cur)
+		out[i].Order = order
+		return byOrder(out), nil
+	}
 }
