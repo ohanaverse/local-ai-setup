@@ -264,6 +264,66 @@ targets = [{ model = "openrouter/small" }]
 	}
 }
 
+// TestAliasListTOMLRoundTripsIntoAFreshRegistry pins the capture-and-apply
+// round trip of #782: `list --toml` over a registry whose alias has an
+// override, applied by `alias apply` into a different registry that holds the
+// models and no alias, gives the same override (and the same targets and
+// orders) back, and an alias without one stays without. If the export dropped
+// the key or apply refused it, the second machine would silently get the
+// derived window.
+func TestAliasListTOMLRoundTripsIntoAFreshRegistry(t *testing.T) {
+	h, _, _ := aliasEnv(t, aliasRegistry+`
+[[aliases]]
+id = "alias/a"
+targets = [{ model = "openrouter/big", order = 1 }, { model = "openrouter/small", order = 2 }]
+context_window = 500000
+
+[[aliases]]
+id = "alias/b"
+targets = [{ model = "openrouter/small" }]
+`)
+	exported, errOut, err := execAlias(t, h, "alias", "list", "--toml")
+	if err != nil || errOut != "" || !strings.Contains(exported, "context_window = 500000") {
+		t.Fatalf("list --toml: %v\n%s%s", err, exported, errOut)
+	}
+	// A fresh registry: the same models, no alias.
+	h2, _, _ := aliasEnv(t, aliasRegistry)
+	if fresh, lerr := config.Load(); lerr != nil || len(fresh.Aliases) != 0 {
+		t.Fatalf("the fresh registry holds aliases: %v %+v", lerr, fresh.Aliases)
+	}
+	out, errOut, err := execAlias(t, h2, "alias", "apply", writeAliasFile(t, exported))
+	if err != nil || !strings.HasPrefix(out, "set alias: alias/a\nset alias: alias/b\n") {
+		t.Fatalf("apply: err %v stdout %q stderr %q", err, out, errOut)
+	}
+	a, b := registryAlias(t, "alias/a"), registryAlias(t, "alias/b")
+	if a.Malformed != "" || a.ContextWindow != 500000 || len(a.Targets) != 2 || a.Targets[0].Model != "openrouter/big" || a.Targets[1].Model != "openrouter/small" || a.Targets[1].Order != 2 {
+		t.Errorf("alias/a came back as %+v", a)
+	}
+	if b.ContextWindow != 0 || b.Malformed != "" {
+		t.Errorf("alias/b came back as %+v", b)
+	}
+	again, _, err := execAlias(t, h2, "alias", "list", "--toml")
+	if err != nil || again != exported {
+		t.Errorf("a second export differs (err %v):\n%s\nwant\n%s", err, again, exported)
+	}
+}
+
+// TestAliasApplyRefusesAContextWindowOnARedirect pins that the key is never
+// accepted on a redirect_to entry: the file is refused with exit 1 and
+// nothing is written.
+func TestAliasApplyRefusesAContextWindowOnARedirect(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasRegistry)
+	before := mustRead(t, path)
+	file := writeAliasFile(t, "[[aliases]]\nid = \"alias/r\"\nredirect_to = \"alias/a\"\ncontext_window = 300000\n")
+	_, _, err := execAlias(t, h, "alias", "apply", file)
+	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err %v (exit %d)", err, exitcode.Of(err))
+	}
+	if mustRead(t, path) != before {
+		t.Fatal("a refused file changed the registry")
+	}
+}
+
 // TestAliasListShowsWhereTheWindowComesFrom pins provenance in `alias list`:
 // the text CONTEXT cell carries a * after a window that rests on the default
 // (as the picker's CTX column does) and nothing after a stated, derived or

@@ -610,6 +610,14 @@ targets = [
     { model = "openrouter/example-large", order = 1 },
     { model = "openrouter/example-small", order = 2 },
 ]
+
+[[aliases]]
+id = "alias/example-fast"
+context_window = 200000
+targets = [
+    { model = "openrouter/example-small" },
+    { model = "openrouter/example-large" },
+]
 ```
 
 Every alias is checked first, as `set` checks it (a target must already be a
