@@ -335,8 +335,9 @@ func TestGetJSONPingsFirstThenDecodes(t *testing.T) {
 }
 
 // TestPingAndGetJSONFillTheTokenSource pins that the typed 401 from Ping and
-// from GetJSON (after a good ping) carries the endpoint's token file and
-// source. Why: CheckPing has no Endpoint, so the fill is the callers' job.
+// from GetJSON (after a good ping) carries the endpoint's token file, source
+// and local mode. Why: CheckPing has no Endpoint, so the fill is the callers'
+// job and losing the mode would give local users remote-only recovery.
 func TestPingAndGetJSONFillTheTokenSource(t *testing.T) {
 	for _, onPath := range []bool{false, true} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +347,7 @@ func TestPingAndGetJSONFillTheTokenSource(t *testing.T) {
 			}
 			w.WriteHeader(401)
 		}))
-		ep := Endpoint{URL: srv.URL, Token: "x", TokenFile: "/f", TokenSource: TokenSourceEnvFile}
+		ep := Endpoint{URL: srv.URL, Token: "x", TokenFile: "/f", TokenSource: TokenSourceEnvFile, Local: true}
 		var err error
 		if onPath {
 			err = GetJSON(context.Background(), ep, "/control/v1/catalog", nil)
@@ -355,8 +356,8 @@ func TestPingAndGetJSONFillTheTokenSource(t *testing.T) {
 		}
 		srv.Close()
 		var ue *UnauthorizedError
-		if !errors.As(err, &ue) || ue.TokenFile != "/f" || ue.Source != TokenSourceEnvFile {
-			t.Errorf("onPath=%v: err = %v, want the source filled", onPath, err)
+		if !errors.As(err, &ue) || ue.TokenFile != "/f" || ue.Source != TokenSourceEnvFile || !ue.Local {
+			t.Errorf("onPath=%v: err = %v, want the source and local mode filled", onPath, err)
 		}
 	}
 }

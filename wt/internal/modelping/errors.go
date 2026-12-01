@@ -25,22 +25,22 @@ func (e *UnreachableError) Error() string {
 
 // UnauthorizedError says the server refused the token. TokenFile and Source,
 // when a caller knew them (modelclient.ResolveEndpoint), name the file the
-// token came from and where that path came from; empty keeps the old text for
-// a host command or a token typed into the Mode tab.
+// token came from and where that path came from; Local selects this machine's
+// status/restart recovery. Empty source keeps the old host/entered-token text.
 type UnauthorizedError struct {
 	Addr      string
 	TokenFile string
 	Source    TokenSource
+	Local     bool
 }
 
 func (e *UnauthorizedError) Error() string {
 	head := fmt.Sprintf("model server at %s refused the token (%s)", Clean(e.Addr), modelapi.MsgUnauthorized)
-	const (
-		// old is the text before the file was named: a host caller's and an
-		// entered token's, byte for byte.
-		old = " — check token_file under [model-server] in config.toml and that the server was started with the same token"
-		rot = " — if the server's token was rotated, get the new one: on the server host run `wt-model token copy-to THIS-HOST`, or here `wt token import`; if not, "
-	)
+	const old = " — check token_file under [model-server] in config.toml and that the server was started with the same token"
+	rot := " — if the server's token was rotated, get the new one: on the server host run `wt-model token copy-to THIS-HOST`, or here `wt token import`; if not, "
+	if e.Local {
+		rot = " — if the server's token was rotated, run `wt-model token status` on this machine, then `wt-model restart` if its token file is newer; make this token source match and relaunch this session; if not, "
+	}
 	switch {
 	case e.Source == TokenSourceConfig && e.TokenFile != "":
 		return head + " from " + Clean(e.TokenFile) + " (config token_file)" + rot +

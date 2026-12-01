@@ -226,18 +226,18 @@ func TestUnauthorizedIsTyped(t *testing.T) {
 }
 
 // TestStatusErrFillsTheTokenSource pins that a 401 on an ordinary call (the
-// catalog, through do and statusErr) carries the endpoint's token file and
-// source, like the one from Ping. Why: the two paths are separate code; only
-// one of them was filled before.
+// catalog, through do and statusErr) carries the endpoint's token file,
+// source and local mode, like the one from Ping. Why: the two paths are
+// separate code and both feed user-visible rotation recovery.
 func TestStatusErrFillsTheTokenSource(t *testing.T) {
 	f := newFixture(t)
 	f.mux.HandleFunc("GET /control/v1/catalog", func(w http.ResponseWriter, _ *http.Request) {
 		apiErr(w, 401, modelapi.CodeUnauthorized, modelapi.MsgUnauthorized)
 	})
-	_, err := New(Endpoint{URL: f.URL, Token: tok, TokenFile: "/f", TokenSource: modelping.TokenSourceEnvFile}).Catalog(ctx())
+	_, err := New(Endpoint{URL: f.URL, Token: tok, TokenFile: "/f", TokenSource: modelping.TokenSourceEnvFile, Local: true}).Catalog(ctx())
 	var ue *modelping.UnauthorizedError
-	if !errors.As(err, &ue) || ue.TokenFile != "/f" || ue.Source != modelping.TokenSourceEnvFile {
-		t.Fatalf("err = %v, want a *UnauthorizedError carrying /f and the env-file source", err)
+	if !errors.As(err, &ue) || ue.TokenFile != "/f" || ue.Source != modelping.TokenSourceEnvFile || !ue.Local {
+		t.Fatalf("err = %v, want a *UnauthorizedError carrying /f, the env-file source and local mode", err)
 	}
 }
 

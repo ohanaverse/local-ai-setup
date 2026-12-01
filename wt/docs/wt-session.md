@@ -167,6 +167,12 @@ the same last clause:
   model server at ADDR refused the token (missing or wrong bearer token) from PATH (config token_file) — if the server's token was rotated, get the new one: on the server host run `wt-model token copy-to THIS-HOST`, or here `wt token import`; if not, check token_file under [model-server] in config.toml and that the server was started with the same token
   ```
 
+  In local mode the rotation clause instead names commands that work on this
+  machine: run `wt-model token status`, then `wt-model restart` if its token
+  file is newer, make the token source match and relaunch the session. It does
+  not name `wt token import`, which local mode refuses. The heartbeat's
+  recovery note makes the same local/remote distinction.
+
   From `WT_MODEL_TOKEN_FILE` it names that variable as the source; from the
   literal `WT_MODEL_TOKEN` it says `from WT_MODEL_TOKEN — unset it to use the
   token file under [model-server], or set it to the server's current token`.

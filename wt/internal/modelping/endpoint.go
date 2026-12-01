@@ -58,22 +58,25 @@ type Endpoint struct {
 	// endpoint states neither, so the 401 keeps its old text.
 	TokenFile   string
 	TokenSource TokenSource
+	// Local marks a session in local mode, where recovery is wt-model token
+	// status/restart on this machine rather than the refused wt token import.
+	Local bool
 }
 
-// Unauthorized is the typed 401 for this endpoint, with its token source.
+// Unauthorized is the typed 401 for this endpoint, with its source and mode.
 func (e Endpoint) Unauthorized() *UnauthorizedError {
-	return &UnauthorizedError{Addr: Addr(e.URL), TokenFile: e.TokenFile, Source: e.TokenSource}
+	return &UnauthorizedError{Addr: Addr(e.URL), TokenFile: e.TokenFile, Source: e.TokenSource, Local: e.Local}
 }
 
-// WithTokenSource fills the source of a *UnauthorizedError found in err
-// (errors.As) and returns err; nil and every other error pass through.
+// WithTokenSource fills the source and local mode of a *UnauthorizedError
+// found in err (errors.As) and returns err; nil and other errors pass through.
 func (e Endpoint) WithTokenSource(err error) error {
 	if err == nil {
 		return nil
 	}
 	var ue *UnauthorizedError
 	if errors.As(err, &ue) {
-		ue.TokenFile, ue.Source = e.TokenFile, e.TokenSource
+		ue.TokenFile, ue.Source, ue.Local = e.TokenFile, e.TokenSource, e.Local
 	}
 	return err
 }

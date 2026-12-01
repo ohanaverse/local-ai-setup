@@ -152,11 +152,19 @@ The plan names the destination, the remote program, the fingerprint and the url 
 
 ### 5. Client messages
 
-- `UnauthorizedError` grows the file it read and where that came from (config `token_file`, or `WT_MODEL_TOKEN_FILE`; when the token came from the literal `WT_MODEL_TOKEN` there is no file to name, so the message says `from WT_MODEL_TOKEN` and the way out is to unset it; `modelping.Endpoint` gains the two fields, filled where `modelclient.ResolveEndpoint` already knows them). Target wording (M6: what, why, way out):
+- `UnauthorizedError` grows the file it read, where that came from, and whether the endpoint is local (config `token_file`, or `WT_MODEL_TOKEN_FILE`; when the token came from the literal `WT_MODEL_TOKEN` there is no file to name, so the message says `from WT_MODEL_TOKEN` and the way out is to unset it; `modelping.Endpoint` gains the source fields plus `Local`, filled where the session and Mode-tab observation already know the mode). Target wording (M6: what, why, way out):
 
   ```
   model server at 127.0.0.1:8787 refused the token (missing or wrong bearer token) from TOKEN_FILE (config token_file) — if the server's token was rotated, get the new one: on the server host run `wt-model token copy-to THIS-HOST`, or here `wt token import`; if not, check token_file under [model-server] in config.toml and that the server was started with the same token
   ```
+
+  For a local endpoint the rotation clause is instead:
+
+  ```text
+  if the server's token was rotated, run `wt-model token status` on this machine, then `wt-model restart` if its token file is newer; make this token source match and relaunch this session; if not, …
+  ```
+
+  `wt token import` is refused on that machine, so remote-only advice cannot be the way out. The heartbeat note makes the same distinction (remote import, local status/restart).
 
   The wording is a change to a message scripts may match: CHANGELOG `Changed`, marked **Breaking:**, W3 row of the style-guide migration table updated, and the pinned tests (listed below) move with it.
 - `rotate the token on the host (wt-model setup)` (the http-to-TLS hint, `modelping/classify.go:163`) becomes `(wt-model token rotate)`; it pointed at a command that does not rotate it. It is pinned by `modelping/classify_test.go:207` and quoted in `wt-session.md:186`, which move with it.

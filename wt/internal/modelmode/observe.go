@@ -205,7 +205,8 @@ func Observe(ctx context.Context, env Env, opts ObserveOptions) State {
 		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(url)), "https://") {
 			localCA = "" // ignored for an http url, as the session ignores it
 		}
-		st.Server = PingServer(ctx, env, modelping.Endpoint{URL: url, Token: token, CAFile: localCA, ServerName: localName, TokenFile: tokFile, TokenSource: tokSrc})
+		localMode := st.Resolution.Mode == ModeLocal && strings.TrimSpace(opts.CheckURL) == ""
+		st.Server = PingServer(ctx, env, modelping.Endpoint{URL: url, Token: token, CAFile: localCA, ServerName: localName, TokenFile: tokFile, TokenSource: tokSrc, Local: localMode})
 		st.Server.URL = ShownURL(url)
 		// Defence in depth: the url pinged holds no '@' here, but the stored
 		// or entered one beside it may.

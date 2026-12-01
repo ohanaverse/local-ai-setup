@@ -303,6 +303,36 @@ func TestHeartbeatUnauthorizedNotesTokenAndKeepsRunning(t *testing.T) {
 	}
 }
 
+// TestHeartbeatUnauthorizedLocalNamesHostRecovery pins a local endpoint's
+// heartbeat 401 to wt-model token status/restart, not wt token import. Why:
+// import is deliberately refused on a local machine, so remote-only advice
+// leaves a rotated one-machine session with no usable way out.
+func TestHeartbeatUnauthorizedLocalNamesHostRecovery(t *testing.T) {
+	sf := newSessFake(t)
+	sf.beat = func(w http.ResponseWriter, _ *http.Request, _ int) bool {
+		apiErr(w, 401, modelapi.CodeUnauthorized, modelapi.MsgUnauthorized)
+		return true
+	}
+	var n notes
+	o, ticks := tickOpts(&n)
+	c := sf.client()
+	c.ep.Local = true
+	s := c.NewSession([]string{"a"}, o)
+	if err := s.Start(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	tick(t, ticks)
+	wait(t, s.done, "the loop to stop")
+	ns := n.all()
+	if len(ns) != 1 || !strings.Contains(ns[0], "wt-model token status") || !strings.Contains(ns[0], "wt-model restart") ||
+		!strings.Contains(ns[0], "restart wt") || strings.Contains(ns[0], "wt token import") {
+		t.Errorf("notes = %q, want local host recovery and no refused import", ns)
+	}
+	if err := s.End(ctx()); err != nil {
+		t.Errorf("End: %v", err)
+	}
+}
+
 // TestEndStopsBeatsAndDeletes pins that End stops the loop and deletes the
 // client session, and that a second End sends nothing more.
 func TestEndStopsBeatsAndDeletes(t *testing.T) {
