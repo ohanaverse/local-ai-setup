@@ -33,6 +33,7 @@ type fakeEnv struct {
 	modTimes map[string]time.Time // Stat's ModTime by path
 	modes    map[string]os.FileMode
 	writeErr map[string]error // WriteAtomic of this path fails, writing nothing
+	readErr  map[string]error // ReadFile of this path fails (nil map: none)
 	// dangling holds paths that are a symlink whose target does not exist:
 	// Lstat sees them, Stat and ReadFile report them absent.
 	dangling  map[string]bool
@@ -402,6 +403,9 @@ func (f *fakeEnv) follow(p string) string {
 
 func (x fakeFS) ReadFile(p string) ([]byte, error) {
 	x.f.rec("FS.ReadFile %s", p)
+	if err := x.f.readErr[p]; err != nil {
+		return nil, &fs.PathError{Op: "open", Path: p, Err: err}
+	}
 	d, ok := x.f.files[x.f.follow(p)]
 	if !ok {
 		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}

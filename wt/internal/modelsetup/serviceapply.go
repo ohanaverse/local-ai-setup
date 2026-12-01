@@ -10,6 +10,7 @@ import (
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelping"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/servestate"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/tokenfile"
 )
 
 // The restart's tunables are variables so a test shrinks them on the fake
@@ -53,6 +54,12 @@ type ServiceResult struct {
 	PID     int
 	Listen  string
 	Started time.Time
+	// NewFingerprint is the new token's fingerprint (tokenfile.Fingerprint),
+	// set from the moment a rotate wrote it; never the token.
+	NewFingerprint string
+	// Stale is where the old token may still be held (rotate only): names
+	// only, filled once the file changed.
+	Stale StaleReport
 }
 
 // serviceEndpoint is the plain-http endpoint of listen, used when the runtime
@@ -71,16 +78,26 @@ func ApplyService(ctx context.Context, env Env, p ServicePlan, progress func(str
 		progress = func(string) {}
 	}
 	if p.LockPath == "" {
-		return applyServiceSteps(ctx, env, p, progress)
+		return applyServiceOp(ctx, env, p, progress)
 	}
 	var r ServiceResult
 	if err := env.FS.WithLock(p.LockPath, func() error {
-		r = applyServiceSteps(ctx, env, p, progress)
+		r = applyServiceOp(ctx, env, p, progress)
 		return nil
 	}); err != nil {
 		return ServiceResult{Err: fmt.Errorf("take the setup lock %s: %w", p.LockPath, err), Recovery: "nothing was changed: no step ran"}
 	}
 	return r
+}
+
+// applyServiceOp runs a plan by its op: a rotate writes its token first and
+// then hands the restart steps to the restart engine; a restart is the
+// engine alone.
+func applyServiceOp(ctx context.Context, env Env, p ServicePlan, progress func(string)) ServiceResult {
+	if p.Op == OpRotate {
+		return applyRotate(ctx, env, p, progress)
+	}
+	return applyServiceSteps(ctx, env, p, progress)
 }
 
 func applyServiceSteps(ctx context.Context, env Env, p ServicePlan, progress func(string)) ServiceResult {
@@ -327,6 +344,86 @@ func reloadBootout(ctx context.Context, env Env) (warning string, issued bool, e
 	target := "gui/" + strconv.Itoa(env.Host.UID()) + "/" + AgentLabel
 	return "", true, &stillListedError{fmt.Sprintf("launchd took the bootout but still runs %s (pid %d) %s later; check with `launchctl print %s`",
 		AgentLabel, last.PID, ReloadBootoutTimeout, target)}
+}
+
+// applyRotate runs a rotate plan: its first step writes a generated token to
+// the token file, the rest (when there are any) is the restart engine's, and
+// the stale-copy scan closes it. The old token is a local of this function:
+// it is read once, used to scan and to scrub, and never stored, formatted or
+// handed to progress. The new token is written, never kept: only its
+// fingerprint leaves this frame.
+func applyRotate(ctx context.Context, env Env, p ServicePlan, progress func(string)) ServiceResult {
+	var r ServiceResult
+	if len(p.Steps) == 0 || p.Steps[0].Kind != StepRotateToken {
+		r.Err = errors.New("the rotate plan has no token step; nothing was changed")
+		return r
+	}
+	step := p.Steps[0]
+	const untouched = "nothing was changed: the token file is as it was"
+	if err := ctx.Err(); err != nil {
+		r.Failed, r.Recovery = &step, untouched
+		r.Err = fmt.Errorf("%s: %w", stepLabel(step), err)
+		return r
+	}
+	progress(stepLabel(step))
+	// A read error or an empty file is an empty old token, which matches
+	// nothing.
+	old := ""
+	if raw, err := env.FS.ReadFile(step.Path); err == nil {
+		old = strings.TrimSpace(string(raw))
+	}
+	tok, err := newToken(env)
+	if err != nil {
+		r.Failed, r.Recovery = &step, untouched
+		r.Err = fmt.Errorf("%s: %s", stepLabel(step), modelping.Clean(err.Error()))
+		return r
+	}
+	// scrub removes both tokens from a text a seam or a log may have quoted.
+	scrub := func(s string) string {
+		for _, t := range []string{old, tok} {
+			if t != "" {
+				s = strings.ReplaceAll(s, t, "[token]")
+			}
+		}
+		return s
+	}
+	if err := env.FS.WriteAtomic(step.Path, []byte(tok+"\n"), 0o600); err != nil {
+		r.Failed, r.Recovery = &step, untouched
+		r.Err = fmt.Errorf("%s: %s", stepLabel(step), scrub(modelping.Clean(fsReason(err))))
+		return r
+	}
+	r.Changed = true
+	r.NewFingerprint = tokenfile.Fingerprint(tok)
+	r.Done = append(r.Done, step)
+
+	if p.Restart == RestartNone {
+		r.Notes = append(r.Notes, "the server still holds the old token: run wt-model restart")
+	} else {
+		rest := p
+		rest.Steps = p.Steps[1:]
+		res := applyServiceSteps(ctx, env, rest, progress)
+		res.Done = append(r.Done, res.Done...)
+		res.Changed, res.NewFingerprint = true, r.NewFingerprint
+		r = res
+		if r.Err != nil {
+			if msg := r.Err.Error(); scrub(msg) != msg {
+				r.Err = errors.New(scrub(msg))
+			}
+			rec := fmt.Sprintf("the new token is in %s (fingerprint %s) but the server may still hold the old one: run wt-model restart, then wt-model token status",
+				p.TokenFile, r.NewFingerprint)
+			if r.Recovery != "" {
+				rec += "; " + scrub(r.Recovery)
+			}
+			r.Recovery = rec
+		}
+		for i, w := range r.Warnings {
+			r.Warnings[i] = scrub(w)
+		}
+	}
+
+	r.Stale = ScanStale(ctx, env, ServiceState{Home: p.Home, ConfigHome: p.ConfigHome, Token: TokenFileState{Path: p.TokenFile}},
+		old, ScanOptions{Transcripts: p.ScanTranscripts})
+	return r
 }
 
 // serviceRecovery is the one by-hand line for a restart that did not finish;
