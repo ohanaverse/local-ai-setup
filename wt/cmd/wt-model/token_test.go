@@ -326,6 +326,39 @@ func TestTokenStatusExit1WhenThereIsNoTokenFile(t *testing.T) {
 	}
 }
 
+// TestTokenStatusExit1ForADanglingLinkOrADirectory pins exit 1 with the
+// block printed first when the token file is a link to nothing or a
+// directory, the two unreadable shapes the docs name besides a missing file.
+// It matters because the docs promise exit 1 for them and a reader scripts
+// on it.
+func TestTokenStatusExit1ForADanglingLinkOrADirectory(t *testing.T) {
+	for _, shape := range []string{"dangling link", "directory"} {
+		t.Run(shape, func(t *testing.T) {
+			f, h := tokenRig(t)
+			if err := os.Remove(f.tokenFile); err != nil {
+				t.Fatal(err)
+			}
+			if shape == "directory" {
+				if err := os.Mkdir(f.tokenFile, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(filepath.Join(f.home, "gone", "server.token"), f.tokenFile); err != nil {
+				t.Fatal(err)
+			}
+			stdout, _, err := f.exec(t, h, "token", "status")
+			if err == nil || exitcode.Of(err) != 1 {
+				t.Fatalf("err = %v (exit %d), want exit 1", err, exitcode.Of(err))
+			}
+			if want := "no readable token file at " + f.tokenFile + ": "; !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("err = %q, want prefix %q", err, want)
+			}
+			if !strings.Contains(stdout, "token file   "+f.tokenFile) {
+				t.Errorf("stdout = %q, want the block printed before the error", stdout)
+			}
+		})
+	}
+}
+
 // TestTokenStatusExit1WhenConfigCannotBeRead pins exit 1 for an unparseable
 // config.toml. It matters because the answer may be wrong when the settings
 // it reads (TLS) cannot be, and the person must see why.

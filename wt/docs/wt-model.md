@@ -1078,8 +1078,9 @@ the restart cuts that session's own model; it never refuses for that.
 | 3 | Approval missing (no terminal and no `--yes`) or declined |
 
 The Setup tab (`wt-model setup`) shows the same check in its token group:
-`ok (FINGERPRINT); server holds it`, or, when the server does not, `restart
-needed (press R)`. Setting up and rotating are separate: the tab never
+`ok (FINGERPRINT); server holds it`, or, when the server does not, `ok
+(FINGERPRINT); restart needed (press R)` (`server does not hold it` when R
+cannot act at that moment). Setting up and rotating are separate: the tab never
 rotates.
 
 ## What stays a hand edit of `registry.toml`
