@@ -892,3 +892,37 @@ func writeFileT(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// TestAliasFormWindowPlaceholderShowsTheDerivedWindow verifies the empty
+// Window field of an alias with no override says the window the alias gets
+// from its targets (abbreviated, with the * of a default), one that holds an
+// override keeps the clearing hint, and a new alias keeps the plain one. An
+// empty field otherwise reads as "no window", when a session still gets one.
+func TestAliasFormWindowPlaceholderShowsTheDerivedWindow(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry+`
+[[aliases]]
+id = "alias/guess"
+targets = [{ model = "openrouter/unknown" }]
+
+[[aliases]]
+id = "alias/own"
+targets = [{ model = "openrouter/big" }]
+context_window = 500000
+`)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	for _, c := range []struct{ id, want string }{
+		{"alias/pair", "derived 131k (tokens to override)"},
+		{"alias/guess", "derived 262k* (tokens to override)"},
+		{"alias/own", "tokens (empty or 0 clears)"},
+	} {
+		open := openWindowForm(t, m, c.id)
+		if got := open.aliases.form.text[afWindow].Placeholder; got != c.want {
+			t.Errorf("%s: Window placeholder = %q, want %q", c.id, got, c.want)
+		}
+		m = press(t, open, "esc")
+	}
+	m = press(t, m, "n")
+	if got := m.aliases.form.text[afWindow].Placeholder; got != "tokens (empty: no override)" {
+		t.Errorf("a new alias: Window placeholder = %q", got)
+	}
+}
