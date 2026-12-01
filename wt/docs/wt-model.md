@@ -2,7 +2,9 @@
 
 The models in the registry (`~/.config/local-ai/registry.toml`): list them,
 add, edit and remove them. The commands are `wt-model model …`, run on the
-machine that runs wt-model; under `wt` the same subcommand names (`model
+machine that runs wt-model (`wt-model config` is the same command under a
+second name, subcommands included; it is not `wt config`, the session side's
+Agents and Mode tabs); under `wt` the same subcommand names (`model
 init`, `model list`, `model add`, `model edit`, `model rm`, their names
 before phase 4 stage 2) print a one-line pointer here and exit 1, and only
 `wt model list --server` stays in wt. wt never downloads a model and never
