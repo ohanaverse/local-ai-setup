@@ -2024,3 +2024,196 @@ func TestSetupTabGatewayKeyIsBlockedLikeEveryWrite(t *testing.T) {
 		t.Errorf("busy: phase %v status %q", m.setup.phase, m.setup.status)
 	}
 }
+
+// TestSetupTabRotateKeyShowsPlanThenApplies pins the whole T flow: the key
+// hands planning to a command (Update calls no dep), the confirm screen
+// shows the plan's own Format, any advice and the plan's question with
+// [y/N], nothing is applied before y, y runs RotateApply with that exact
+// plan, and the result says the new fingerprint and names the stale copies
+// (names only) on a result screen, after which the machine is read again.
+func TestSetupTabRotateKeyShowsPlanThenApplies(t *testing.T) {
+	sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: rotateResultFixture(),
+		rotateProgress: []string{"replaced the token file"}}
+	m := setupEditor(t, sm, 140, 40)
+	next, cmd := m.Update(keyMsg("T"))
+	m = next.(*model)
+	if cmd == nil || sm.rotatePlans != 0 {
+		t.Fatalf("T: cmd = %v rotatePlans = %d, want the plan handed to a command", cmd != nil, sm.rotatePlans)
+	}
+	m = send(t, m, cmd())
+	if m.setup.phase != setupConfirm || m.setup.prompt != promptRotate || sm.rotateApplies != 0 {
+		t.Fatalf("after the plan: phase %v prompt %v applies %d, want the rotate confirm and nothing applied", m.setup.phase, m.setup.prompt, sm.rotateApplies)
+	}
+	v := flat(plain(m))
+	for _, want := range []string{
+		flat(strings.SplitN(rotatePlanFixture().Format(), "\n", 2)[0]),
+		flat("warning: run this from a plain terminal"),
+		flat(rotatePlanFixture().Question + " [y/N]"),
+	} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the confirm lacks %q:\n%s", want, plain(m))
+		}
+	}
+	m = keys(t, m, "y")
+	if got := strings.Join(sm.seq, ","); got != "observe,rotate-plan,rotate-apply,observe" {
+		t.Errorf("dep calls = %s", got)
+	}
+	if len(sm.rotateApplied) != 1 || sm.rotateApplied[0].Op != modelsetup.OpRotate || len(sm.rotateApplied[0].Steps) != 3 {
+		t.Errorf("applied plans = %+v, want the one shown", sm.rotateApplied)
+	}
+	if !strings.Contains(m.setup.status, "token rotated: fingerprint 3fa91c07") || !strings.Contains(m.setup.status, "replaced the token file") {
+		t.Errorf("status %q does not say the new fingerprint after the progress line", m.setup.status)
+	}
+	r := m.setup.result
+	if r == nil {
+		t.Fatal("no result screen, want the stale-copy report on one")
+	}
+	all := flat(strings.Join(r.Notes, "\n"))
+	for _, want := range []string{"still holding the old token: ~/.pi/agent/models.json", "relaunch them",
+		"orphaned token file, nothing reads it: ~/.config/agent-wt/model-server.token"} {
+		if !strings.Contains(all, flat(want)) {
+			t.Errorf("the notes lack %q: %q", want, r.Notes)
+		}
+	}
+}
+
+// TestSetupTabRotateDeclineAndEscApplyNothing pins P1 for T: n, esc and any
+// other key than y leave the file alone, say so, and never reach RotateApply.
+func TestSetupTabRotateDeclineAndEscApplyNothing(t *testing.T) {
+	for _, k := range []string{"n", "esc"} {
+		sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture()}
+		m := keys(t, setupEditor(t, sm, 120, 40), "T", k)
+		if m.setup.phase != setupView || sm.rotateApplies != 0 || !strings.Contains(m.setup.status, "token not rotated; nothing was changed") {
+			t.Errorf("%s: phase %v applies %d status %q", k, m.setup.phase, sm.rotateApplies, m.setup.status)
+		}
+	}
+	sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture()}
+	m := keys(t, setupEditor(t, sm, 120, 40), "T", "x", "enter")
+	if m.setup.prompt != promptRotate || m.setup.phase != setupConfirm || sm.rotateApplies != 0 {
+		t.Errorf("a stray key answered the question: phase %v applies %d", m.setup.phase, sm.rotateApplies)
+	}
+}
+
+// TestSetupTabRotateRefusalIsShownInItsOwnWords pins that a plan the engine
+// refuses (a symlinked token file, a record that disagrees with the plist)
+// shows the refusal's reasons on the status line, opens no confirm and
+// applies nothing; an error that is not a refusal says nothing was changed.
+func TestSetupTabRotateRefusalIsShownInItsOwnWords(t *testing.T) {
+	refusal := &modelsetup.RefusalError{Reasons: []string{"the token file is a symlink to /Users/dev/dotfiles/server.token; name that target as the token file; nothing was changed"}}
+	sm := &setupMachine{states: []modelsetup.State{fullState()}, rotateErr: refusal}
+	m := keys(t, setupEditor(t, sm, 140, 40), "T")
+	if m.setup.phase != setupView || !strings.Contains(m.setup.status, "is a symlink to /Users/dev/dotfiles/server.token") || sm.rotateApplies != 0 {
+		t.Errorf("refusal: phase %v applies %d status %q", m.setup.phase, sm.rotateApplies, m.setup.status)
+	}
+	sm = &setupMachine{states: []modelsetup.State{fullState()}, rotateErr: errors.New("disk on fire")}
+	m = keys(t, setupEditor(t, sm, 140, 40), "T")
+	if !strings.Contains(m.setup.status, "no plan: disk on fire; nothing was changed") {
+		t.Errorf("plain error: status %q", m.setup.status)
+	}
+}
+
+// TestSetupTabRotateBlockedSaysWhy pins that T does nothing, in words that
+// name T and the way out, when a rotation cannot run: before the first read,
+// on a config.toml that does not parse, while busy, outside local mode, off
+// macOS, and with no token file to rotate. Nothing is planned in any case.
+func TestSetupTabRotateBlockedSaysWhy(t *testing.T) {
+	native := fullState()
+	native.Resolution.Mode = modelmode.ModeNative
+	noTok := fullState()
+	noTok.Token.Exists = false
+	off := offMacState()
+	off.Resolution = modelmode.Resolution{Mode: modelmode.ModeLocal, Source: modelmode.SourceStored}
+	cases := []struct {
+		name string
+		st   modelsetup.State
+		want string
+	}{
+		{"parse error", parseErrState(), "does not parse"},
+		{"native", native, "T rotates the local model server's token: choose local first"},
+		{"off macOS", off, "the local model server cannot run here, so T does nothing"},
+		{"no token file", noTok, "there is no token file to rotate: press a to create one; nothing was changed"},
+	}
+	for _, c := range cases {
+		sm := &setupMachine{states: []modelsetup.State{c.st}, rotatePlan: rotatePlanFixture()}
+		m := keys(t, setupEditor(t, sm, 140, 40), "T")
+		if !strings.Contains(m.setup.status, c.want) || sm.rotatePlans != 0 || m.setup.phase != setupView {
+			t.Errorf("%s: status %q plans %d phase %v, want %q", c.name, m.setup.status, sm.rotatePlans, m.setup.phase, c.want)
+		}
+	}
+	sm := &setupMachine{states: []modelsetup.State{fullState()}}
+	m := setupEditor(t, sm, 140, 40)
+	m.setup.busy = true
+	if m = keys(t, m, "T"); !strings.Contains(m.setup.status, "wait") || sm.rotatePlans != 0 {
+		t.Errorf("busy: status %q plans %d", m.setup.status, sm.rotatePlans)
+	}
+}
+
+// TestSetupTabRotateFailureNamesWhatChanged pins the two failure words: a
+// rotation that failed before any change says nothing was changed; one that
+// failed after the file or the server changed says so and points at
+// `wt-model token status`; the engine's recovery text reaches the result
+// screen either way.
+func TestSetupTabRotateFailureNamesWhatChanged(t *testing.T) {
+	for _, c := range []struct {
+		changed bool
+		want    string
+	}{
+		{false, "token not rotated: the new server never answered; nothing was changed"},
+		{true, "token rotation did not finish: the new server never answered; the token file or the server may already have changed: wt-model token status says which"},
+	} {
+		res := modelsetup.ServiceResult{Err: errors.New("the new server never answered"), Changed: c.changed, Recovery: "wt-model restart"}
+		sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: res}
+		m := keys(t, setupEditor(t, sm, 140, 40), "T", "y")
+		if m.setup.result == nil || m.setup.result.Recovery != "wt-model restart" || !strings.Contains(m.setup.result.Text, c.want) {
+			t.Errorf("changed=%v: result %+v, want text %q and the recovery", c.changed, m.setup.result, c.want)
+		}
+	}
+}
+
+// TestSetupTabQuitWaitsForARotationInFlight pins that a quit asked for while
+// a rotation is out is held until its result is in: leaving between the
+// token write and the restart would hide the one result that says whether
+// the server holds the new token.
+func TestSetupTabQuitWaitsForARotationInFlight(t *testing.T) {
+	sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: rotateResultFixture()}
+	m := keys(t, setupEditor(t, sm, 120, 40), "T")
+	next, apply := m.Update(keyMsg("y"))
+	m = next.(*model)
+	if apply == nil || sm.rotateApplies != 0 || !m.setup.writing {
+		t.Fatalf("y: cmd = %v applies = %d writing = %v, want the apply handed to a command", apply != nil, sm.rotateApplies, m.setup.writing)
+	}
+	next, cmd := m.Update(keyMsg("q"))
+	m = next.(*model)
+	if cmd != nil || !m.quitPending {
+		t.Fatalf("q during the rotation: cmd = %v quitPending = %v, want the quit held", cmd != nil, m.quitPending)
+	}
+	m = send(t, m, apply())
+	if m.setup.result == nil || !strings.Contains(m.setup.result.Text, "3fa91c07") {
+		t.Errorf("the held quit lost the result: %+v", m.setup.result)
+	}
+}
+
+// TestSetupTabRotateDepsAreCapturedWithTheCommand pins that T and y hand the
+// plan and the apply to commands that took the deps when they were made:
+// Update calls neither, and swapping the deps afterwards changes nothing the
+// commands do (the same rule as TestSetupTabCallsApplyAndControlOnlyFromCommands).
+func TestSetupTabRotateDepsAreCapturedWithTheCommand(t *testing.T) {
+	sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: rotateResultFixture()}
+	other := &setupMachine{}
+	m := setupEditor(t, sm, 140, 40)
+	next, plan := m.Update(keyMsg("T"))
+	m = next.(*model)
+	m.opts.Setup = other.deps()
+	m = send(t, m, plan())
+	m.opts.Setup = sm.deps()
+	next, apply := m.Update(keyMsg("y"))
+	m = next.(*model)
+	if plan == nil || apply == nil || sm.rotateApplies != 0 {
+		t.Fatalf("Update ran a dep: plan %v apply %v applies %d", plan != nil, apply != nil, sm.rotateApplies)
+	}
+	m.opts.Setup = other.deps()
+	apply()
+	if sm.rotatePlans != 1 || sm.rotateApplies != 1 || other.rotatePlans != 0 || other.rotateApplies != 0 {
+		t.Errorf("the commands did not use the deps captured with them: %d/%d here, %d/%d swapped in", sm.rotatePlans, sm.rotateApplies, other.rotatePlans, other.rotateApplies)
+	}
+}
