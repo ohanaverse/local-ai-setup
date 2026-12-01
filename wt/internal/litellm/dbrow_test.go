@@ -87,3 +87,94 @@ func TestDBIDIsStable(t *testing.T) {
 		t.Fatalf("DBID = %q", got)
 	}
 }
+
+// TestDBModelFromRowPricesThroughLiteLLMParams pins that a priced row's token
+// prices travel in litellm_params, not model_info. LiteLLM's /model/new
+// (checked on 1.109.1) drops input_cost_per_token, output_cost_per_token and
+// the two cache keys from model_info, so a route priced there logged $0.00
+// for every request whose model the built-in cost map does not know (every
+// ollama cloud and OpenRouter route). The registry's own model_info override
+// (0.25 here) still wins over the derived price, and non-pricing keys stay
+// in model_info.
+func TestDBModelFromRowPricesThroughLiteLLMParams(t *testing.T) {
+	cfg := testConfig()
+	row, err := BuildEntry(cfg.Models[2], cfg.Providers[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := DBModelFromRow(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{
+		"input_cost_per_token":            0.25,
+		"output_cost_per_token":           2.0 / 1e6,
+		"cache_creation_input_token_cost": 0.5 / 1e6,
+		"cache_read_input_token_cost":     0.5 / 1e6,
+	}
+	for k, v := range want {
+		if got, ok := db.Params[k].(float64); !ok || got != v {
+			t.Errorf("params[%s] = %v (%T), want %v", k, db.Params[k], db.Params[k], v)
+		}
+		if _, has := db.Info[k]; has {
+			t.Errorf("info still carries %s = %v; LiteLLM would drop it", k, db.Info[k])
+		}
+	}
+	if db.Info["supports_vision"] != true {
+		t.Errorf("info = %v, want supports_vision kept", db.Info)
+	}
+}
+
+// TestDBModelFromRowKeepsExplicitZeroPrices pins that a local model's
+// explicit zero prices move to litellm_params too: LiteLLM treats a present
+// zero as "priced free", and an absent key as "look it up", which is what
+// lets the budget checks pass for a local model.
+func TestDBModelFromRowKeepsExplicitZeroPrices(t *testing.T) {
+	cfg := testConfig()
+	row, err := BuildEntry(cfg.Models[0], cfg.Providers[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := DBModelFromRow(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"input_cost_per_token", "output_cost_per_token"} {
+		if v, ok := db.Params[k]; !ok || v != 0 {
+			t.Errorf("params[%s] = %v (present %v), want an explicit 0", k, v, ok)
+		}
+	}
+}
+
+// TestPlanDBUpdatesARowWhoseOnlyChangeIsItsPrice pins the path a refreshed
+// price takes to the proxy: the price is in litellm_params, so routeHash
+// changes with it and the next sync replaces the stored row. With the price
+// in model_info (the old shape) the hash never moved and a registry price
+// change reached no route.
+func TestPlanDBUpdatesARowWhoseOnlyChangeIsItsPrice(t *testing.T) {
+	build := func(inputPerMillion float64) DBModel {
+		cfg := testConfig()
+		cfg.Models[2].Cost.InputPricePerMillion = &inputPerMillion
+		cfg.Models[2].ModelInfo = nil
+		row, err := BuildEntry(cfg.Models[2], cfg.Providers[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := DBModelFromRow(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	const key = "master"
+	old, repriced := build(1), build(3)
+	stored := old
+	stored.Info = map[string]any{ManagedKey: true, ParamsHashKey: routeHash(old, key)}
+	if !PlanDB([]DBModel{old}, []DBModel{stored}, key).Empty() {
+		t.Fatal("an unchanged price must plan nothing")
+	}
+	p := PlanDB([]DBModel{repriced}, []DBModel{stored}, key)
+	if len(p.Update) != 1 || p.Update[0].ID != repriced.ID {
+		t.Fatalf("plan = %+v, want the repriced row updated", p)
+	}
+}
