@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -34,7 +35,8 @@ import (
 var hostRE = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$`)
 
 // The character classes --remote-wt and --url accept: a path on the remote's
-// non-login PATH, and a URL with no userinfo and no shell metacharacter.
+// non-login PATH, and a URL with no userinfo. remoteCommand shell-quotes the
+// URL because bracketed IPv6 literals are glob characters to a remote zsh.
 var (
 	remoteWtRE = regexp.MustCompile(`^[A-Za-z0-9._/~-]+$`)
 	urlRE      = regexp.MustCompile(`^[A-Za-z0-9:/._\[\]-]+$`)
@@ -116,6 +118,9 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 	if err != nil {
 		return exitcode.New(1, err, false)
 	}
+	// A wt-launched agent can hold this token in its own environment. ssh must
+	// not inherit it: SendEnv would transmit it before the importer handshake.
+	childEnv := withoutTokenEnv(os.Environ(), token)
 	fp := tokenfile.Fingerprint(token)
 
 	tgt, err := h.sshResolve(ctx, host)
@@ -167,7 +172,7 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 		}
 	}
 
-	sess, err := h.sshStart(ctx, sshArgv(host, command))
+	sess, err := h.sshStart(ctx, sshArgv(host, command), childEnv)
 	if err != nil {
 		return exitcode.New(1, err, false)
 	}
@@ -235,7 +240,7 @@ reading:
 		}
 		msg := "the remote import failed"
 		if o.URL == "" {
-			msg += "; if the client has no stored url, rerun: " + remoteURLRerun(info.Listen, host)
+			msg += "; if the client has no stored url, rerun: " + remoteURLRerun(info, host)
 		}
 		return exitcode.New(2, errors.New(msg), false)
 	}
@@ -272,6 +277,21 @@ func validHost(s string) bool {
 	return !strings.HasPrefix(user, "-") && !strings.HasPrefix(host, "-")
 }
 
+// withoutTokenEnv drops every environment entry whose value contains token.
+// This covers both ANTHROPIC_AUTH_TOKEN=TOKEN and a token embedded in
+// ANTHROPIC_CUSTOM_HEADERS, while leaving unrelated ssh settings inherited.
+func withoutTokenEnv(env []string, token string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		_, value, _ := strings.Cut(entry, "=")
+		if token != "" && strings.Contains(value, token) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 // remoteCommand is the one string ssh hands the remote shell: the wt program
 // (or --remote-wt's path) and the import invocation, with --url when given.
 func remoteCommand(remoteWt, url string) string {
@@ -281,7 +301,10 @@ func remoteCommand(remoteWt, url string) string {
 	}
 	cmd := prog + " token import --handshake"
 	if url != "" {
-		cmd += " --url " + url
+		// The URL allowlist excludes single quotes. Quote only this argument:
+		// brackets in an IPv6 literal are a zsh glob, while a leading ~ in the
+		// program path must remain unquoted for remote tilde expansion.
+		cmd += " --url '" + url + "'"
 	}
 	return cmd
 }
@@ -357,13 +380,22 @@ func loopbackOnly(listen string) bool {
 }
 
 // remoteURLRerun is the exact command to rerun with a URL the client can
-// reach, for a remote that has none stored: the port comes from listen.
-func remoteURLRerun(listen, host string) string {
+// reach, for a remote that has none stored. Its scheme follows the server:
+// http:// against a TLS listener would send the bearer token unencrypted.
+func remoteURLRerun(info serverTokenInfo, host string) string {
 	port := "8787"
-	if _, p, err := net.SplitHostPort(listen); err == nil && p != "" {
+	if _, p, err := net.SplitHostPort(info.Listen); err == nil && p != "" {
 		port = p
 	}
-	return "wt-model token copy-to --url http://THIS-HOST:" + port + " " + host
+	scheme := "http"
+	if info.TLS {
+		scheme = "https"
+	}
+	rerun := "wt-model token copy-to --url " + scheme + "://THIS-HOST:" + port + " " + host
+	if info.TLS {
+		rerun += "; on the client, first set ca_file under [model-server] to the server's certificate (or WT_MODEL_CA_FILE), unless the system already trusts its CA"
+	}
+	return rerun
 }
 
 // sessionLines streams a session's merged stdout/stderr as lines to a channel.

@@ -176,9 +176,23 @@ LiteLLM key, so neither is ever open.
   (by hand: `remote-model-server.token` in each client's agent-wt config home,
   `~/.config/agent-wt` by default, mode 0600).
   `wt-model token status` says whether the running server holds the file's
-  token. Both commands show a fingerprint (8 hex characters of a
+  token. All three commands show a fingerprint (8 hex characters of a
   domain-separated SHA-256), never the token; see
   [wt-model.md](wt-model.md#wt-model-token).
+
+A client sends the token as `Authorization: Bearer TOKEN`. The gateway also
+accepts it as `x-api-key: TOKEN`; when an `Authorization: Bearer` header is
+present it is the only credential checked, so a wrong one is refused even
+beside a correct `x-api-key`.
+
+Upstream, the gateway also drops every other credential header the client sent
+that LiteLLM would take a key from: `x-litellm-api-key` (which LiteLLM prefers
+to `Authorization`, so a client that kept it could authenticate with a key of
+its own choosing), `api-key`, `x-api-key`, `x-goog-api-key` and
+`ocp-apim-subscription-key`. The only credential LiteLLM sees is the host's key
+(#692). A host that names its own key header with LiteLLM's
+`general_settings.litellm_key_header_name`, which wt never writes, has one
+more the gateway does not know; leave it unset.
 
 ### Copying the token to a client
 
@@ -196,11 +210,14 @@ moves a token to another machine without anyone handling its value.
   prompt; `--yes` never overrides that, so an agent with `--yes` cannot send
   the token to a machine the user has never connected to. wt adds no
   host-key option of its own and honours the user's ssh config.
-- **The ssh options are fixed**: `-T -o RequestTTY=no -o RemoteCommand=none
-  -o ClearAllForwardings=yes -o PermitLocalCommand=no`, then `--`, HOST and
-  one remote command (`wt token import --handshake`, with `--url URL` when
-  given; `--remote-wt PATH` replaces `wt` for a remote whose non-login
-  `PATH` lacks `~/.local/bin`). There is no free-form remote command.
+- **The ssh options and child environment are fixed**: `-T -o RequestTTY=no
+  -o RemoteCommand=none -o ClearAllForwardings=yes -o PermitLocalCommand=no`,
+  then `--`, HOST and one remote command (`wt token import --handshake`, with
+  a single-quoted `--url 'URL'` when given so IPv6 brackets are not a shell
+  glob; `--remote-wt PATH` replaces `wt` for a remote whose non-login `PATH`
+  lacks `~/.local/bin`). There is no free-form remote command. Before starting
+  ssh, copy-to drops every inherited environment entry whose value contains
+  the token, so `SendEnv` cannot forward it before the handshake.
 - **The handshake comes before the secret**: the token is written to ssh's
   stdin only after HOST prints `wt-token-import v1 ready`. A remote with an
   older `wt`, a shell startup that eats stdin, or any other program never
@@ -210,27 +227,16 @@ moves a token to another machine without anyone handling its value.
   few lines, with any occurrence of the token replaced by `[redacted]`.
 - `--url` is optional: when the client has a stored url, the import keeps it;
   when it has none and none was passed, the remote import fails before writing
-  anything and names the exact rerun. A server that listens on loopback only
-  draws a warning before anything is sent (a remote client cannot reach it).
+  anything and names the exact rerun. The rerun uses `https://` for a TLS
+  server (from its runtime record, or the stopped server's `[gateway]`
+  certificate), with `ca_file`/`WT_MODEL_CA_FILE` guidance; it never suggests
+  plain http to such a server. A server that listens on loopback only draws a
+  warning before anything is sent (a remote client cannot reach it).
 
 Exit codes: `0` sent and imported (or `--dry-run`); `1` could not start (a bad
 host, url or `--remote-wt`, an unknown host with no terminal, no ssh, no
 usable token file), nothing sent; `2` the handshake never came or the remote
 import failed; `3` approval missing or declined.
-
-A client sends the token as `Authorization: Bearer TOKEN`. The gateway also
-accepts it as `x-api-key: TOKEN`; when an `Authorization: Bearer` header is
-present it is the only credential checked, so a wrong one is refused even
-beside a correct `x-api-key`.
-
-Upstream, the gateway also drops every other credential header the client sent
-that LiteLLM would take a key from: `x-litellm-api-key` (which LiteLLM prefers
-to `Authorization`, so a client that kept it could authenticate with a key of
-its own choosing), `api-key`, `x-api-key`, `x-goog-api-key` and
-`ocp-apim-subscription-key`. The only credential LiteLLM sees is the host's key
-(#692). A host that names its own key header with LiteLLM's
-`general_settings.litellm_key_header_name`, which wt never writes, has one
-more the gateway does not know; leave it unset.
 
 ## Proxy url and key
 

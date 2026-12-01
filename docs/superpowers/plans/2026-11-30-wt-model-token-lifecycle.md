@@ -1602,9 +1602,9 @@ type sshSession interface {
 	Kill()
 	Wait() error
 }
-type serverTokenInfo struct{ Path, Listen string } // the file serve reads and the address it listens on
+type serverTokenInfo struct{ Path, Listen string; TLS bool } // token file, listen address and whether the rerun must use https
 
-sshStart            func(ctx context.Context, argv []string) (sshSession, error) // argv[0] == "ssh"; streams
+sshStart            func(ctx context.Context, argv, env []string) (sshSession, error) // argv[0] == "ssh"; explicit token-scrubbed child env; streams
 sshResolve          func(ctx context.Context, host string) (sshTarget, error)      // ssh -G
 sshKnownHost        func(ctx context.Context, host string) (bool, error)           // ssh-keygen -F
 sshHandshakeTimeout time.Duration                                                   // real: 60s
@@ -1613,7 +1613,7 @@ serverToken         func(ctx context.Context, rec servestate.Store) (serverToken
 
 `serverToken` is a seam so these tests need none of PR 1's service fakes; its real implementation refuses with the service state's own problem text when the file is missing or unusable.
 
-Behaviour fixed by the tests below. `copy-to HOST [--url URL] [--remote-wt PATH] [--dry-run] [--yes]`: exit 0 sent and imported; 1 could not start (bad host, unknown host and no terminal, ssh missing, no usable token file, bad `--url`/`--remote-wt`); 2 the handshake never came or the remote import failed; 3 approval missing. Host allowlist `^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$` with no leading `-` on either part; `--remote-wt` characters `[A-Za-z0-9._/~-]`; `--url` characters `[A-Za-z0-9:/._\[\]-]`. The exact argv is `ssh -T -o RequestTTY=no -o RemoteCommand=none -o ClearAllForwardings=yes -o PermitLocalCommand=no -- HOST "<wt|--remote-wt> token import --handshake[ --url URL]"`. A host not in `known_hosts` needs a terminal for ssh's own prompt (`h.openTTY` opens one); `--yes` never overrides that. The token is written to ssh's stdin only after a stdout line equal to `ImportHandshakeLine`; lines before it are skipped (a banner), at most `h.sshHandshakeTimeout` in all; none, a different line, EOF or the timeout means `Kill()`, nothing sent, exit 2 with the cleaned text of what was seen and the hint `is wt installed on HOST, on the PATH a non-login ssh command gets? pass --remote-wt PATH`. Remote output (after the ready line, and what was seen before it) is relayed through `redactRemote(s, token string) string`: the token becomes `[redacted]` in the whole text first, then each line goes through `modelping.Clean` and `capRunes(line, 200)`, at most 4 lines, at most 64 KiB read. A server listening on loopback only draws `wt-model: warning:` before anything is sent. A remote failure with no `--url` adds the exact rerun `wt-model token copy-to --url http://THIS-HOST:PORT HOST`. Never import `internal/modelclient` or `internal/cleanup`.
+Behaviour fixed by the tests below. `copy-to HOST [--url URL] [--remote-wt PATH] [--dry-run] [--yes]`: exit 0 sent and imported; 1 could not start (bad host, unknown host and no terminal, ssh missing, no usable token file, bad `--url`/`--remote-wt`); 2 the handshake never came or the remote import failed; 3 approval missing. Host allowlist `^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$` with no leading `-` on either part; `--remote-wt` characters `[A-Za-z0-9._/~-]`; `--url` characters `[A-Za-z0-9:/._\[\]-]`. The exact argv is `ssh -T -o RequestTTY=no -o RemoteCommand=none -o ClearAllForwardings=yes -o PermitLocalCommand=no -- HOST "<wt|--remote-wt> token import --handshake[ --url 'URL']"` (the URL alone is single-quoted, so IPv6 brackets are not a zsh glob and `~` in the program still expands). `sshStart` also receives `os.Environ()` with every entry whose value contains the token removed, and the fake records and asserts that child environment. A host not in `known_hosts` needs a terminal for ssh's own prompt (`h.openTTY` opens one); `--yes` never overrides that. The token is written to ssh's stdin only after a stdout line equal to `ImportHandshakeLine`; lines before it are skipped (a banner), at most `h.sshHandshakeTimeout` in all; none, a different line, EOF or the timeout means `Kill()`, nothing sent, exit 2 with the cleaned text of what was seen and the hint `is wt installed on HOST, on the PATH a non-login ssh command gets? pass --remote-wt PATH`. Remote output (after the ready line, and what was seen before it) is relayed through `redactRemote(s, token string) string`: the token becomes `[redacted]` in the whole text first, then each line goes through `modelping.Clean` and `capRunes(line, 200)`, at most 4 lines, at most 64 KiB read. A server listening on loopback only draws `wt-model: warning:` before anything is sent. A remote failure with no `--url` adds the exact rerun `wt-model token copy-to --url SCHEME://THIS-HOST:PORT HOST`, where SCHEME is `https` when the runtime record names a TLS certificate (or the record-less `[gateway]` pair is currently on), otherwise `http`; TLS adds the client's `ca_file`/`WT_MODEL_CA_FILE` trust step. Never import `internal/modelclient` or `internal/cleanup`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1840,7 +1840,7 @@ func TestCopyToFixedOptionList(t *testing.T) {
 	_, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes",
 		"--remote-wt", "~/.local/bin/wt", "--url", "http://server.example:8787", "me@client.example")
 	want := []string{"ssh", "-T", "-o", "RequestTTY=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "--",
-		"me@client.example", "~/.local/bin/wt token import --handshake --url http://server.example:8787"}
+		"me@client.example", "~/.local/bin/wt token import --handshake --url 'http://server.example:8787'"}
 	if err != nil || len(f.argvs) != 1 || !slices.Equal(f.argvs[0], want) {
 		t.Fatalf("err = %v\nargv = %q\nwant %q", err, f.argvs, want)
 	}
@@ -1962,8 +1962,9 @@ var hostRE = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[0-9
 
 // validHost: the allowlist and no leading '-' on the user or the host part.
 func validHost(s string) bool
-// remoteCommand is "<wt>" + " token import --handshake" + optional " --url URL";
-// both arguments were checked against their character classes by the caller.
+// remoteCommand is "<wt>" + " token import --handshake" + optional " --url 'URL'";
+// both arguments were checked against their character classes by the caller;
+// only the URL is quoted (the program's ~ must expand).
 func remoteCommand(remoteWt, url string) string
 // sshArgv is the fixed list, then "--", host and the one command string.
 func sshArgv(host, command string) []string
@@ -1977,8 +1978,9 @@ func capRunes(s string, n int) string
 // IsLoopback is true; the wildcards 0.0.0.0 and [::] and any other address are
 // not. An unparsable listen is not loopback-only (no warning from a guess).
 func loopbackOnly(listen string) bool
-// remoteURLRerun is "wt-model token copy-to --url http://THIS-HOST:PORT HOST"
-// with PORT taken from listen (8787 when listen has none).
+// remoteURLRerun is "wt-model token copy-to --url SCHEME://THIS-HOST:PORT HOST"
+// with PORT taken from listen (8787 when listen has none), SCHEME from TLS,
+// and the client's CA trust step appended for TLS.
 func remoteURLRerun(listen, host string) string
 
 func tokenCopyToCmd(h *host) *cobra.Command // registered in tokenCmd's AddCommand
@@ -1987,7 +1989,7 @@ func runCopyTo(cmd *cobra.Command, h *host, host string, o copyOpts) error
 
 `runCopyTo` order: validate host, `--remote-wt`, `--url` (exit 1); `h.serverToken(ctx, rec)` (`rec` is the store `tokenCmd(h, rec)` was registered with), `tokenfile.Load(info.Path)` into a local string (exit 1, the error is the tokenfile's own path-and-reason text), `fp := tokenfile.Fingerprint(token)`; `h.sshResolve`, `h.sshKnownHost` (the entry name is `HostName`, or `[HostName]:Port` when the port is not 22); unknown host with no terminal (`h.openTTY` fails) is exit 1 naming `known_hosts` and `ssh HOST` once by hand; warnings on stderr (`wt-model: warning:` for a loopback-only listen, and `wt-model: note:` when `tokenfile.Short`); print the plan to stdout; `--dry-run` returns; `h.confirmChange(question)` unless `--yes` through `cli.NoTerminalRefusal(err, "--yes", "nothing was sent")` and `cli.Declined("nothing was sent")`; `h.sshStart`; a goroutine feeds `bufio.Scanner` lines from `Stdout()` to a channel; the handshake loop selects on the channel, `h.sshHandshakeTimeout` and `ctx.Done()`; on the ready line write `token+"\n"` to `Stdin()` and close it, read the rest (bounded), `Wait()`, relay through `redactRemote`; remote failure is `exitcode.New(2, ..., false)`.
 
-Real seams (in `seams.go`, each starts with `if testing.Testing() { return ..., errors.New("... refuses to run in a test binary") }`): `realSSHStart` runs `exec.CommandContext(ctx, argv[0], argv[1:]...)` with an `os.Pipe` as both `Stdout` and `Stderr` (parent closes its write end after `Start`), `Stdin` from `StdinPipe`, `Kill` = `Process.Kill`; `realSSHResolve` runs `ssh -G -- HOST` and parses the `hostname`, `user` and `port` lines (output never shown whole); `realSSHKnownHost` runs `ssh-keygen -F HOST` (exit 0 = known, exit 1 = unknown, other = error); `realServerToken` builds `env := h.serviceEnv(); env.Record = rec` (the store `tokenCmd(h, rec)` was registered with, as `runServicePlan` does, so the command's own record is read, not the default store) and calls `modelsetup.ObserveService(ctx, env, modelsetup.ServiceObserve{SkipSessions: true})` (no client-session read: `copy-to` needs only the token path and the listen), read for `Token.Path`, `Token.Problem` (a non-empty problem is the error) and `Record.Record.Listen` (else the default listen). In `newHost`, `sshHandshakeTimeout = 60 * time.Second`.
+Real seams (in `seams.go`, each starts with `if testing.Testing() { return ..., errors.New("... refuses to run in a test binary") }`): `realSSHStart` runs `exec.CommandContext(ctx, argv[0], argv[1:]...)` with `cmd.Env = env` (the explicit token-scrubbed child environment), an `os.Pipe` as both `Stdout` and `Stderr` (parent closes its write end after `Start`), `Stdin` from `StdinPipe`, `Kill` = `Process.Kill`; `realSSHResolve` runs `ssh -G -- HOST` and parses the `hostname`, `user` and `port` lines (output never shown whole); `realSSHKnownHost` runs `ssh-keygen -F HOST` (exit 0 = known, exit 1 = unknown, other = error); `realServerToken` builds `env := h.serviceEnv(); env.Record = rec` (the store `tokenCmd(h, rec)` was registered with, as `runServicePlan` does, so the command's own record is read, not the default store) and calls `modelsetup.ObserveService(ctx, env, modelsetup.ServiceObserve{SkipSessions: true})` (no client-session read: `copy-to` needs only the token path and the listen), read for `Token.Path`, `Token.Problem` (a non-empty problem is the error), `Record.Record.Listen` (else the default listen), and TLS from `Record.Record.TLSCert` (else, with no record, `env.Config.LocalTLS().On`). In `newHost`, `sshHandshakeTimeout = 60 * time.Second`.
 
 - [ ] **Step 4: Run, expect pass**
 

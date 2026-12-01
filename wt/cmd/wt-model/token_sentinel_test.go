@@ -52,8 +52,8 @@ func TestTokenSentinelNeverLeaksAcrossAllTokenCommands(t *testing.T) {
 		for _, a := range f.argvs {
 			text += strings.Join(a, " ")
 		}
-		for _, e := range os.Environ() {
-			text += e
+		for _, env := range f.envs {
+			text += strings.Join(env, "\n")
 		}
 		if strings.Contains(text, copyTok) {
 			t.Errorf("%s: the token appears in stdout, stderr, the error, ssh's argv or the environment", r.name)

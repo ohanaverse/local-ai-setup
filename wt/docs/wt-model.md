@@ -1113,7 +1113,9 @@ wt-model token copy-to [--url URL] [--remote-wt PATH] [--dry-run] [--yes] HOST
 
 The token goes to ssh's stdin only, after HOST has printed
 `wt-token-import v1 ready`; it never appears in argv, the environment or the
-terminal, and only its fingerprint is printed. HOST must be `[user@]host`
+terminal, and only its fingerprint is printed. Before starting ssh, copy-to
+removes every inherited environment entry whose value contains the token, so
+`SendEnv` cannot forward it ahead of the handshake. HOST must be `[user@]host`
 (letters, digits, `.`, `_`, `-`, or a bracketed IPv6 host), and already be in
 `known_hosts`: an unknown host is accepted only when a terminal answers ssh's
 own host-key prompt, and `--yes` never overrides that. So an agent with
@@ -1121,15 +1123,19 @@ own host-key prompt, and `--yes` never overrides that. So an agent with
 
 The ssh options are fixed (`-T -o RequestTTY=no -o RemoteCommand=none -o
 ClearAllForwardings=yes -o PermitLocalCommand=no`), and the one remote command
-is `wt token import --handshake`, with `--url URL` when given. `--remote-wt
-PATH` names the `wt` program on HOST's non-login `PATH` when plain `wt` is not
-there. There is no free-form remote command. Remote output is relayed
+is `wt token import --handshake`, with a single-quoted `--url 'URL'` when given
+(the quoting keeps an IPv6 literal's brackets from becoming a remote-shell
+glob). `--remote-wt PATH` names the `wt` program on HOST's non-login `PATH`
+when plain `wt` is not there. There is no free-form remote command. Remote output is relayed
 cleaned, capped to a few lines, with any occurrence of the token replaced by
 `[redacted]`.
 
 `--url` is optional: a client that already has a stored url keeps it; a
 client with none and no `--url` fails before writing anything, and `copy-to`
-names the exact rerun. A server that listens on loopback only draws a warning
+names the exact rerun. Its scheme follows the runtime record's TLS state (or
+the stopped server's `[gateway]` certificate): a TLS server gets `https://`,
+plus advice to set the client's `ca_file` or `WT_MODEL_CA_FILE` unless its CA
+is already trusted. A server that listens on loopback only draws a warning
 before anything is sent (a remote client cannot reach it).
 
 `--dry-run` prints the plan (the destination `ssh -G` resolves, the remote

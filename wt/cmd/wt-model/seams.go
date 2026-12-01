@@ -200,9 +200,9 @@ type seams struct {
 
 	// sshStart streams one ssh command: argv[0] is "ssh", the token goes to
 	// the session's Stdin only after the remote prints the import handshake
-	// line. The real one is exec.CommandContext over an os.Pipe shared by
-	// stdout and stderr.
-	sshStart func(ctx context.Context, argv []string) (sshSession, error)
+	// line. env is the explicit, token-scrubbed child environment. The real one
+	// is exec.CommandContext over an os.Pipe shared by stdout and stderr.
+	sshStart func(ctx context.Context, argv, env []string) (sshSession, error)
 	// sshResolve resolves HOST the way ssh will, with `ssh -G` (a Host alias
 	// may point elsewhere): the hostname, user and port ssh would dial.
 	sshResolve func(ctx context.Context, host string) (sshTarget, error)
@@ -233,8 +233,12 @@ type sshSession interface {
 	Wait() error
 }
 
-// serverTokenInfo is the file serve reads and the address it listens on.
-type serverTokenInfo struct{ Path, Listen string }
+// serverTokenInfo is the file serve reads, the address it listens on, and
+// whether it speaks TLS (which the no-stored-url rerun must preserve).
+type serverTokenInfo struct {
+	Path, Listen string
+	TLS          bool
+}
 
 // newHost is the host of a real run: every seam is the real function.
 func newHost() *host {
@@ -354,10 +358,11 @@ func (s *realSSHSession) Wait() error {
 	return s.cmd.Wait()
 }
 
-// realSSHStart starts argv[0] (ssh) with the fixed options argv[1:] carry,
-// streaming stdout and stderr merged through one pipe while stdin stays a pipe
-// for the token. It refuses in a test binary: a test's seam must be a fake.
-func realSSHStart(ctx context.Context, argv []string) (sshSession, error) {
+// realSSHStart starts argv[0] (ssh) with the fixed options argv[1:] carry and
+// the explicit token-scrubbed env, streaming stdout and stderr merged through
+// one pipe while stdin stays a pipe for the token. It refuses in a test binary:
+// a test's seam must be a fake.
+func realSSHStart(ctx context.Context, argv, env []string) (sshSession, error) {
 	if testing.Testing() {
 		return nil, errors.New("sshStart refuses to run in a test binary")
 	}
@@ -365,6 +370,7 @@ func realSSHStart(ctx context.Context, argv []string) (sshSession, error) {
 		return nil, errors.New("no ssh command to start")
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = env
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -462,5 +468,12 @@ func (h *host) realServerToken(ctx context.Context, rec servestate.Store) (serve
 	if listen == "" {
 		listen = modelsetup.DefaultListen
 	}
-	return serverTokenInfo{Path: st.Token.Path, Listen: listen}, nil
+	tlsOn := st.Record.Record.TLSCert != ""
+	if !st.Record.Seen {
+		// A stopped server has no record to say its scheme. Use the same
+		// [gateway] certificate/date reading as local URL resolution rather
+		// than advising plain http against the next TLS start.
+		tlsOn = env.Config.LocalTLS().On
+	}
+	return serverTokenInfo{Path: st.Token.Path, Listen: listen, TLS: tlsOn}, nil
 }

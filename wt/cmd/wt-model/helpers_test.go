@@ -65,7 +65,7 @@ func testHost() *host {
 	// `wt-model token copy-to`: no test may start a real ssh, read the real
 	// known_hosts or the live service state. A test that copies a token
 	// installs fakeSSH (tokencopy_test.go).
-	h.sshStart = func(context.Context, []string) (sshSession, error) {
+	h.sshStart = func(context.Context, []string, []string) (sshSession, error) {
 		return nil, errors.New("sshStart not stubbed in this test")
 	}
 	h.sshResolve = func(context.Context, string) (sshTarget, error) {

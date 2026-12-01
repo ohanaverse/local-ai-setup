@@ -72,12 +72,14 @@ func importsAfterReady(banner []string, result ...string) remoteScript {
 type fakeSSH struct {
 	mu      sync.Mutex
 	argvs   [][]string
+	envs    [][]string
 	in      *recordedStdin
 	killed  bool
 	script  remoteScript
 	waitErr error
 	target  sshTarget
 	known   bool
+	tls     bool
 	started int
 }
 
@@ -111,14 +113,16 @@ func copyHost(t *testing.T, f *fakeSSH, listen string) *host {
 		f.target = sshTarget{HostName: "client.example", User: "me", Port: "22"}
 	}
 	h.serverToken = func(context.Context, servestate.Store) (serverTokenInfo, error) {
-		return serverTokenInfo{Path: tokPath, Listen: listen}, nil
+		return serverTokenInfo{Path: tokPath, Listen: listen, TLS: f.tls}, nil
 	}
 	h.sshResolve = func(context.Context, string) (sshTarget, error) { return f.target, nil }
 	h.sshKnownHost = func(context.Context, string) (bool, error) { return f.known, nil }
 	h.sshHandshakeTimeout = 2 * time.Second
-	h.sshStart = func(_ context.Context, argv []string) (sshSession, error) {
+	h.sshStart = func(_ context.Context, argv, env []string) (sshSession, error) {
 		f.mu.Lock()
-		f.argvs, f.started = append(f.argvs, append([]string(nil), argv...)), f.started+1
+		f.argvs = append(f.argvs, append([]string(nil), argv...))
+		f.envs = append(f.envs, append([]string(nil), env...))
+		f.started++
 		f.mu.Unlock()
 		pr, pw := io.Pipe()
 		s := &fakeSession{f: f, out: pr, done: make(chan struct{})}
@@ -225,17 +229,30 @@ func TestCopyToUnknownHostWithYesIsRefused(t *testing.T) {
 	}
 }
 
-// TestCopyToFixedOptionList pins the whole argv: the fixed option list, the
-// separator, the host, one remote command string, and the remote command for
-// --remote-wt and --url.
+// TestCopyToFixedOptionList pins the whole argv, including a shell-quoted URL.
+// Why: a remote command is interpreted by the login shell, and an unquoted
+// bracketed IPv6 URL is a zsh glob that aborts before the importer starts.
 func TestCopyToFixedOptionList(t *testing.T) {
-	f := &fakeSSH{known: true, script: importsAfterReady(nil, "done")}
-	_, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes",
-		"--remote-wt", "~/.local/bin/wt", "--url", "http://server.example:8787", "me@client.example")
-	want := []string{"ssh", "-T", "-o", "RequestTTY=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "--",
-		"me@client.example", "~/.local/bin/wt token import --handshake --url http://server.example:8787"}
-	if err != nil || len(f.argvs) != 1 || !slices.Equal(f.argvs[0], want) {
-		t.Fatalf("err = %v\nargv = %q\nwant %q", err, f.argvs, want)
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"dns and remote wt", []string{"--remote-wt", "~/.local/bin/wt", "--url", "http://server.example:8787", "me@client.example"},
+			"~/.local/bin/wt token import --handshake --url 'http://server.example:8787'"},
+		{"IPv6 URL", []string{"--url", "http://[2001:db8::10]:8787", "me@client.example"},
+			"wt token import --handshake --url 'http://[2001:db8::10]:8787'"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSSH{known: true, script: importsAfterReady(nil, "done")}
+			_, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), append([]string{"token", "copy-to", "--yes"}, tc.args...)...)
+			want := []string{"ssh", "-T", "-o", "RequestTTY=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "--",
+				"me@client.example", tc.want}
+			if err != nil || len(f.argvs) != 1 || !slices.Equal(f.argvs[0], want) {
+				t.Fatalf("err = %v\nargv = %q\nwant %q", err, f.argvs, want)
+			}
+		})
 	}
 }
 
@@ -265,13 +282,22 @@ func TestCopyToRedactsRemoteOutput(t *testing.T) {
 	}
 }
 
-// TestCopyToNeverPutsTheTokenInArgvOrEnv: the argv ssh is started with, the
-// resolve/known-host calls and this process's environment never hold the token.
+// TestCopyToNeverPutsTheTokenInArgvOrEnv plants the token in two inherited
+// values and inspects the exact child environment recorded by the ssh seam.
+// Why: ssh SendEnv can forward a token-bearing value before the handshake;
+// filtering only argv or scanning an environment without the token proves nothing.
 func TestCopyToNeverPutsTheTokenInArgvOrEnv(t *testing.T) {
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", copyTok)
+	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "x-wt-model-token: "+copyTok)
+	t.Setenv("COPY_TO_KEEP", "ordinary-value")
 	f := &fakeSSH{known: true, script: importsAfterReady(nil, "done")}
 	if _, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes", "client.example"); err != nil {
 		t.Fatal(err)
 	}
+	if len(f.envs) != 1 {
+		t.Fatalf("recorded %d child environments, want 1", len(f.envs))
+	}
+	kept := false
 	for _, a := range f.argvs {
 		for _, s := range a {
 			if strings.Contains(s, copyTok) {
@@ -279,10 +305,16 @@ func TestCopyToNeverPutsTheTokenInArgvOrEnv(t *testing.T) {
 			}
 		}
 	}
-	for _, e := range os.Environ() {
+	for _, e := range f.envs[0] {
 		if strings.Contains(e, copyTok) {
-			t.Errorf("the token is in the environment")
+			t.Errorf("the token is in ssh's child environment")
 		}
+		if e == "COPY_TO_KEEP=ordinary-value" {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Error("sanitizing the child environment dropped an unrelated variable")
 	}
 }
 
@@ -330,12 +362,27 @@ func TestCopyToLoopbackWarning(t *testing.T) {
 	}
 }
 
-// TestCopyToRemoteFailureWithoutUrlNamesTheRerun: the remote said it has no
-// stored url; copy-to ends in exit 2 with the exact command to rerun.
+// TestCopyToRemoteFailureWithoutUrlNamesTheRerun pins the rerun scheme and TLS
+// trust step. Why: advising http:// against a TLS listener sends the bearer
+// token unencrypted on the next attempt instead of fixing onboarding.
 func TestCopyToRemoteFailureWithoutUrlNamesTheRerun(t *testing.T) {
-	f := &fakeSSH{known: true, waitErr: errors.New("exit status 1"), script: importsAfterReady(nil, "wt: no model server url is stored here; pass --url URL; nothing was changed")}
-	_, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes", "client.example")
-	if err == nil || exitcode.Of(err) != 2 || !strings.Contains(err.Error(), "wt-model token copy-to --url http://THIS-HOST:8787 client.example") {
-		t.Fatalf("err = %v", err)
+	for _, tc := range []struct {
+		name string
+		tls  bool
+		want string
+	}{
+		{"plain", false, "wt-model token copy-to --url http://THIS-HOST:8787 client.example"},
+		{"TLS", true, "wt-model token copy-to --url https://THIS-HOST:8787 client.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSSH{known: true, tls: tc.tls, waitErr: errors.New("exit status 1"), script: importsAfterReady(nil, "wt: no model server url is stored here; pass --url URL; nothing was changed")}
+			_, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes", "client.example")
+			if err == nil || exitcode.Of(err) != 2 || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v", err)
+			}
+			if tc.tls && (!strings.Contains(err.Error(), "ca_file") || strings.Contains(err.Error(), "http://")) {
+				t.Fatalf("TLS rerun lacks CA guidance or downgrades to http: %v", err)
+			}
+		})
 	}
 }
