@@ -30,7 +30,7 @@ func tokenCmd(h *host, rec servestate.Store) *cobra.Command {
 			"(8 hex characters) stands for it.",
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(tokenStatusCmd(h, rec), tokenRotateCmd(h, rec))
+	cmd.AddCommand(tokenStatusCmd(h, rec), tokenRotateCmd(h, rec), tokenCopyToCmd(h, rec))
 	return cmd
 }
 
