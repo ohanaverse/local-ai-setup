@@ -15,6 +15,8 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelping"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/tokenfile"
 )
 
 const (
@@ -149,6 +151,65 @@ func TestObserveNeverPrintsASecret(t *testing.T) {
 			if strings.HasPrefix(c, w) {
 				t.Errorf("Observe wrote: %s", c)
 			}
+		}
+	}
+}
+
+// TestObserveFillsTokenCheckInLocalMode pins the Setup tab's token check:
+// in local mode with a sound token file and a ping made, the check carries the
+// file's fingerprint and what the one ping Observe made said (accepted,
+// refused with 401, or no answer); a loose or missing file, and the remote and
+// native modes, leave it zero. It matters because the row says whether the
+// server holds the file's token, and must claim that only on evidence; no
+// token may reach the State.
+func TestObserveFillsTokenCheckInLocalMode(t *testing.T) {
+	fp := tokenfile.Fingerprint(obsFakeToken)
+	good := modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+	cases := []struct {
+		name  string
+		setup func(f *fakeEnv)
+		want  TokenCheck
+	}{
+		{"accepted", func(f *fakeEnv) { f.ping = good }, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsYes}},
+		{"refused", func(f *fakeEnv) { f.pingErr = &modelping.UnauthorizedError{Addr: "http://127.0.0.1:8787"} }, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsNo}},
+		{"no answer", func(f *fakeEnv) { f.pingErr = errors.New("connection refused") }, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsUnreachable}},
+		{"loose file", func(f *fakeEnv) { f.ping = good; f.modes[obsTokenPath] = 0o644 }, TokenCheck{}},
+		{"missing file", func(f *fakeEnv) { f.ping = good; delete(f.files, obsTokenPath) }, TokenCheck{}},
+		{"remote", func(f *fakeEnv) { f.ping = good; f.configFile.Table.Mode = "remote" }, TokenCheck{}},
+		{"native", func(f *fakeEnv) { f.ping = good; f.configFile.Table.Mode = "native" }, TokenCheck{}},
+	}
+	for _, c := range cases {
+		f := obsConfigured(t)
+		c.setup(f)
+		st := Observe(context.Background(), f.Env(), ObserveOptions{})
+		if st.TokenCheck != c.want {
+			t.Errorf("%s: TokenCheck = %+v, want %+v", c.name, st.TokenCheck, c.want)
+		}
+		if strings.Contains(fmt.Sprintf("%+v", st.TokenCheck), obsFakeToken) {
+			t.Errorf("%s: TokenCheck holds the token", c.name)
+		}
+	}
+}
+
+// TestObserveLeavesTokenCheckUncheckedWhenAnEnvOverrideChangedThePing pins
+// that WT_MODEL_TOKEN (a literal beats the file) and WT_MODEL_URL (it points
+// the ping elsewhere) leave the check unchecked: the ping did not use the
+// file's token against the local server, so the row must not say what the
+// file holds.
+func TestObserveLeavesTokenCheckUncheckedWhenAnEnvOverrideChangedThePing(t *testing.T) {
+	for name, set := range map[string]func(f *fakeEnv){
+		"WT_MODEL_TOKEN": func(f *fakeEnv) { f.env["WT_MODEL_TOKEN"] = "tok-OTHER-0123456789" },
+		"WT_MODEL_URL":   func(f *fakeEnv) { f.env["WT_MODEL_URL"] = "http://127.0.0.1:9999" },
+	} {
+		f := obsConfigured(t)
+		f.ping = modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+		set(f)
+		st := Observe(context.Background(), f.Env(), ObserveOptions{})
+		if !st.Server.Checked {
+			t.Errorf("%s: the ping was not made, so the case proves nothing: %+v", name, st.Server)
+		}
+		if st.TokenCheck != (TokenCheck{}) {
+			t.Errorf("%s: TokenCheck = %+v, want unchecked", name, st.TokenCheck)
 		}
 	}
 }

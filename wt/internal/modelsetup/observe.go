@@ -180,6 +180,24 @@ type State struct {
 	// ("" when it would load it, or none is configured): serve's own check,
 	// read only when the settings name a certificate they can use (#698).
 	TLSPair string
+	// TokenCheck is what the Setup tab's token line adds to the file check:
+	// whether the server the ping reached holds the token file's token. It
+	// is filled in local mode only and holds no token.
+	TokenCheck TokenCheck
+}
+
+// TokenCheck is the token file read once more for the Setup tab: Observe
+// reads the file through readTokenFile and reuses the ping it already made
+// (no second request). Checked is true only when that ping was made with
+// this file's token to the local server (local mode, a sound file, a ping
+// attempted, and no WT_MODEL_TOKEN or WT_MODEL_URL redirecting it). Only the
+// fingerprint of the token is kept.
+type TokenCheck struct {
+	Checked     bool
+	Fingerprint string
+	// Holds is from the server check Observe ran: Server.OK is HoldsYes, a
+	// refused token (KindUnauthorized) HoldsNo, anything else HoldsUnreachable.
+	Holds HoldsState
 }
 
 // ServeState is serve.json in the wt-model home as a plan needs it: whether
@@ -326,6 +344,8 @@ func Observe(ctx context.Context, env Env, opts ObserveOptions) State {
 		st.TLSPair = env.TLSPair(env.Host.Now())
 	}
 
+	st.TokenCheck = observeTokenCheck(env, st)
+
 	// LiteLLM checks: only where the local model server is in use.
 	if st.Resolution.Mode == modelmode.ModeLocal && ctx.Err() == nil {
 		st.LiteLLM = CheckLiteLLM(ctx, env, pair)
@@ -348,6 +368,30 @@ func Observe(ctx context.Context, env Env, opts ObserveOptions) State {
 		st.Gateway = env.Gateway()
 	}
 	return st
+}
+
+// observeTokenCheck derives the Setup tab's token check from the ping Observe
+// already made. The ping used the token file only when no WT_MODEL_TOKEN
+// literal beat it and no WT_MODEL_URL pointed it elsewhere, so under either
+// override nothing is claimed about the file.
+func observeTokenCheck(env Env, st State) TokenCheck {
+	getenv := env.Host.Getenv
+	if st.Resolution.Mode != modelmode.ModeLocal || st.Token.Path == "" || !st.Server.Checked ||
+		getenv("WT_MODEL_TOKEN") != "" || getenv("WT_MODEL_URL") != "" {
+		return TokenCheck{}
+	}
+	tf := readTokenFile(env, st.Token.Path)
+	if tf.Problem != "" || tf.Fingerprint == "" {
+		return TokenCheck{}
+	}
+	tc := TokenCheck{Checked: true, Fingerprint: tf.Fingerprint, Holds: HoldsUnreachable}
+	switch {
+	case st.Server.OK:
+		tc.Holds = HoldsYes
+	case st.Server.Kind == modelmode.KindUnauthorized:
+		tc.Holds = HoldsNo
+	}
+	return tc
 }
 
 // observePlatform says whether the local mode can be set up here: macOS with
