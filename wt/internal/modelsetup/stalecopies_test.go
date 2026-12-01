@@ -368,3 +368,105 @@ func TestRealScanRefusesUnderTest(t *testing.T) {
 		t.Error("Walk did not refuse")
 	}
 }
+
+// TestScanStaleOrphanIgnoresTheScanSeamAndTheTokenFile checks that Orphan is
+// set from the file system seam even with no scan seam, and is not set when
+// the orphan path is the server's own token file. It matters because the
+// orphan is found by a look, never a read, and the live token file is never
+// an orphan of itself.
+func TestScanStaleOrphanIgnoresTheScanSeamAndTheTokenFile(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putFile(scanOrphan, scanOld, 0o600)
+	env := f.Env()
+	env.Scan = nil
+	r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{})
+	if r.Orphan != scanOrphan {
+		t.Errorf("Orphan = %q with no scan seam, want %q", r.Orphan, scanOrphan)
+	}
+
+	st := scanState()
+	st.Token.Path = scanOrphan
+	r = ScanStale(context.Background(), f.Env(), st, scanOld, ScanOptions{})
+	if r.Orphan != "" {
+		t.Errorf("Orphan = %q, but that is the server's own token file", r.Orphan)
+	}
+}
+
+// errWalkScan is a ScanFS whose Walk runs one fixed function.
+type errWalkScan struct {
+	fakeScan
+	walk func(root string, visit func(string) error) error
+}
+
+func (x errWalkScan) Walk(root string, visit func(string) error) error { return x.walk(root, visit) }
+
+// TestScanStaleSkippedLineWording pins the Skipped lines the plan text
+// formats around: the cap, the time bound, a cancel before and during the
+// walk, a root that could not be walked and a missing scan seam. It matters
+// because those lines are printed, and a script or the plan text may match
+// them.
+func TestScanStaleSkippedLineWording(t *testing.T) {
+	has := func(t *testing.T, r StaleReport, want string) {
+		t.Helper()
+		if !contains(r.Skipped, want) {
+			t.Errorf("Skipped = %q, want it to hold %q", r.Skipped, want)
+		}
+	}
+
+	t.Run("cap", func(t *testing.T) {
+		f := newFakeEnv(t)
+		for i := 0; i < ScanMaxTranscriptFiles+1; i++ {
+			f.putScan(fmt.Sprintf("%s/s/%05d.jsonl", scanClaude, i), "clean", ScanRead)
+		}
+		r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+		has(t, r, fmt.Sprintf("%s: stopped after %d files (the cap)", scanClaude, ScanMaxTranscriptFiles))
+	})
+
+	t.Run("time bound", func(t *testing.T) {
+		old := ScanTranscriptBudget
+		ScanTranscriptBudget = time.Nanosecond
+		t.Cleanup(func() { ScanTranscriptBudget = old })
+		f := newFakeEnv(t)
+		f.putScan(scanClaude+"/a.jsonl", "clean", ScanRead)
+		time.Sleep(2 * time.Millisecond)
+		r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+		has(t, r, scanClaude+": stopped after the 1ns time bound")
+	})
+
+	t.Run("cancelled before the walk", func(t *testing.T) {
+		f := newFakeEnv(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r := ScanStale(ctx, f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+		has(t, r, scanClaude+": not scanned, the run was cancelled")
+		has(t, r, scanPiSess+": not scanned, the run was cancelled")
+	})
+
+	t.Run("cancelled mid-walk", func(t *testing.T) {
+		f := newFakeEnv(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		env := f.Env()
+		env.Scan = errWalkScan{fakeScan{f}, func(root string, visit func(string) error) error {
+			cancel()
+			return visit(root + "/a.jsonl")
+		}}
+		r := ScanStale(ctx, env, scanState(), scanOld, ScanOptions{Transcripts: true})
+		has(t, r, scanClaude+": stopped, the run was cancelled")
+	})
+
+	t.Run("not walkable", func(t *testing.T) {
+		f := newFakeEnv(t)
+		env := f.Env()
+		env.Scan = errWalkScan{fakeScan{f}, func(string, func(string) error) error { return fmt.Errorf("boom") }}
+		r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{Transcripts: true})
+		has(t, r, scanClaude+": could not be walked")
+	})
+
+	t.Run("no scan seam", func(t *testing.T) {
+		env := newFakeEnv(t).Env()
+		env.Scan = nil
+		r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{})
+		has(t, r, scanModels+": scan not available")
+	})
+}

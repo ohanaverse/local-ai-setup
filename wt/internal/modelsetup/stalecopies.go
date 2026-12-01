@@ -148,6 +148,9 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 		}
 	}
 
+	// The orphan is found by a look through env.FS, not read through the scan
+	// seam, so it is reported even when Env.Scan is nil; it is not reported
+	// when it is the server's own token file.
 	if st.ConfigHome != "" {
 		orphan := filepath.Join(st.ConfigHome, "agent-wt", "model-server.token")
 		if filepath.Clean(orphan) != filepath.Clean(st.Token.Path) {
