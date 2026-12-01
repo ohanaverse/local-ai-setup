@@ -105,8 +105,9 @@ type ServiceState struct {
 	Platform Platform
 	Agent    AgentState
 	Record   RecordState
-	// Token is the plist's --token-file (the agent managed or not), else the
-	// record's, else DefaultLocalTokenPath.
+	// Token is the plist's --token-file (for a hand-written plist's loaded
+	// job, the job's own when launchd names it), else the record's, else
+	// DefaultLocalTokenPath.
 	Token    TokenFileState
 	Sessions SessionsState
 	// InSession is true when this process runs inside a session that uses
@@ -114,6 +115,10 @@ type ServiceState struct {
 	// warns; it never refuses.
 	InSession        bool
 	Home, ConfigHome string
+	// TLSPair is why serve would refuse to start with the [gateway] key pair
+	// (Env.TLSPair, serve's own check); "" when it would load it or none is
+	// configured.
+	TLSPair string
 }
 
 // ServiceObserve says how ObserveService reads. It is empty for now.
@@ -141,6 +146,13 @@ func ObserveService(ctx context.Context, env Env, _ ServiceObserve) ServiceState
 	}
 
 	path := st.Agent.TokenFile
+	// A hand-written plist is only kickstarted, which re-runs the loaded
+	// job's arguments: the token file the new server reads is the job's.
+	if !st.Agent.Managed && st.Agent.Job.Loaded {
+		if v := flagValue(st.Agent.Job.Arguments, "--token-file"); v != "" {
+			path = v
+		}
+	}
 	if path == "" {
 		path = st.Record.Record.TokenFile
 	}
@@ -148,6 +160,10 @@ func ObserveService(ctx context.Context, env Env, _ ServiceObserve) ServiceState
 		path = DefaultLocalTokenPath(st.ConfigHome)
 	}
 	st.Token = readTokenFile(env, path)
+	// serve's own check of the [gateway] pair; "" when none is configured.
+	if env.TLSPair != nil {
+		st.TLSPair = env.TLSPair(env.Host.Now())
+	}
 
 	st.Sessions = observeSessions(ctx, env, st.Record)
 

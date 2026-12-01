@@ -2,6 +2,7 @@ package modelsetup
 
 import (
 	"fmt"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -133,21 +134,52 @@ func buildRestartPlan(st ServiceState, want ServiceWant) (ServicePlan, error) {
 	if st.Agent.Err != "" {
 		return refuse("the LaunchAgent plist "+st.Agent.PlistPath+" cannot be read ("+st.Agent.Err+")", "fix or remove it, or run wt-model setup")
 	}
+	// A plist wt did not write is restarted only as the job launchd already
+	// runs (a kickstart): wt never bootstraps it (the Setup plan's rule), and
+	// it must name both flags so wt knows what server it restarts.
+	if !st.Agent.Managed {
+		if !st.Agent.Job.Loaded {
+			return refuse("the LaunchAgent plist "+st.Agent.PlistPath+" is not marked \"managed by wt\" and is not loaded; wt will not bootstrap a plist it did not write",
+				"load it yourself or run wt-model setup")
+		}
+		if st.Agent.Listen == "" || st.Agent.TokenFile == "" {
+			return refuse("the LaunchAgent plist "+st.Agent.PlistPath+" does not give wt-model serve both --listen and --token-file, so wt cannot tell what the server it would restart runs",
+				"fix the plist, or move it aside or remove it yourself and run wt-model setup")
+		}
+	}
 	// ObserveService leaves Agent.Listen and Agent.TokenFile empty when the
 	// plist's arguments do not name them (ParseAgentPlist reads only the
 	// two-token --listen A / --token-file P form), so an empty name says
 	// nothing and is not compared; the token file the plan then holds is the
-	// one the token check read (st.Token.Path).
-	tokenFile := st.Agent.TokenFile
+	// one the token check read (st.Token.Path). A kickstart of a hand-written
+	// plist re-runs the loaded job's arguments, so its listen and token file
+	// are the job's when launchd names them.
+	tokenFile, listen := st.Agent.TokenFile, st.Agent.Listen
+	if !st.Agent.Managed {
+		if v := flagValue(st.Agent.Job.Arguments, "--token-file"); v != "" {
+			tokenFile = v
+		}
+		if v := flagValue(st.Agent.Job.Arguments, "--listen"); v != "" {
+			listen = v
+		}
+	}
 	if tokenFile == "" {
 		tokenFile = st.Token.Path
 	}
-	if rec := st.Record.Record; st.Record.Seen && st.Record.Alive &&
-		((st.Agent.TokenFile != "" && filepath.Clean(rec.TokenFile) != filepath.Clean(st.Agent.TokenFile)) ||
-			(st.Agent.Listen != "" && rec.Listen != st.Agent.Listen)) {
-		return refuse(fmt.Sprintf("the running server was not started by the LaunchAgent: it uses %s with %s, the plist names %s with %s",
-			rec.Listen, rec.TokenFile, st.Agent.Listen, st.Agent.TokenFile),
-			"stop that server, or run wt-model setup to make the plist match it")
+	// A live record whose pid is the loaded job's describes the agent's own
+	// server: an edited plist then differs from it by design and the reload
+	// below handles that. Only a record of another process (a serve started
+	// by hand) is compared with the plist, by the address serve binds.
+	if rec := st.Record.Record; st.Record.Seen && st.Record.Alive {
+		job := st.Agent.Job
+		ownServer := job.Loaded && job.Running && job.PID != 0 && rec.PID == job.PID
+		if !ownServer &&
+			((st.Agent.TokenFile != "" && filepath.Clean(rec.TokenFile) != filepath.Clean(st.Agent.TokenFile)) ||
+				(st.Agent.Listen != "" && !sameListen(rec.Listen, st.Agent.Listen))) {
+			return refuse(fmt.Sprintf("the running server was not started by the LaunchAgent: it uses %s with %s, the plist names %s with %s",
+				rec.Listen, rec.TokenFile, st.Agent.Listen, st.Agent.TokenFile),
+				"stop that server, or run wt-model setup to make the plist match it")
+		}
 	}
 	if st.Token.Problem != "" {
 		fact, wayOut := st.Token.Problem, "run wt-model setup"
@@ -157,10 +189,17 @@ func buildRestartPlan(st ServiceState, want ServiceWant) (ServicePlan, error) {
 		}
 		return refuse(fact, wayOut)
 	}
+	// A key pair serve itself would refuse (a loose key, a key that is not the
+	// certificate's) stops the plan before the old server is gone, not in the
+	// err log after launchd's KeepAlive has looped on it (#698).
+	if st.TLSPair != "" {
+		return refuse("serve would refuse to start with the [gateway] TLS settings: "+st.TLSPair,
+			"fix tls_cert and tls_key under [gateway] in the wt-model home's config.toml, or remove both for plain http")
+	}
 
 	p := ServicePlan{
 		Op:        want.Op,
-		Listen:    st.Agent.Listen,
+		Listen:    listen,
 		TokenFile: tokenFile,
 		PlistPath: st.Agent.PlistPath,
 		LockPath:  SetupLockPath(st.ConfigHome),
@@ -210,6 +249,57 @@ func buildRestartPlan(st ServiceState, want ServiceWant) (ServicePlan, error) {
 	}
 	p.Question = serviceQuestion(restartClause(st.Sessions), "restart")
 	return p, nil
+}
+
+// sameListen reports whether two listen addresses are one bind as serve
+// records it: serve writes ln.Addr().String() into its runtime record, so
+// localhost:N comes back as 127.0.0.1:N and 0.0.0.0:N or :N as [::]:N. The
+// wildcard hosts ("", 0.0.0.0, ::) are one class and localhost/127.0.0.1
+// another; a wildcard and a loopback bind differ, and the ports must match.
+// An address that does not split compares as text.
+func sameListen(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ha, pa, ea := net.SplitHostPort(a)
+	hb, pb, eb := net.SplitHostPort(b)
+	if ea != nil || eb != nil {
+		return false
+	}
+	return pa == pb && listenHostClass(ha) == listenHostClass(hb)
+}
+
+// listenHostClass is the bind a listen host stands for: "*" for every
+// wildcard, 127.0.0.1 for localhost, the canonical IP for an address, the
+// lower-cased name otherwise.
+func listenHostClass(h string) string {
+	switch h {
+	case "", "0.0.0.0", "::":
+		return "*"
+	case "localhost":
+		return "127.0.0.1"
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if ip.IsUnspecified() {
+			return "*"
+		}
+		return ip.String()
+	}
+	return strings.ToLower(h)
+}
+
+// flagValue is the value args give flag, in either the two-token form
+// (--flag V) or the joined one (--flag=V); "" when absent.
+func flagValue(args []string, flag string) string {
+	for i := 1; i < len(args); i++ {
+		if args[i] == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(args[i], flag+"="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // plural is the singular or the plural word by count (modelmode's twin).

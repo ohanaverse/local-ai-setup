@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelping"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/servestate"
@@ -192,6 +193,43 @@ func TestObserveServiceTokenPathPrecedence(t *testing.T) {
 	st := ObserveService(context.Background(), f.Env(), ServiceObserve{})
 	if st.Token.Path != def || st.ConfigHome != svcHome+"/.config" || st.Home != svcHome {
 		t.Errorf("nothing: path = %q config home %q home %q, want %q", st.Token.Path, st.ConfigHome, st.Home, def)
+	}
+}
+
+// TestObserveServiceChecksTheLoadedJobsTokenFileForAHandWrittenPlist pins
+// that a hand-written plist's loaded job is checked on the token file its
+// own arguments name (either flag form): it matters because a kickstart
+// re-runs the loaded arguments, not the plist's, so the job's file is the one
+// the new server loads (F5).
+func TestObserveServiceChecksTheLoadedJobsTokenFileForAHandWrittenPlist(t *testing.T) {
+	const plistTok = "/p/plist.token"
+	for _, args := range [][]string{
+		{"/b", "serve", "--token-file", "/job/tok"},
+		{"/b", "serve", "--token-file=/job/tok"},
+	} {
+		f := newFakeEnv(t)
+		f.putFile(svcPlist, "<plist><dict><key>ProgramArguments</key><array><string>/b</string><string>serve</string><string>--token-file</string><string>"+plistTok+"</string></array></dict></plist>", 0o644)
+		f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: 4242}
+		f.jobArgs = map[string][]string{AgentLabel: args}
+		if got := ObserveService(context.Background(), f.Env(), ServiceObserve{}).Token.Path; got != "/job/tok" {
+			t.Errorf("args %q: path = %q, want the loaded job's /job/tok", args, got)
+		}
+	}
+}
+
+// TestObserveServiceReadsTheTLSPair pins that the restart state carries
+// serve's own [gateway] key pair verdict: it matters because the plan refuses
+// on it before any launchd call (F4), and a nil seam must read as no problem.
+func TestObserveServiceReadsTheTLSPair(t *testing.T) {
+	f := svcManaged(t, svcToken)
+	env := f.Env()
+	env.TLSPair = func(time.Time) string { return "tls_key /k is accessible by group or other" }
+	if got := ObserveService(context.Background(), env, ServiceObserve{}).TLSPair; got != "tls_key /k is accessible by group or other" {
+		t.Errorf("TLSPair = %q", got)
+	}
+	env.TLSPair = nil
+	if got := ObserveService(context.Background(), env, ServiceObserve{}).TLSPair; got != "" {
+		t.Errorf("nil seam: TLSPair = %q, want empty", got)
 	}
 }
 

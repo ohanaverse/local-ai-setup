@@ -100,14 +100,19 @@ func TestBuildServicePlanRestartKickstartWhenLoadedAndArgsMatch(t *testing.T) {
 // with an unloaded window, so it must happen only for a changed plist or an
 // explicit --reload, never because launchd's arguments are unknown.
 func TestBuildServicePlanRestartReloadWhenPlistArgsDiffer(t *testing.T) {
-	st := baseServiceState()
-	st.Agent.Job.Arguments = []string{plBinary, "serve", "--listen", "127.0.0.1:9999", "--token-file", plLocalTok}
+	// The state a real host reaches after a hand edit of the plist's
+	// --listen: the loaded job and its live record still run the old
+	// address, the plist names the new one.
+	st := editedPlistState("--listen", "127.0.0.1:9999")
 	p := mustServicePlan(t, st, restartWant())
 	if p.Restart != RestartReload || !sameKinds(serviceKinds(p), StepBootout, StepBootstrap, StepWait) {
 		t.Errorf("Restart = %q, steps = %v, want reload with bootout, bootstrap, wait", p.Restart, serviceKinds(p))
 	}
 	if p.Steps[1].Path != plAgentPath {
 		t.Errorf("bootstrap path = %q, want the plist", p.Steps[1].Path)
+	}
+	if p.Listen != "127.0.0.1:9999" {
+		t.Errorf("Listen = %q, want the plist's new address (what the next start reads)", p.Listen)
 	}
 	if len(p.Advice) != 1 || !p.Advice[0].Warning || !strings.Contains(p.Advice[0].Text, "plain terminal") {
 		t.Errorf("Advice = %+v, want one plain-terminal warning", p.Advice)
@@ -123,6 +128,180 @@ func TestBuildServicePlanRestartReloadWhenPlistArgsDiffer(t *testing.T) {
 	p = mustServicePlan(t, st, restartWant())
 	if p.Restart != RestartKickstart {
 		t.Errorf("unknown loaded arguments: Restart = %q, want kickstart", p.Restart)
+	}
+}
+
+// editedPlistState is the base state after a hand edit of one flag of the
+// managed plist: the plist names the new value, while the loaded job and the
+// live record of that job (same pid) still run the old one.
+func editedPlistState(flag, value string) ServiceState {
+	st := baseServiceState()
+	args := append([]string(nil), st.Agent.Args...)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			args[i+1] = value
+		}
+	}
+	st.Agent.Args = args
+	switch flag {
+	case "--listen":
+		st.Agent.Listen = value
+	case "--token-file":
+		st.Agent.TokenFile = value
+		st.Token.Path = value
+	}
+	return st
+}
+
+// TestBuildServicePlanRestartReloadsAnEditedListenOrTokenFile pins that a
+// plist whose --listen or --token-file was edited while its job runs is
+// reloaded, not refused as "not started by the LaunchAgent": it matters
+// because the live record follows the loaded job (same pid), so comparing it
+// with the edited plist made the documented edit-then-restart recipe (and the
+// Setup tab's R) refuse every time (F6, F10, F11).
+func TestBuildServicePlanRestartReloadsAnEditedListenOrTokenFile(t *testing.T) {
+	for _, c := range []struct{ flag, value string }{
+		{"--listen", "192.168.1.5:8787"},
+		{"--listen", "0.0.0.0:8787"},
+		{"--token-file", "/p/new.token"},
+	} {
+		st := editedPlistState(c.flag, c.value)
+		p, err := BuildServicePlan(st, restartWant())
+		if err != nil {
+			t.Fatalf("%s %s: refused: %v", c.flag, c.value, err)
+		}
+		if p.Restart != RestartReload {
+			t.Errorf("%s %s: Restart = %q, want reload", c.flag, c.value, p.Restart)
+		}
+		if c.flag == "--token-file" && p.TokenFile != c.value {
+			t.Errorf("TokenFile = %q, want the plist's new file %q", p.TokenFile, c.value)
+		}
+	}
+}
+
+// TestBuildServicePlanRestartListenMatchesWhatServeRecords pins that a
+// hand-started server's record is compared with the plist by the address
+// serve binds, not by the text: it matters because serve records
+// ln.Addr().String() (localhost:N becomes 127.0.0.1:N, 0.0.0.0:N and :N
+// become [::]:N), so a raw compare refused every restart of such a host (F3,
+// F7, F12), while a wildcard and a loopback bind are still different servers.
+func TestBuildServicePlanRestartListenMatchesWhatServeRecords(t *testing.T) {
+	cases := []struct {
+		plist, record string
+		ok            bool
+	}{
+		{"localhost:8787", "127.0.0.1:8787", true},
+		{"0.0.0.0:8787", "[::]:8787", true},
+		{":8787", "[::]:8787", true},
+		{"[::]:8787", "0.0.0.0:8787", true},
+		{"0.0.0.0:8787", "127.0.0.1:8787", false},
+		{"127.0.0.1:8787", "127.0.0.1:9000", false},
+		{"localhost:8787", "[::]:8787", false},
+	}
+	for _, c := range cases {
+		// A record whose pid is not the job's: a server the agent did not
+		// start, so the comparison decides.
+		st := baseServiceState()
+		st.Agent.Listen = c.plist
+		st.Record.Record.Listen = c.record
+		st.Record.Record.PID = 7777
+		p, err := BuildServicePlan(st, restartWant())
+		if c.ok {
+			if err != nil {
+				t.Errorf("plist %s, record %s: refused: %v", c.plist, c.record, err)
+			}
+			continue
+		}
+		mustRefuseService(t, p, err, "was not started by the LaunchAgent")
+	}
+
+	// The agent's own server (record pid == job pid) with a localhost plist:
+	// a kickstart, as before the engine.
+	st := baseServiceState()
+	st.Agent.Listen = "localhost:8787"
+	st.Agent.Args[3], st.Agent.Job.Arguments[3] = "localhost:8787", "localhost:8787"
+	st.Record.Record.Listen = "127.0.0.1:8787"
+	if p := mustServicePlan(t, st, restartWant()); p.Restart != RestartKickstart {
+		t.Errorf("localhost plist, own record: Restart = %q, want kickstart", p.Restart)
+	}
+}
+
+// TestSameListen pins the address classes sameListen judges by: it matters
+// because a refusal rests on it, so a wildcard must never equal a loopback
+// bind and an unparseable address only equals itself.
+func TestSameListen(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"127.0.0.1:8787", "localhost:8787", true},
+		{"0.0.0.0:8787", "[::]:8787", true},
+		{":8787", "0.0.0.0:8787", true},
+		{"0.0.0.0:8787", "127.0.0.1:8787", false},
+		{"[::1]:8787", "127.0.0.1:8787", false},
+		{"192.168.1.5:8787", "192.168.1.5:8787", true},
+		{"192.168.1.5:8787", "192.168.1.5:8788", false},
+		{"junk", "junk", true},
+		{"junk", "127.0.0.1:8787", false},
+	}
+	for _, c := range cases {
+		if got := sameListen(c.a, c.b); got != c.want {
+			t.Errorf("sameListen(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// TestBuildServicePlanRestartRefusesAnUnloadedHandWrittenPlist pins that wt
+// never bootstraps a plist it did not write and never restarts one whose
+// --listen and --token-file it cannot read: it matters because the next
+// start reads a file wt never checked, and serve would crash-loop on a bad
+// one under KeepAlive (F5).
+func TestBuildServicePlanRestartRefusesAnUnloadedHandWrittenPlist(t *testing.T) {
+	st := baseServiceState()
+	st.Agent.Managed = false
+	st.Agent.Job = LaunchdJob{}
+	st.Record = RecordState{}
+	p, err := BuildServicePlan(st, restartWant())
+	mustRefuseService(t, p, err, "wt will not bootstrap a plist it did not write", "load it yourself or run wt-model setup")
+
+	// --token-file=PATH: ParseAgentPlist reads no token file from it.
+	st = baseServiceState()
+	st.Agent.Managed = false
+	st.Agent.TokenFile = ""
+	st.Agent.Args = []string{plBinary, "serve", "--listen", DefaultListen, "--token-file=/x/tok"}
+	p, err = BuildServicePlan(st, restartWant())
+	mustRefuseService(t, p, err, "does not give wt-model serve both --listen and --token-file")
+}
+
+// TestBuildServicePlanRestartHandWrittenUsesTheLoadedJobsTokenFile pins that a
+// kickstart of a hand-written plist's loaded job waits on the token file the
+// job runs, not the plist's: it matters because a kickstart re-runs the
+// loaded arguments, so the job's file is the one the new server reads.
+func TestBuildServicePlanRestartHandWrittenUsesTheLoadedJobsTokenFile(t *testing.T) {
+	st := baseServiceState()
+	st.Agent.Managed = false
+	st.Agent.Job.Arguments = []string{plBinary, "serve", "--listen", DefaultListen, "--token-file=/job/tok"}
+	st.Token.Path = "/job/tok"
+	p := mustServicePlan(t, st, restartWant())
+	if p.Restart != RestartKickstart || p.TokenFile != "/job/tok" {
+		t.Errorf("Restart = %q TokenFile = %q, want kickstart on /job/tok", p.Restart, p.TokenFile)
+	}
+}
+
+// TestBuildServicePlanRestartRefusesABadTLSPairBeforeAnyStep pins the
+// [gateway] TLS pre-check: it matters because serve refuses to start on a
+// loose or mismatched key, so a kickstart onto it would leave launchd's
+// KeepAlive looping with the old server already gone (F4, #698).
+func TestBuildServicePlanRestartRefusesABadTLSPairBeforeAnyStep(t *testing.T) {
+	for _, why := range []string{
+		"tls_key /k/server.key is accessible by group or other (mode 0644); run 'chmod 600 /k/server.key'",
+		"tls_key /k/server.key does not match the certificate /k/server.crt",
+	} {
+		st := baseServiceState()
+		st.TLSPair = why
+		p, err := BuildServicePlan(st, restartWant())
+		mustRefuseService(t, p, err, "serve would refuse to start with the [gateway] TLS settings: "+why,
+			"fix tls_cert and tls_key under [gateway] in the wt-model home's config.toml, or remove both for plain http")
 	}
 }
 
@@ -164,7 +343,10 @@ func TestBuildServicePlanRestartHandWrittenPlistKickstartOnlyWithNote(t *testing
 // matters because restarting the agent would start a second server beside it
 // or leave the one the user runs holding the old token.
 func TestBuildServicePlanRestartRefusesRecordPlistDisagreement(t *testing.T) {
+	// A live record whose pid is not the loaded job's: a server started by
+	// hand beside the agent.
 	st := baseServiceState()
+	st.Record.Record.PID = 7777
 	st.Record.Record.TokenFile = "/r/record.token"
 	st.Record.Record.Listen = "0.0.0.0:9000"
 	p, err := BuildServicePlan(st, restartWant())
@@ -172,6 +354,7 @@ func TestBuildServicePlanRestartRefusesRecordPlistDisagreement(t *testing.T) {
 		"the running server was not started by the LaunchAgent: it uses 0.0.0.0:9000 with /r/record.token, the plist names "+DefaultListen+" with "+plLocalTok)
 
 	st = baseServiceState()
+	st.Record.Record.PID = 7777
 	st.Record.Record.Listen = "0.0.0.0:9000"
 	p, err = BuildServicePlan(st, restartWant())
 	mustRefuseService(t, p, err, "was not started by the LaunchAgent")
@@ -205,6 +388,7 @@ func TestBuildServicePlanRestartPlistWithoutFlagsComparesOnlyWhatItNames(t *test
 	// A name the plist does give is still compared.
 	st = baseServiceState()
 	st.Agent.Listen = ""
+	st.Record.Record.PID = 7777
 	st.Record.Record.TokenFile = "/r/record.token"
 	p, err := BuildServicePlan(st, restartWant())
 	mustRefuseService(t, p, err, "was not started by the LaunchAgent")
@@ -331,8 +515,7 @@ func TestBuildServicePlanRotateIsNotPlannedYet(t *testing.T) {
 
 // servicePlans are the three restart plans whose text is pinned by a golden.
 func servicePlans(t *testing.T) map[string]ServicePlan {
-	reload := baseServiceState()
-	reload.Agent.Job.Arguments = []string{plBinary, "serve", "--listen", "127.0.0.1:9999", "--token-file", plLocalTok}
+	reload := editedPlistState("--listen", "127.0.0.1:9999")
 	reload.Sessions = SessionsState{Outcome: SessionsRefused}
 	boot := baseServiceState()
 	boot.Agent.Job = LaunchdJob{}
