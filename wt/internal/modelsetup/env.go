@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -362,26 +363,50 @@ func (realLaunchd) Available() bool {
 
 func domain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
+// launchctlCmd is the one way a launchctl child is built. It runs in its own
+// process group, so a Ctrl-C at the terminal (sent to the foreground group)
+// reaches only wt-model, whose reload shield decides; without it the signal
+// would kill a bootout, print or bootstrap in the middle of a reload.
+func launchctlCmd(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "launchctl", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
+}
+
 // launchctl runs one launchctl command and returns its combined output.
 func launchctl(ctx context.Context, args ...string) ([]byte, error) {
 	if testing.Testing() {
 		return nil, errUnderTest
 	}
-	out, err := exec.CommandContext(ctx, "launchctl", args...).CombinedOutput()
+	out, err := launchctlCmd(ctx, args...).CombinedOutput()
 	if err != nil {
 		return out, fmt.Errorf("launchctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
 	return out, nil
 }
 
+// printExitMeansNotLoaded reports whether a failed `launchctl print` says the
+// label is not loaded: an ordinary non-zero exit does. A print a signal
+// killed (or that never ran) says nothing about the job, so its caller gets
+// an error and a poll keeps polling.
+func printExitMeansNotLoaded(err error) bool {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return false
+	}
+	if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return false
+	}
+	return true
+}
+
 func (realLaunchd) Print(ctx context.Context, label string) (LaunchdJob, error) {
 	if testing.Testing() {
 		return LaunchdJob{}, errUnderTest
 	}
-	out, err := exec.CommandContext(ctx, "launchctl", "print", domain()+"/"+label).CombinedOutput()
+	out, err := launchctlCmd(ctx, "print", domain()+"/"+label).CombinedOutput()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if printExitMeansNotLoaded(err) {
 			return LaunchdJob{}, nil // not loaded
 		}
 		return LaunchdJob{}, fmt.Errorf("launchctl print: %w", err)

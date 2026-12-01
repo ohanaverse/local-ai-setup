@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,39 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/servestate"
 )
+
+// TestLaunchctlCommandLeavesTheTerminalsProcessGroup pins that every
+// launchctl child runs in its own process group: it matters because the
+// reload's signal shield guards only wt-model, and a terminal Ctrl-C sent to
+// the foreground group would otherwise kill a launchctl bootout, print or
+// bootstrap in the middle of the unloaded window (F2).
+func TestLaunchctlCommandLeavesTheTerminalsProcessGroup(t *testing.T) {
+	cmd := launchctlCmd(context.Background(), "print", "gui/501/"+AgentLabel)
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid {
+		t.Fatalf("SysProcAttr = %+v, want Setpgid", cmd.SysProcAttr)
+	}
+	if filepath.Base(cmd.Path) != "launchctl" && cmd.Args[0] != "launchctl" {
+		t.Errorf("command = %q, want launchctl", cmd.Args)
+	}
+}
+
+// TestPrintExitMeansNotLoaded pins how a failed `launchctl print` is read:
+// an ordinary non-zero exit is "not loaded", but a print a signal killed says
+// nothing, so it must be an error the bootout poll keeps polling through
+// rather than an "unloaded" that starts the bootstrap too early (F2).
+func TestPrintExitMeansNotLoaded(t *testing.T) {
+	exitErr := exec.Command("/bin/sh", "-c", "exit 113").Run()
+	if exitErr == nil || !printExitMeansNotLoaded(exitErr) {
+		t.Errorf("exit 113: %v, want not loaded", exitErr)
+	}
+	killed := exec.Command("/bin/sh", "-c", "kill -KILL $$").Run()
+	if killed == nil || printExitMeansNotLoaded(killed) {
+		t.Errorf("killed by a signal: %v, want ambiguous (an error)", killed)
+	}
+	if printExitMeansNotLoaded(errors.New("exec: not found")) {
+		t.Errorf("a start failure read as not loaded")
+	}
+}
 
 // TestDefaultEnvRefusesLaunchdAndListenerLookupsUnderTest proves the real
 // launchctl, lsof and ps seams fail closed in a test binary, so no test can

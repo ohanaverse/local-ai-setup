@@ -427,3 +427,176 @@ func TestApplyServiceReloadWritesRestartLastOnSuccessToo(t *testing.T) {
 		t.Errorf("restart-last = %q mode %04o present %t, want a 0600 state file", body, f.modes[last], ok)
 	}
 }
+
+// slowShutdownFake is a reload fake whose agent job runs pid 4123 before the
+// bootout and, once the bootout was issued, stays listed with that pid for
+// polls Print calls (serve's graceful shutdown) before launchd drops it.
+func slowShutdownFake(t *testing.T, polls int) *fakeEnv {
+	t.Helper()
+	f := applyServiceFake(t)
+	f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: 4123}
+	f.loadedAfterBootout, f.lingerPID = polls, 4123
+	return f
+}
+
+// TestApplyServiceReloadWaitsOutASlowShutdown pins that an accepted bootout
+// whose old server takes longer than BootoutTimeout to exit still ends in a
+// bootstrap: it matters because serve's graceful shutdown (10 s of HTTP grace
+// plus up to 30 s for jobs) outlasts the Setup path's 10 s poll, and giving up
+// there left the server unloaded for good while the command said it was not
+// stopped (F1, F8, F13).
+func TestApplyServiceReloadWaitsOutASlowShutdown(t *testing.T) {
+	f := slowShutdownFake(t, 100) // 100 polls of 250ms: 25 s, past BootoutTimeout
+	start := f.now
+	res := ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+	if res.Err != nil {
+		t.Fatalf("Err = %v", res.Err)
+	}
+	if f.now.Sub(start) <= BootoutTimeout {
+		t.Fatalf("the fake shutdown took %s; it must outlast BootoutTimeout for this test to mean anything", f.now.Sub(start))
+	}
+	if !f.called("Launchd.Bootstrap "+plAgentPath) || !res.Changed || res.PID != 5000 {
+		t.Errorf("result = %+v calls %q, want a bootstrap, changed, the new server", res, f.calls)
+	}
+}
+
+// TestApplyServiceReloadBootoutInProgressIsIssued pins that a bootout launchd
+// answers with an error while it still lists the job (EINPROGRESS for a job
+// that exits slowly, or a launchctl a signal killed after launchd took the
+// request) is treated as issued: the poll goes on and the bootstrap follows,
+// instead of reporting "not stopped" while launchd unloads the job (F1, F2).
+func TestApplyServiceReloadBootoutInProgressIsIssued(t *testing.T) {
+	for _, berr := range []error{
+		errors.New("launchctl bootout: exit status 36: Boot-out failed: 36: Operation now in progress"),
+		errors.New("launchctl bootout: signal: interrupt: "),
+	} {
+		f := applyServiceFake(t)
+		f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: 4123}
+		f.bootoutErr = berr
+		f.onCall = func(call string) {
+			if call == "Launchd.Bootout "+AgentLabel {
+				delete(f.jobs, AgentLabel)
+				f.lingering[AgentLabel], f.lingerPID = 60, 4123 // 15 s
+			}
+		}
+		res := ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+		if res.Err != nil {
+			t.Fatalf("%v: Err = %v", berr, res.Err)
+		}
+		if !f.called("Launchd.Bootstrap") || !res.Changed {
+			t.Errorf("%v: result = %+v, want a bootstrap and changed", berr, res)
+		}
+	}
+}
+
+// TestApplyServiceReloadSamePidAfterTheWindowIsNotStopped pins the only
+// "not stopped" ending of an issued bootout: the same old pid still listed
+// once ReloadBootoutTimeout has passed. An accepted bootout then exits 2
+// (Changed, a later step failed); an ambiguous one whose job never moved
+// exits 1 (nothing changed). Neither bootstraps over a running job.
+func TestApplyServiceReloadSamePidAfterTheWindowIsNotStopped(t *testing.T) {
+	f := slowShutdownFake(t, 1_000_000)
+	res := ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+	if res.Err == nil || !errors.Is(res.Err, errStillListed) || !res.Changed {
+		t.Fatalf("accepted: result = %+v, want a still-listed error and changed", res)
+	}
+	if f.called("Launchd.Bootstrap") {
+		t.Errorf("accepted: bootstrapped over a running job: %q", f.calls)
+	}
+	if res.Failed == nil || res.Failed.Kind != StepBootout || !strings.Contains(res.Recovery, "launchctl print") {
+		t.Errorf("accepted: Failed = %+v Recovery = %q", res.Failed, res.Recovery)
+	}
+
+	f = applyServiceFake(t)
+	f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: 4123}
+	f.bootoutErr = errors.New("launchctl bootout: exit status 36: Boot-out failed: 36: Operation now in progress")
+	res = ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+	if res.Err == nil || res.Changed || f.called("Launchd.Bootstrap") {
+		t.Errorf("ambiguous, never moved: result = %+v calls %q, want an error, unchanged, no bootstrap", res, f.calls)
+	}
+}
+
+// TestApplyServiceReloadBootstrapErrorWhileLoadedWaits pins that a bootstrap
+// whose launchctl failed although launchd loaded the job (a launchctl killed
+// after launchd took the request) is not reported as "the server is
+// unloaded": the wait decides, so a running server is never misreported.
+func TestApplyServiceReloadBootstrapErrorWhileLoadedWaits(t *testing.T) {
+	shrinkBootstrapWindow(t)
+	f := applyServiceFake(t)
+	f.bootstrapErr = errors.New("launchctl bootstrap: signal: interrupt: ")
+	f.onCall = func(call string) {
+		if strings.HasPrefix(call, "Launchd.Bootstrap") && f.jobs[AgentLabel].PID == 0 {
+			f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: 5000}
+			f.setRecord(servestate.Record{PID: 5000, Listen: DefaultListen, TokenFile: plLocalTok, Started: f.now.Add(time.Second)})
+		}
+	}
+	res := ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+	if res.Err != nil || res.PID != 5000 {
+		t.Fatalf("result = %+v, want the new server", res)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), "launchd lists the job") {
+		t.Errorf("Warnings = %q, want one saying the bootstrap errored but the job is loaded", res.Warnings)
+	}
+}
+
+// TestApplyServiceReloadWaitSurvivesACancelInTheShieldedWindow pins that a
+// Ctrl-C the shield swallowed during the bootout-to-bootstrap window does
+// not abandon the wait once the bootstrap was accepted: it matters because
+// main's signal context is cancelled by that same Ctrl-C, and a wait that
+// returned at once would report a failed restart of a server that is
+// starting.
+func TestApplyServiceReloadWaitSurvivesACancelInTheShieldedWindow(t *testing.T) {
+	f := applyServiceFake(t)
+	f.onBootstrap = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.onCall = func(call string) {
+		switch {
+		case call == "Launchd.Bootout "+AgentLabel:
+			cancel()
+		case call == "Host.Sleep "+RestartPoll.String() && f.called("Launchd.Bootstrap") && !f.recordSeen:
+			f.setRecord(servestate.Record{PID: 5000, Listen: DefaultListen, TokenFile: plLocalTok, Started: f.now.Add(time.Second)})
+		}
+	}
+	res := ApplyService(ctx, f.Env(), reloadPlan(t), nil)
+	if res.Err != nil || res.PID != 5000 {
+		t.Fatalf("result = %+v, want the wait to see the new server", res)
+	}
+}
+
+// TestApplyServiceTimeoutQuotesTheErrLogWhenNoRecordAppears pins the
+// diagnosis of a new serve that fails before it listens (a bad [gateway]
+// pair, a held port): it never writes a runtime record, so the timeout text
+// quotes the err.log's last line when the log changed during the restart, and
+// names only commands this build has. An older log is not quoted, and a token
+// in the log is redacted (F9).
+func TestApplyServiceTimeoutQuotesTheErrLogWhenNoRecordAppears(t *testing.T) {
+	errLog := filepath.Join("/Users/user_name", ".wt-model.err.log")
+	f := applyServiceFake(t)
+	f.putFile(plLocalTok, svcSentinel+"\n", 0o600)
+	f.onKickstart = func(f *fakeEnv) {
+		f.putFile(errLog, "old\nwt-model: [gateway] tls_key /k is accessible by group or other "+svcSentinel+"\n", 0o644)
+	}
+	res := ApplyService(context.Background(), f.Env(), kickstartPlan(t), nil)
+	if res.Err == nil || !res.Changed {
+		t.Fatalf("result = %+v, want a timeout after a change", res)
+	}
+	msg := res.Err.Error()
+	for _, w := range []string{"no new wt-model started", "last line of ~/.wt-model.err.log: wt-model: [gateway] tls_key /k is accessible", "launchctl print gui/501/" + AgentLabel} {
+		if !strings.Contains(msg, w) {
+			t.Errorf("Err = %q, want %q", msg, w)
+		}
+	}
+	if strings.Contains(msg, svcSentinel) || strings.Contains(msg, "token status") {
+		t.Errorf("Err = %q holds the token or names a command this build lacks", msg)
+	}
+
+	f = applyServiceFake(t)
+	f.onKickstart = nil
+	f.putFile(errLog, "from yesterday\n", 0o644)
+	f.modTimes[errLog] = f.now.Add(-24 * time.Hour)
+	res = ApplyService(context.Background(), f.Env(), kickstartPlan(t), nil)
+	if res.Err == nil || strings.Contains(res.Err.Error(), "from yesterday") {
+		t.Errorf("Err = %v, want no quote of a log older than the restart", res.Err)
+	}
+}

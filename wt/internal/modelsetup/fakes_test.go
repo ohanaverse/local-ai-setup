@@ -53,6 +53,9 @@ type fakeEnv struct {
 	// label): a plan that unloads two jobs can then time out on one.
 	lingerLabel string
 	lingering   map[string]int
+	// lingerPID, when set, is the pid Print reports for a lingering label
+	// (the old process launchd has not seen exit yet); 0 reports no pid.
+	lingerPID int
 	// parents is each pid's parent for the fake ParentPID (absent: none).
 	parents map[int]int
 	// onCall, when set, sees every recorded call as it is made: a test
@@ -413,7 +416,7 @@ func (x fakeLaunchd) Print(_ context.Context, label string) (LaunchdJob, error) 
 	x.f.rec("Launchd.Print %s", label)
 	if x.f.lingering[label] > 0 {
 		x.f.lingering[label]--
-		return LaunchdJob{Loaded: true}, x.f.launchdErr
+		return LaunchdJob{Loaded: true, Running: x.f.lingerPID != 0, PID: x.f.lingerPID}, x.f.launchdErr
 	}
 	job := x.f.jobs[label]
 	if args, ok := x.f.jobArgs[label]; ok {

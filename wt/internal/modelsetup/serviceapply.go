@@ -24,6 +24,11 @@ var (
 	BootstrapRetryWindow = 45 * time.Second
 	// BootstrapRetryEvery is the pause between two of those retries.
 	BootstrapRetryEvery = time.Second
+	// ReloadBootoutTimeout is how long a reload waits, after its bootout, for
+	// launchd to stop listing the label. It covers serve's graceful shutdown
+	// (10 s of HTTP grace, then up to 30 s for jobs) and launchd's own exit
+	// timeout, which the Setup path's BootoutTimeout (10 s) does not.
+	ReloadBootoutTimeout = 60 * time.Second
 )
 
 // maxLogLine caps the err.log line a failure quotes, in runes.
@@ -83,6 +88,7 @@ func applyServiceSteps(ctx context.Context, env Env, p ServicePlan, progress fun
 		return applyReload(ctx, env, p, progress)
 	}
 	var r ServiceResult
+	began := env.Host.Now()
 	// loaded says whether launchd lists the job as far as this apply knows:
 	// it picks the by-hand recovery.
 	loaded := p.Restart != RestartBootstrap
@@ -110,7 +116,7 @@ func applyServiceSteps(ctx context.Context, env Env, p ServicePlan, progress fun
 			}
 			loaded = true
 		case s.Kind == StepWait && s.Action == ActionWaitNewServer:
-			if err := waitNewServer(ctx, env, p, &r); err != nil {
+			if err := waitNewServer(ctx, env, p, &r, began); err != nil {
 				return fail(s, err)
 			}
 		default:
@@ -174,6 +180,7 @@ func applyReload(ctx context.Context, env Env, p ServicePlan, progress func(stri
 	// From here until the bootstrap is accepted or the window ends nothing the
 	// caller does can cancel a call.
 	ctx2 := context.WithoutCancel(ctx)
+	began := env.Host.Now()
 	uid := strconv.Itoa(env.Host.UID())
 	byHandStart := "launchctl bootstrap gui/" + uid + " " + p.PlistPath
 	last := func(state, recovery string) {
@@ -191,18 +198,30 @@ func applyReload(ctx context.Context, env Env, p ServicePlan, progress func(stri
 
 	progress(stepLabel(outStep))
 	last("bootout starting", "if the server is gone: "+byHandStart)
-	warning, err := bootout(ctx2, env, AgentLabel)
-	if err != nil {
-		// Launchd still lists the job (or the bootout was never accepted):
-		// nothing was unloaded as far as is known.
+	check := "check with: launchctl print gui/" + uid + "/" + AgentLabel + "; if it is gone, start it by hand: " + byHandStart
+	warning, issued, err := reloadBootout(ctx2, env)
+	if !issued {
+		// launchctl refused the bootout and the job still runs the old
+		// server: nothing was unloaded.
 		r.Failed = &outStep
 		r.Err = fmt.Errorf("%s: %w", stepLabel(outStep), err)
-		r.Recovery = "check with: launchctl print gui/" + uid + "/" + AgentLabel + "; if it is gone, start it by hand: " + byHandStart
-		last("bootout failed, the server was not stopped", r.Recovery)
+		r.Recovery = check
+		last("bootout refused, the server was not stopped", r.Recovery)
 		lift()
 		return r
 	}
 	r.Changed = true
+	if err != nil {
+		// launchd took the bootout, yet the old server still runs after the
+		// whole shutdown window: a bootstrap now would fail or race it.
+		r.Failed = &outStep
+		r.Err = fmt.Errorf("%s: %w", stepLabel(outStep), err)
+		r.Recovery = check
+		last("bootout issued, but launchd still runs the old server", r.Recovery)
+		progress(r.Recovery)
+		lift()
+		return r
+	}
 	if warning != "" {
 		r.Warnings = append(r.Warnings, warning)
 	}
@@ -213,6 +232,14 @@ func applyReload(ctx context.Context, env Env, p ServicePlan, progress func(stri
 	var berr error
 	for {
 		if berr = env.Launchd.Bootstrap(ctx2, p.PlistPath); berr == nil {
+			break
+		}
+		// A launchctl that failed after launchd took the request (a signal,
+		// say) leaves the job loaded, and every retry would fail with
+		// "already loaded": a loaded job goes to the wait instead.
+		if job, perr := env.Launchd.Print(ctx2, AgentLabel); perr == nil && job.Loaded {
+			r.Warnings = append(r.Warnings, "launchctl bootstrap failed ("+modelping.Clean(berr.Error())+"), but launchd lists the job; waiting for it")
+			berr = nil
 			break
 		}
 		if !env.Host.Now().Before(deadline) {
@@ -238,8 +265,17 @@ func applyReload(ctx context.Context, env Env, p ServicePlan, progress func(stri
 	last("bootstrapped, waiting for the new server", "")
 	lift()
 
+	// A Ctrl-C the shield swallowed in the window above has still cancelled
+	// the caller's context (main's signal context sees it too); the wait then
+	// runs to its end on the uncancellable one, so a server that is starting
+	// is not reported as a failed restart. A second Ctrl-C now ends the
+	// process (main restored the default action after the first).
+	waitCtx := ctx
+	if ctx.Err() != nil {
+		waitCtx = ctx2
+	}
 	progress(stepLabel(waitStep))
-	if werr := waitNewServer(ctx, env, p, &r); werr != nil {
+	if werr := waitNewServer(waitCtx, env, p, &r, began); werr != nil {
 		r.Failed = &waitStep
 		r.Err = fmt.Errorf("%s: %w", stepLabel(waitStep), werr)
 		r.Recovery = serviceRecovery(env, p, true)
@@ -249,6 +285,48 @@ func applyReload(ctx context.Context, env Env, p ServicePlan, progress func(stri
 	r.Done = append(r.Done, waitStep)
 	last("done, the new server answers", "")
 	return r
+}
+
+// reloadBootout unloads the agent for a reload and waits, up to
+// ReloadBootoutTimeout, for launchd to stop listing it. issued says whether
+// the stop may have been taken: false only when launchctl refused it while
+// the job plainly runs on, or when it errored and the same old process is
+// still listed at the end of the window (nothing changed either way). With
+// issued true, err wraps errStillListed when launchd took the bootout but
+// still runs the same old process after the window; nil means go on to the
+// bootstrap (the label is gone, or listed without the old process).
+func reloadBootout(ctx context.Context, env Env) (warning string, issued bool, err error) {
+	oldPID := 0
+	if job, perr := env.Launchd.Print(ctx, AgentLabel); perr == nil && job.Loaded && job.Running {
+		oldPID = job.PID
+	}
+	accepted := true
+	if berr := env.Launchd.Bootout(ctx, AgentLabel); berr != nil {
+		job, perr := env.Launchd.Print(ctx, AgentLabel)
+		switch {
+		case perr == nil && !job.Loaded:
+			return notLoadedWarning(AgentLabel), true, nil
+		case perr == nil && job.Running && !bootoutMayBeIssued(berr):
+			return "", false, berr
+		}
+		// launchd may be unloading it: poll as for an accepted bootout.
+		accepted, err = false, berr
+	}
+	gone, last, werr := waitUnlisted(ctx, env, AgentLabel, ReloadBootoutTimeout)
+	if werr != nil {
+		// Only a sleep the context ended stops the poll early; ctx is the
+		// uncancellable reload context, so this is a test seam's error.
+		return "", accepted, werr
+	}
+	if gone || !last.Loaded || !last.Running || (oldPID != 0 && last.PID != oldPID) {
+		return "", true, nil
+	}
+	if !accepted {
+		return "", false, err
+	}
+	target := "gui/" + strconv.Itoa(env.Host.UID()) + "/" + AgentLabel
+	return "", true, &stillListedError{fmt.Sprintf("launchd took the bootout but still runs %s (pid %d) %s later; check with `launchctl print %s`",
+		AgentLabel, last.PID, ReloadBootoutTimeout, target)}
 }
 
 // serviceRecovery is the one by-hand line for a restart that did not finish;
@@ -264,8 +342,9 @@ func serviceRecovery(env Env, p ServicePlan, loaded bool) string {
 // waitNewServer polls the runtime record until a new server (another pid, or
 // a later start) is alive and answers the token file's current content, or
 // RestartTimeout has passed on the Host clock. On success it fills r's PID,
-// Listen and Started.
-func waitNewServer(ctx context.Context, env Env, p ServicePlan, r *ServiceResult) error {
+// Listen and Started. began is when the restart's first launchd step was
+// about to run: a failure quotes the err log only when it changed since.
+func waitNewServer(ctx context.Context, env Env, p ServicePlan, r *ServiceResult, began time.Time) error {
 	deadline := env.Host.Now().Add(RestartTimeout)
 	for {
 		var (
@@ -291,7 +370,7 @@ func waitNewServer(ctx context.Context, env Env, p ServicePlan, r *ServiceResult
 			return err
 		}
 		if !env.Host.Now().Before(deadline) {
-			return errors.New(timeoutText(env, p, rec, haveRec, pingFail, newDead))
+			return errors.New(timeoutText(env, p, rec, haveRec, pingFail, newDead, began))
 		}
 		if err := env.Host.Sleep(ctx, RestartPoll); err != nil {
 			return err
@@ -343,27 +422,60 @@ func pingNewServer(ctx context.Context, env Env, p ServicePlan, rec servestate.R
 	return head
 }
 
-// timeoutText says why the wait ran out, from what its last look saw.
-func timeoutText(env Env, p ServicePlan, rec servestate.Record, haveRec bool, pingFail string, newDead bool) string {
+// timeoutText says why the wait ran out, from what its last look saw. It
+// names only commands this build has.
+func timeoutText(env Env, p ServicePlan, rec servestate.Record, haveRec bool, pingFail string, newDead bool, began time.Time) string {
+	printCmd := "launchctl print gui/" + strconv.Itoa(env.Host.UID()) + "/" + AgentLabel
 	switch {
 	case pingFail != "":
 		return pingFail
 	case newDead:
 		msg := fmt.Sprintf("the new wt-model (pid %d) exited at once", rec.PID)
-		if line := lastErrLogLine(env); line != "" {
+		if line := redactToken(env, p, lastErrLogLine(env, time.Time{})); line != "" {
 			msg += ": " + line
 		}
 		return msg
 	case haveRec && rec.PID == p.Before.PID && env.pidAlive(p.Before.PID):
-		return fmt.Sprintf("the old wt-model (pid %d) is still shutting down and no new server has started; nothing was lost: wait, then run wt-model token status", p.Before.PID)
+		return fmt.Sprintf("the old wt-model (pid %d) is still shutting down and no new server has started; nothing was lost: wait, then check with: %s", p.Before.PID, printCmd)
 	}
-	return fmt.Sprintf("no new wt-model started within %s; run wt-model token status", RestartTimeout)
+	// A serve that fails before it listens (a bad [gateway] pair, a held
+	// port, LiteLLM not set) writes no runtime record; its reason is in the
+	// err log, quoted when the log changed during this restart.
+	msg := fmt.Sprintf("no new wt-model started within %s; check with: %s, then run wt-model restart again", RestartTimeout, printCmd)
+	if line := redactToken(env, p, lastErrLogLine(env, began)); line != "" {
+		msg += "; last line of ~/.wt-model.err.log: " + line
+	}
+	return msg
+}
+
+// redactToken removes the token file's current content from a line quoted
+// from elsewhere (a log), so no message ever holds it.
+func redactToken(env Env, p ServicePlan, line string) string {
+	if line == "" || p.TokenFile == "" {
+		return line
+	}
+	raw, err := env.FS.ReadFile(p.TokenFile)
+	if err != nil {
+		return line
+	}
+	if tok := strings.TrimSpace(string(raw)); tok != "" {
+		line = strings.ReplaceAll(line, tok, "[token]")
+	}
+	return line
 }
 
 // lastErrLogLine is the last non-empty line of the agent's stderr log, cleaned
-// and capped; a missing or unreadable log gives "".
-func lastErrLogLine(env Env) string {
-	raw, err := env.FS.ReadFile(errLogPath(env, Plan{}))
+// and capped; a missing or unreadable log, or one not changed since since
+// (when since is set), gives "".
+func lastErrLogLine(env Env, since time.Time) string {
+	path := errLogPath(env, Plan{})
+	if !since.IsZero() {
+		info, err := env.FS.Stat(path)
+		if err != nil || info.ModTime().Before(since) {
+			return ""
+		}
+	}
+	raw, err := env.FS.ReadFile(path)
 	if err != nil {
 		return ""
 	}
