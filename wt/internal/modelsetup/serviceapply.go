@@ -533,12 +533,12 @@ func timeoutText(env Env, p ServicePlan, rec servestate.Record, haveRec bool, pi
 		}
 		return msg
 	case haveRec && rec.PID == p.Before.PID && env.pidAlive(p.Before.PID):
-		return fmt.Sprintf("the old wt-model (pid %d) is still shutting down and no new server has started; nothing was lost: wait, then check with: %s", p.Before.PID, printCmd)
+		return fmt.Sprintf("the old wt-model (pid %d) is still shutting down and no new server has started; nothing was lost: wait, then run wt-model token status (or check with: %s)", p.Before.PID, printCmd)
 	}
 	// A serve that fails before it listens (a bad [gateway] pair, a held
 	// port, LiteLLM not set) writes no runtime record; its reason is in the
 	// err log, quoted when the log changed during this restart.
-	msg := fmt.Sprintf("no new wt-model started within %s; check with: %s, then run wt-model restart again", RestartTimeout, printCmd)
+	msg := fmt.Sprintf("no new wt-model started within %s; check with: %s or wt-model token status, then run wt-model restart again", RestartTimeout, printCmd)
 	if line := redactToken(env, p, lastErrLogLine(env, began)); line != "" {
 		msg += "; last line of ~/.wt-model.err.log: " + line
 	}
