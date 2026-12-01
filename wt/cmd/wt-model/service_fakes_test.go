@@ -174,7 +174,7 @@ func (s *fakeScan) ReadCapped(path string, _ int64) ([]byte, modelsetup.ScanStat
 	return data, modelsetup.ScanRead, nil
 }
 
-func (s *fakeScan) Walk(root string, visit func(string) error) error {
+func (s *fakeScan) Walk(_ context.Context, root string, visit func(string) error) error {
 	s.asked = append(s.asked, root)
 	for p := range s.files {
 		if strings.HasPrefix(p, root+string(filepath.Separator)) {

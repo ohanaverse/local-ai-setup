@@ -392,6 +392,45 @@ func TestApplyServiceRotateWithoutAnOldTokenSaysNoScanWasMade(t *testing.T) {
 	}
 }
 
+// TestApplyServiceRotateScanTimeBoundStillReports pins that a transcript walk
+// stopped by its time bound does not cost the rest of the report: the
+// fixed-list holder is still named, both roots say they stopped after the time
+// bound, and a restart that never confirmed still yields its recovery. It
+// matters because the detached scan after a Ctrl-C must end at its bound with
+// the holder list and the way out intact, not hold the command hostage.
+func TestApplyServiceRotateScanTimeBoundStillReports(t *testing.T) {
+	old := ScanTranscriptBudget
+	ScanTranscriptBudget = time.Nanosecond
+	t.Cleanup(func() { ScanTranscriptBudget = old })
+	time.Sleep(2 * time.Millisecond)
+
+	f := rotateFixture(t)
+	f.onKickstart, f.onBootstrap = nil, nil
+	f.pingErr = errors.New("connection refused")
+	models := svcHome + "/.pi/agent/models.json"
+	f.putScan(models, `{"apiKey": "`+rotateOldToken+`"}`, ScanRead)
+	p := rotatePlan(t, f, rotateWant())
+	p.ScanTranscripts = true
+	res := ApplyService(context.Background(), f.Env(), p, nil)
+	if !res.Changed || res.Err == nil {
+		t.Fatalf("result = %+v, want changed with an unconfirmed restart", res)
+	}
+	if !contains(res.Stale.Holding, models) {
+		t.Errorf("Holding = %q, want %s", res.Stale.Holding, models)
+	}
+	for _, root := range []string{svcHome + "/.claude/projects", svcHome + "/.pi/agent/sessions"} {
+		if !contains(res.Stale.Skipped, root+": stopped after the 1ns time bound") {
+			t.Errorf("Skipped = %q, want the time-bound line for %s", res.Stale.Skipped, root)
+		}
+	}
+	if !strings.Contains(res.Recovery, "wt-model restart") || !strings.Contains(res.Recovery, "wt-model token status") {
+		t.Errorf("Recovery = %q, want both commands", res.Recovery)
+	}
+	if len(res.Stale.Reminders) != 2 {
+		t.Errorf("Reminders = %q, want both", res.Stale.Reminders)
+	}
+}
+
 // TestRotateNeverPrintsTheToken is the rotate's sentinel: neither the old nor
 // the new token appears in the plan text, the progress lines, the result, the
 // error, the recovery, the notes, the stale report or any recorded call, on

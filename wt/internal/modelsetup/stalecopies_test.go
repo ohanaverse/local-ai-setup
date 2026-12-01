@@ -2,6 +2,7 @@ package modelsetup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -356,13 +357,13 @@ func TestOsScanRefusesFifoDeviceAndSymlinkToOne(t *testing.T) {
 		}
 		// Walk visits regular files only: not the FIFO, not either link.
 		var seen []string
-		if err := s.Walk(dir, func(p string) error { seen = append(seen, filepath.Base(p)); return nil }); err != nil {
+		if err := s.Walk(context.Background(), dir, func(p string) error { seen = append(seen, filepath.Base(p)); return nil }); err != nil {
 			t.Errorf("Walk: %v", err)
 		}
 		if !contains(seen, "big") || !contains(seen, "reg") || contains(seen, "fifo") || contains(seen, "link") || contains(seen, "reglink") {
 			t.Errorf("Walk visited %v", seen)
 		}
-		if err := s.Walk(filepath.Join(dir, "none"), func(string) error { t.Error("visited"); return nil }); err != nil {
+		if err := s.Walk(context.Background(), filepath.Join(dir, "none"), func(string) error { t.Error("visited"); return nil }); err != nil {
 			t.Errorf("Walk of a missing root: %v", err)
 		}
 	}()
@@ -383,7 +384,7 @@ func TestRealScanRefusesUnderTest(t *testing.T) {
 	if _, err := (realScan{}).ReadTail("/etc/hosts", 10); err == nil {
 		t.Error("ReadTail did not refuse")
 	}
-	if err := (realScan{}).Walk(t.TempDir(), func(string) error { return nil }); err == nil {
+	if err := (realScan{}).Walk(context.Background(), t.TempDir(), func(string) error { return nil }); err == nil {
 		t.Error("Walk did not refuse")
 	}
 }
@@ -411,13 +412,101 @@ func TestScanStaleOrphanIgnoresTheScanSeamAndTheTokenFile(t *testing.T) {
 	}
 }
 
+// TestOsScanWalkObservesTheDeadlineForDirectoryEntries pins that the walk
+// checks its context for every entry, directories included: a tree holding no
+// regular file at all still stops at once on a cancelled or expired context.
+// It matters because the stale scan runs detached after a Ctrl-C, and without
+// this check a huge directory-only subtree would keep the command in the walk
+// past its advertised time bound, with a second Ctrl-C killing the report.
+func TestOsScanWalkObservesTheDeadlineForDirectoryEntries(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, "a", "b", "c", "d")
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// No regular file exists, so only the per-entry check can stop this.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	err := (osScan{}).Walk(cancelled, root, func(string) error {
+		t.Error("visited a file in a directory-only tree")
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Walk with a cancelled ctx = %v, want context.Canceled", err)
+	}
+	expired, stop := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer stop()
+	time.Sleep(2 * time.Millisecond)
+	err = (osScan{}).Walk(expired, root, func(string) error { return nil })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Walk with an expired deadline = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("the walks took %s, want them stopped by the context", elapsed)
+	}
+}
+
+// TestScanStaleDirectoryOnlyTranscriptsHitTheTimeBound runs ScanStale with the
+// real osScan over a transcript root that holds only directories, with a
+// nanosecond budget. It pins that the root is reported as stopped after the
+// time bound instead of the walk running on with no per-file callback to
+// notice the deadline, and that the fixed list's answer is still reported.
+func TestScanStaleDirectoryOnlyTranscriptsHitTheTimeBound(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects", "p", "q"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := ScanTranscriptBudget
+	ScanTranscriptBudget = time.Nanosecond
+	t.Cleanup(func() { ScanTranscriptBudget = old })
+	time.Sleep(2 * time.Millisecond)
+
+	f := newFakeEnv(t)
+	models := filepath.Join(home, ".pi", "agent", "models.json")
+	f.putScan(models, scanOld, ScanRead)
+	env := f.Env()
+	// The fixed list stays on the fake (its paths are the fixture's); only
+	// the walk is the real one, over the temp home's directory-only tree.
+	env.Scan = fixedThenRealWalk{f: f}
+	st := scanState()
+	st.Home = home
+	root := filepath.Join(home, ".claude", "projects")
+	start := time.Now()
+	r := ScanStale(context.Background(), env, st, scanOld, ScanOptions{Transcripts: true})
+	if !contains(r.Holding, models) {
+		t.Errorf("Holding = %v, want the fixed-list holder still named", r.Holding)
+	}
+	if !contains(r.Skipped, root+": stopped after the 1ns time bound") {
+		t.Errorf("Skipped = %v, want %q", r.Skipped, root+": stopped after the 1ns time bound")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("the scan took %s, want it stopped at the time bound", elapsed)
+	}
+}
+
+// fixedThenRealWalk answers ReadCapped from the fake and walks with the real
+// osScan, so a test can exercise a real directory tree without giving the scan
+// access to any real file's content.
+type fixedThenRealWalk struct{ f *fakeEnv }
+
+func (x fixedThenRealWalk) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
+	return fakeScan{x.f}.ReadCapped(p, max)
+}
+func (x fixedThenRealWalk) Walk(ctx context.Context, root string, visit func(string) error) error {
+	x.f.rec("Scan.Walk %s", root)
+	return osScan{}.Walk(ctx, root, visit)
+}
+
 // errWalkScan is a ScanFS whose Walk runs one fixed function.
 type errWalkScan struct {
 	fakeScan
 	walk func(root string, visit func(string) error) error
 }
 
-func (x errWalkScan) Walk(root string, visit func(string) error) error { return x.walk(root, visit) }
+func (x errWalkScan) Walk(_ context.Context, root string, visit func(string) error) error {
+	return x.walk(root, visit)
+}
 
 // TestScanStaleOversizeTranscriptIsReadAtBothEnds pins that a transcript over
 // the per-file cap is matched on its last bytes as well as its first, that a

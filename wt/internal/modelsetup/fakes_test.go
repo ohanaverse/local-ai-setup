@@ -218,8 +218,9 @@ func (x fakeScan) ReadTail(p string, max int64) ([]byte, error) {
 }
 
 // Walk visits the files under root in sorted order and stops at the first
-// error visit returns.
-func (x fakeScan) Walk(root string, visit func(string) error) error {
+// error visit returns, or at a cancelled or expired ctx (checked per entry,
+// as the real walk does for directories too).
+func (x fakeScan) Walk(ctx context.Context, root string, visit func(string) error) error {
 	x.f.rec("Scan.Walk %s", root)
 	var paths []string
 	for p := range x.f.scanFiles {
@@ -229,11 +230,14 @@ func (x fakeScan) Walk(root string, visit func(string) error) error {
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := visit(p); err != nil {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 // newFakeEnv returns a darwin host with a fixed clock, launchd available, and

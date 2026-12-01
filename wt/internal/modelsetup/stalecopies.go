@@ -47,8 +47,11 @@ type ScanFS interface {
 	// Walk calls visit with the path of every regular file under root, in
 	// no promised order, never following a symlink. A missing root visits
 	// nothing and is no error. An error from visit stops the walk and is
-	// returned.
-	Walk(root string, visit func(path string) error) error
+	// returned. The walk itself observes ctx at every entry, directories
+	// included, and returns its error: a huge directory-only subtree (or
+	// slow filesystem I/O) must not outlast the caller's deadline just
+	// because no regular file ever reaches visit.
+	Walk(ctx context.Context, root string, visit func(path string) error) error
 }
 
 const (
@@ -218,7 +221,9 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 			continue
 		}
 		oversize := 0
-		err := scan.Walk(root, func(p string) error {
+		// walkCtx's deadline is observed for every entry, not only per file;
+		// each read is separately bounded by ScanMaxFileBytes per end.
+		err := scan.Walk(walkCtx, root, func(p string) error {
 			if err := walkCtx.Err(); err != nil {
 				return err
 			}
@@ -291,11 +296,11 @@ func (realScan) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
 	return osScan{}.ReadCapped(p, max)
 }
 
-func (realScan) Walk(root string, visit func(string) error) error {
+func (realScan) Walk(ctx context.Context, root string, visit func(string) error) error {
 	if testing.Testing() {
 		return errUnderTest
 	}
-	return osScan{}.Walk(root, visit)
+	return osScan{}.Walk(ctx, root, visit)
 }
 
 func (realScan) ReadTail(p string, max int64) ([]byte, error) {
@@ -389,10 +394,17 @@ func absentOrFailed(err error) ScanStatus {
 }
 
 // Walk visits the regular files under root. A directory it cannot read is
-// left out; only an error from visit stops it.
-func (osScan) Walk(root string, visit func(string) error) error {
+// left out; only an error from visit or a cancelled or expired ctx stops it.
+func (osScan) Walk(ctx context.Context, root string, visit func(string) error) error {
 	var stop error
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		// Every entry, directories included: visit runs for regular files
+		// only, so without this a directory-only subtree (or slow I/O) would
+		// walk on past the deadline with nothing noticing it.
+		if cerr := ctx.Err(); cerr != nil {
+			stop = cerr
+			return cerr
+		}
 		if err != nil {
 			if d != nil && d.IsDir() && p != root {
 				return filepath.SkipDir
