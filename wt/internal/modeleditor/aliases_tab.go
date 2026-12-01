@@ -46,7 +46,7 @@ const (
 )
 
 // aliasesDropOrder is what a narrow terminal gives up, first to go first.
-// ALIAS, CONTEXT and TARGETS are never dropped; the detail block shows the
+// ALIAS, CTX and TARGETS are never dropped; the detail block shows the
 // rest of the selected row.
 var aliasesDropOrder = []int{acSessions, acRouted}
 
@@ -194,14 +194,14 @@ func (m *model) loadAliasesCmd() tea.Cmd {
 }
 
 func buildAliasesList(theme themes.Theme, views []modeladmin.AliasView, cells [][]string, targets []string) (list.Model, *tuilayout.Columns, int) {
-	aW, tW, cW, rW, sW := len("ALIAS"), len("TARGETS"), len("CONTEXT"), len("ROUTED"), len("SESSIONS")
+	aW, tW, cW, rW, sW := len("ALIAS"), len("TARGETS"), len("CTX"), len("ROUTED"), len("SESSIONS")
 	for i := range views {
 		aW = tuilayout.MaxRunes(aW, cells[i][acAlias])
 		tW = tuilayout.MaxRunes(tW, targets[i])
 		cW = tuilayout.MaxRunes(cW, cells[i][acContext])
 	}
 	cols := tuilayout.NewColumns(
-		[]string{tuilayout.PadRunes("ALIAS", aW), tuilayout.PadRunes("CONTEXT", cW), tuilayout.PadRunes("TARGETS", tW), tuilayout.PadRunes("ROUTED", rW), "SESSIONS"},
+		[]string{tuilayout.PadRunes("ALIAS", aW), tuilayout.PadRunes("CTX", cW), tuilayout.PadRunes("TARGETS", tW), tuilayout.PadRunes("ROUTED", rW), "SESSIONS"},
 		[]int{aW, cW, tW, rW, sW}, 0, aliasesDropOrder,
 	)
 	items := make([]list.Item, len(views))

@@ -42,7 +42,7 @@ func contextLine(t *testing.T, view, id string) string {
 	return ""
 }
 
-// TestModelsTabShowsContext verifies the Models tab's CONTEXT column sits
+// TestModelsTabShowsContext verifies the Models tab's CTX column sits
 // between MODEL and LOC and shows each model's window as a session would get
 // it, abbreviated: a stated one plain, a default with a *, a native model's
 // as -, and a model found on disk but not yet registered as the default it
@@ -51,9 +51,9 @@ func contextLine(t *testing.T, view, id string) string {
 func TestModelsTabShowsContext(t *testing.T) {
 	tm := newTabMachine(t, tabContextRegistry)
 	view := modelsEditor(t, tm, 140, 24).View()
-	header := contextLine(t, view, "CONTEXT")
-	if !(strings.Index(header, "MODEL") < strings.Index(header, "CONTEXT") && strings.Index(header, "CONTEXT") < strings.Index(header, "LOC")) {
-		t.Errorf("CONTEXT should sit between MODEL and LOC:\n%s", view)
+	header := contextLine(t, view, "CTX")
+	if !(strings.Index(header, "MODEL") < strings.Index(header, "CTX") && strings.Index(header, "CTX") < strings.Index(header, "LOC")) {
+		t.Errorf("CTX should sit between MODEL and LOC:\n%s", view)
 	}
 	for _, c := range []struct{ id, want string }{
 		{"omlx/Qwen3.8-27B-Instruct-MLX-6bit", "131k"},
@@ -72,7 +72,7 @@ func TestModelsTabShowsContext(t *testing.T) {
 }
 
 // TestModelsTabKeepsContextWhenNarrow verifies a narrow terminal gives up
-// SIZE, then LOC, then FAMILY and never CONTEXT; the window is what this
+// SIZE, then LOC, then FAMILY and never CTX; the window is what this
 // change is for, and a column lost at 80 columns would hide it on the most
 // common terminal.
 func TestModelsTabKeepsContextWhenNarrow(t *testing.T) {
@@ -81,12 +81,11 @@ func TestModelsTabKeepsContextWhenNarrow(t *testing.T) {
 		width     int
 		want, not []string
 	}{
-		{140, []string{"FAMILY", "CONTEXT", "LOC", "SIZE"}, nil},
-		{100, []string{"FAMILY", "CONTEXT", "LOC"}, []string{"SIZE"}},
-		{80, []string{"CONTEXT", "STATUS", "RUNNING"}, []string{"SIZE", "LOC"}},
-		// 40 columns: a 12-column MODEL and the other three leave RUNNING's
-		// header one character short, the one case a header is cut.
-		{40, []string{"CONTEXT", "STATUS", "RUNNIN"}, []string{"SIZE", "LOC", "FAMILY"}},
+		{140, []string{"FAMILY", "CTX", "LOC", "SIZE"}, nil},
+		{92, []string{"FAMILY", "CTX", "LOC"}, []string{"SIZE"}},
+		{88, []string{"FAMILY", "CTX"}, []string{"SIZE", "LOC"}},
+		{80, []string{"CTX", "STATUS", "RUNNING"}, []string{"SIZE", "LOC", "FAMILY"}},
+		{40, []string{"CTX", "STATUS", "RUNNING"}, []string{"SIZE", "LOC", "FAMILY"}},
 	} {
 		view := modelsEditor(t, tm, c.width, 24).View()
 		header := contextLine(t, view, "MODEL")

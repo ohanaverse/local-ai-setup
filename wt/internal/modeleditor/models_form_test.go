@@ -993,15 +993,15 @@ func editRow(t *testing.T, tm *tabMachine, id string) *model {
 	return keys(t, selectModel(t, modelsEditor(t, tm, 100, 30), id), "enter")
 }
 
-// contextCell is the CONTEXT cell of id's line in the table.
+// contextCell is the CTX cell of id's line in the table.
 func contextCell(t *testing.T, m *model, id string) string {
 	t.Helper()
 	view := m.View()
-	header := contextLine(t, view, "CONTEXT")
-	at := strings.Index(header, "CONTEXT")
+	header := contextLine(t, view, "CTX")
+	at := strings.Index(header, "CTX")
 	for _, l := range strings.Split(view, "\n") {
-		if strings.Contains(l, id) && len(l) >= at+len("CONTEXT") {
-			return strings.TrimSpace(l[at : at+len("CONTEXT")])
+		if strings.Contains(l, id) && len(l) >= at+len("262k*") {
+			return strings.TrimSpace(l[at : at+len("262k*")])
 		}
 	}
 	t.Fatalf("no table line for %q:\n%s", id, view)
@@ -1200,7 +1200,7 @@ func TestModelFormAddOnANativeProviderSendsNoContext(t *testing.T) {
 }
 
 // TestModelsTabNativeRowListsDashEvenWithAStatedWindow verifies a native row
-// reads `-` in CONTEXT whatever its registry holds, agreeing with the form
+// reads `-` in CTX whatever its registry holds, agreeing with the form
 // (which shows the field as its agent's own) and with the launch, which never
 // applies a registry window to a native model.
 func TestModelsTabNativeRowListsDashEvenWithAStatedWindow(t *testing.T) {
@@ -1215,4 +1215,100 @@ context_window = 150000`, 1)
 	if got := contextCell(t, m, "claude/native"); got != "-" {
 		t.Errorf("a native row lists %q, want -", got)
 	}
+}
+
+// tabSubscriptionRegistry is tabRegistry with a claude-subscription model
+// that states a window.
+const tabSubscriptionRegistry = tabRegistry + `
+[[providers]]
+id = "claude-subscription"
+name = "Claude subscription"
+location = "cloud"
+auth = { type = "client-login" }
+
+[[models]]
+id = "claude-opus-5-5"
+family = "claude"
+provider_id = "claude-subscription"
+model_name = "claude-opus-5-5"
+location = "cloud"
+tags = []
+context_window = 200000
+`
+
+// TestModelFormMalformedWindowIsRepairedInTheForm verifies a row whose
+// context_window the loader read as malformed is repaired where the form
+// can: an edit that leaves Context alone is refused with the cursor on
+// Context and no "fix the entry in <file>" hint (the field repairs it), a
+// number there writes the key and 0 removes it.
+func TestModelFormMalformedWindowIsRepairedInTheForm(t *testing.T) {
+	bad := strings.Replace(tabContextRegistry, "context_window = 131072", `context_window = "big"`, 1)
+	tm := newTabMachine(t, bad)
+	m := keys(t, typeText(t, editRow(t, tm, qwenID), "x"), "ctrl+s")
+	f := m.models.form
+	if f == nil || !strings.Contains(f.err, "context_window") || f.cursor != mfContext {
+		t.Fatalf("form = %v; want a context_window refusal with the cursor on Context", formSummary(f))
+	}
+	if strings.Contains(f.err, "fix the entry") {
+		t.Errorf("the refusal sends the user to the file though Context repairs it: %q", f.err)
+	}
+	if !strings.Contains(f.err, "Context") {
+		t.Errorf("the refusal should say Context repairs it: %q", f.err)
+	}
+	if got := tm.text(t); strings.Count(got, `context_window = "big"`) != 1 {
+		t.Errorf("a refused save changed the registry:\n%s", got)
+	}
+	for _, c := range []struct{ typed, want string }{{"200000", "context_window = 200000\n"}, {"0", ""}} {
+		tm := newTabMachine(t, bad)
+		m := typeText(t, moveTo(t, editRow(t, tm, qwenID), mfContext), c.typed)
+		_ = keys(t, m, "ctrl+s")
+		got := tm.text(t)
+		if strings.Contains(got, `"big"`) || (c.want != "") != strings.Contains(got, "context_window") || !strings.Contains(got, c.want) {
+			t.Errorf("typed %q: the malformed window was not repaired:\n%s", c.typed, got)
+		}
+	}
+}
+
+// TestModelFormSubscriptionContextRefusalIsFormWorded verifies emptying the
+// Context of a claude-subscription model is refused in the form's words (a
+// context window, not the CLI's --context-window flag), with the cursor on
+// Context, and the key kept.
+func TestModelFormSubscriptionContextRefusalIsFormWorded(t *testing.T) {
+	tm := newTabMachine(t, tabSubscriptionRegistry)
+	before := tm.text(t)
+	m := editRow(t, tm, "claude-opus-5-5")
+	if got := m.models.form.value(mfContext); got != "200000" {
+		t.Fatalf("Context opens as %q, want 200000", got)
+	}
+	m = keys(t, moveTo(t, m, mfContext), "ctrl+u", "ctrl+s")
+	f := m.models.form
+	if f == nil || f.cursor != mfContext || !strings.Contains(f.err, "needs a context window") || strings.Contains(f.err, "--context-window") {
+		t.Errorf("form = %v; want a form-worded refusal on Context", formSummary(f))
+	}
+	if tm.text(t) != before {
+		t.Error("a refused save changed the registry")
+	}
+}
+
+// TestModelFormUnfocusedEmptyContextShowsTheDefault verifies an empty Context
+// that is not under the cursor reads "(default 262k)", as the list says, and
+// not blank: the other empty fields say what an empty value means too.
+func TestModelFormUnfocusedEmptyContextShowsTheDefault(t *testing.T) {
+	tm := newTabMachine(t, tabContextRegistry)
+	m := editRow(t, tm, sonnetID)
+	if m.models.form.cursor == mfContext {
+		t.Fatal("the cursor opens on Context; the case needs it elsewhere")
+	}
+	if !strings.Contains(m.View(), "(default 262k)") {
+		t.Errorf("an unfocused empty Context should read (default 262k):\n%s", m.View())
+	}
+}
+
+// formSummary is a form's cursor and error, for a failure message (a form
+// printed whole is a screenful of text-input state).
+func formSummary(f *modelForm) string {
+	if f == nil {
+		return "no form"
+	}
+	return fmt.Sprintf("cursor %d, err %q", f.cursor, f.err)
 }

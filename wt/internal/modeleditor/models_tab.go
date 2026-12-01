@@ -27,7 +27,7 @@ const (
 )
 
 // modelsDropOrder is what a narrow terminal gives up, first to go first.
-// MODEL, CONTEXT, STATUS and RUNNING say what a row is and what a session gets
+// MODEL, CTX, STATUS and RUNNING say what a row is and what a session gets
 // from it, and are never dropped; the
 // detail block under the table still shows the rest for the selected row.
 var modelsDropOrder = []int{mcSize, mcLoc, mcFamily}
@@ -179,7 +179,7 @@ func (m *model) probeCmd() tea.Cmd {
 // item per row, the header as the list's title. It returns the layout and
 // the longest id's width with it.
 func buildModelsList(theme themes.Theme, rows []modeladmin.Row) (list.Model, *tuilayout.Columns, int) {
-	famW, idW, ctxW, stW := len("FAMILY"), len("MODEL"), len("CONTEXT"), len("STATUS")
+	famW, idW, ctxW, stW := len("FAMILY"), len("MODEL"), len("CTX"), len("STATUS")
 	sizes, ctxs := make([]string, len(rows)), make([]string, len(rows))
 	for i, r := range rows {
 		sizes[i] = tuilayout.FormatSize(r.Size)
@@ -192,7 +192,7 @@ func buildModelsList(theme themes.Theme, rows []modeladmin.Row) (list.Model, *tu
 	const locW, runW, sizeW = 5, 7, 8
 	cols := tuilayout.NewColumns(
 		[]string{
-			tuilayout.PadRunes("FAMILY", famW), tuilayout.PadRunes("MODEL", idW), tuilayout.PadRunes("CONTEXT", ctxW), tuilayout.PadRunes("LOC", locW),
+			tuilayout.PadRunes("FAMILY", famW), tuilayout.PadRunes("MODEL", idW), tuilayout.PadRunes("CTX", ctxW), tuilayout.PadRunes("LOC", locW),
 			tuilayout.PadRunes("STATUS", stW), tuilayout.PadRunes("RUNNING", runW), "SIZE",
 		},
 		[]int{famW, idW, ctxW, locW, stW, runW, sizeW},
@@ -442,8 +442,8 @@ func (m *model) modelsFrames() []tuilayout.ListFrame {
 // that brings the table back is fitted on its way out of Update.
 //
 // The columns that fit are chosen with MODEL at its full width, the longest
-// id (tuilayout.FitTo). When MODEL, STATUS and RUNNING — the three that are
-// never dropped — are still wider than the list, MODEL is cut to what is
+// id (tuilayout.FitTo). When MODEL, CTX, STATUS and RUNNING — the four that
+// are never dropped — are still wider than the list, MODEL is cut to what is
 // left, and the ids longer than that lose their middle (middleCut); the
 // detail block shows the selected one whole. One long id must not push
 // STATUS and RUNNING off every row.

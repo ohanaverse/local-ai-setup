@@ -82,11 +82,17 @@ type modelForm struct {
 	// malformed is true for an edit of a row whose fetch or draft the loader
 	// read as absent, or which has a cost.time_prices row the validator
 	// refuses (config.Model.Malformed): the registry writer refuses to write
-	// such a row back, and no field of the form can repair it.
+	// such a row back, and no field of the form can repair it (a malformed
+	// context_window is the exception: the Context field does, and
+	// windowMalformed says so).
 	malformed bool
 	// native is true for an edit of a native model: its window is its
 	// agent's own, so the Context field is shown and not editable.
 	native bool
+	// windowMalformed is true for an edit of a row whose context_window the
+	// loader read as malformed: the Context field repairs it (a number sets
+	// it, 0 removes it), so a refusal about it is no reason to open the file.
+	windowMalformed bool
 	// nativeProviders are the providers whose models are native; an add
 	// decides native from the provider chosen at the moment.
 	nativeProviders map[string]bool
@@ -241,6 +247,7 @@ func (m *model) openModelForm(row *modeladmin.Row) {
 				values[mfContext] = strconv.Itoa(int(mdl.ContextWindow))
 			}
 			f.native = mdl.Native
+			f.windowMalformed = mdl.ContextWindow < 0
 		}
 	}
 	for field := range f.text {
@@ -487,6 +494,26 @@ func saveErrorText(err error, malformed bool) string {
 	return text
 }
 
+// refusalText words a refused save and names the field the cursor should go
+// to (-1: none). A field's own refusal (modeladmin.FieldError) puts the
+// cursor on that field. Two refusals about the window are reworded for the
+// form, because the command's text sends the user the wrong way: a
+// claude-subscription model's missing window names a flag, and a row whose
+// context_window is malformed names the file, though the Context field
+// repairs it.
+func (f *modelForm) refusalText(err error) (text string, field int) {
+	var fe *modeladmin.FieldError
+	switch {
+	case f.windowMalformed && errors.Is(err, config.ErrRegistryInvalid) && strings.Contains(err.Error(), "context_window"):
+		return err.Error() + " (set Context, or enter 0 to remove it)", mfContext
+	case errors.As(err, &fe) && fe.Field == modeladmin.FieldContextWindow && fe.Msg == modeladmin.SubscriptionWindowRefusal:
+		return "a claude-subscription model needs a context window (Claude Code's window for it)", mfContext
+	case errors.As(err, &fe):
+		return saveErrorText(err, f.malformed), slices.Index(modelFormFields[:], fe.Field)
+	}
+	return saveErrorText(err, f.malformed), -1
+}
+
 // applyModelSaved takes a save's outcome. A refusal stays on the form, with
 // the cursor on the field at fault when the refusal names one
 // (modeladmin.FieldError); any other refusal — an id the registry holds
@@ -507,13 +534,11 @@ func (m *model) applyModelSaved(msg modelSavedMsg) tea.Cmd {
 	f.saving = false
 	if msg.err != nil {
 		m.refuseHeldQuit()
-		f.err = saveErrorText(msg.err, f.malformed)
-		var fe *modeladmin.FieldError
-		if errors.As(msg.err, &fe) {
-			if i := slices.Index(modelFormFields[:], fe.Field); i >= 0 && f.editable(i) {
-				f.cursor = i
-				m.focusModelField()
-			}
+		var field int
+		f.err, field = f.refusalText(msg.err)
+		if field >= 0 && f.editable(field) {
+			f.cursor = field
+			m.focusModelField()
 		}
 		return nil
 	}
@@ -729,6 +754,10 @@ func (m *model) modelFormView() string {
 			value = "< " + shown + " >"
 		case field == f.cursor:
 			value = f.text[field].View()
+		case field == mfContext && value == "":
+			// The list says 262k* for a model that states none; the field
+			// says what empty means, as the choice fields do.
+			value = "(default " + windows.Short(windows.DefaultFloor) + ")"
 		default:
 			value = endCut(value, m.modelFieldRoom(field))
 		}
