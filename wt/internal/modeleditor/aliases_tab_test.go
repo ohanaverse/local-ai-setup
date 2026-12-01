@@ -172,16 +172,24 @@ func selectAlias(t *testing.T, m *model, id string) *model {
 }
 
 // TestAliasesTabListsTheAliasesWithTheirColumns pins the table: ALIAS,
-// TARGETS, CONTEXT, ROUTED and SESSIONS, with routed yes/no and the sessions
+// CONTEXT, TARGETS, ROUTED and SESSIONS, with routed yes/no and the sessions
 // count, "?" for routes not read and "-" for no server.
 func TestAliasesTabListsTheAliasesWithTheirColumns(t *testing.T) {
 	tm := newTabMachine(t, aliasTabRegistry)
 	m := aliasEditor(t, tm, defaultAliasMachine(), 100, 24)
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"[Aliases]", "ALIAS", "TARGETS", "CONTEXT", "ROUTED", "SESSIONS", "alias/main", "1:openrouter/big", "alias/pair", "1:openrouter/big,2:openrouter/small", "262144", "131072"} {
+	for _, want := range []string{"[Aliases]", "ALIAS", "TARGETS", "CONTEXT", "ROUTED", "SESSIONS", "alias/main", "1:openrouter/big", "alias/pair", "1:openrouter/big,2:openrouter/small", "262k", "131k"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the table lacks %q:\n%s", want, view)
 		}
+	}
+	// CONTEXT is the second column, ahead of the long TARGETS text, and no
+	// cell is the digit string.
+	if h := strings.Index(view, "ALIAS"); !(h >= 0 && strings.Index(view, "CONTEXT") > h && strings.Index(view, "CONTEXT") < strings.Index(view, "TARGETS")) {
+		t.Errorf("CONTEXT should come between ALIAS and TARGETS:\n%s", view)
+	}
+	if strings.Contains(view, "262144") || strings.Contains(view, "131072") {
+		t.Errorf("a table cell is abbreviated, never the digits:\n%s", view)
 	}
 	line := func(id string) string {
 		for _, l := range strings.Split(view, "\n") {
@@ -643,7 +651,7 @@ func TestAliasesTabRefusesToEditARedirect(t *testing.T) {
 
 // TestAliasesTabMarksADefaultWindow pins the CONTEXT column's provenance
 // marker, the same as `alias list`: a window resting on the default (a target
-// stating none) reads `262144*`, while a derived or an overridden one has no
+// stating none) reads `262k*`, while a derived or an overridden one has no
 // marker. The tab goes through Update (its first read) before View, so the
 // cells are the ones the real screen builds; a column that printed a guess as
 // a stated window would mislead the operator who is about to set one.
@@ -668,13 +676,13 @@ context_window = 500000
 		}
 		return ""
 	}
-	if l := row("alias/guess"); !strings.Contains(l, "262144*") {
+	if l := row("alias/guess"); !strings.Contains(l, "262k*") {
 		t.Errorf("a default window is not marked:\n%s", view)
 	}
-	if l := row("alias/own"); !strings.Contains(l, "500000") || strings.Contains(l, "500000*") {
-		t.Errorf("an override must read plain 500000: %q", l)
+	if l := row("alias/own"); !strings.Contains(l, "500k") || strings.Contains(l, "500k*") {
+		t.Errorf("an override must read plain 500k: %q", l)
 	}
-	if l := row("alias/pair"); !strings.Contains(l, "131072") || strings.Contains(l, "131072*") {
+	if l := row("alias/pair"); !strings.Contains(l, "131k") || strings.Contains(l, "131k*") {
 		t.Errorf("a derived window must read plain: %q", l)
 	}
 }
