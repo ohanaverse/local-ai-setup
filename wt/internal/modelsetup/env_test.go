@@ -317,3 +317,28 @@ func TestRealWithLockExcludes(t *testing.T) {
 		t.Errorf("the lock file is gone: %v", err)
 	}
 }
+
+// TestParseLaunchdArguments feeds the real launchctl print parser a captured
+// fragment, so the loaded argv and the pid are read without launchctl. It
+// matters because the restart decision compares this argv with the plist's: a
+// block that parses wrong would reload a healthy server, and one that is
+// absent must read as unknown (nil), never as a difference.
+func TestParseLaunchdArguments(t *testing.T) {
+	job := parseLaunchdPrint(launchctlPrint)
+	want := []string{"/usr/local/bin/wt-model", "serve", "--listen", "127.0.0.1:8787", "--token-file", "/h/.config/wt-model/server.token"}
+	if strings.Join(job.Arguments, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("Arguments = %q, want %q", job.Arguments, want)
+	}
+	if !job.Loaded || !job.Running || job.PID != 4242 {
+		t.Errorf("job = %+v, want loaded and running with pid 4242", job)
+	}
+
+	for name, out := range map[string]string{
+		"no block":     "local.wt-model.serve = {\n\tstate = waiting\n}\n",
+		"unterminated": "x = {\n\targuments = {\n\t\t/bin/wt-model\n\t\tserve\n",
+	} {
+		if got := parseLaunchdPrint(out); got.Arguments != nil || !got.Loaded {
+			t.Errorf("%s: job = %+v, want loaded with nil Arguments", name, got)
+		}
+	}
+}
