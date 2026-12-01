@@ -553,7 +553,7 @@ func TestModelsTabFitsTheTerminal(t *testing.T) {
 			return keys(t, filled(mfFamily, "QW")(t, m), "right")
 		}, want: []string{"> Family: qwen3.8"}},
 		{name: "price refused", registry: tabRegistry, bare: true, set: func(t *testing.T, m *model) *model {
-			return keys(t, typeText(t, filled(mfFamily, "qwen3.8")(t, m), ""), "down", "down", "down", "c", "h", "e", "a", "p", "ctrl+s")
+			return keys(t, typeText(t, filled(mfFamily, "qwen3.8")(t, m), ""), "down", "down", "down", "down", "c", "h", "e", "a", "p", "ctrl+s")
 		}, want: []string{`input-price must be a number, got "cheap"`, "> Input $/M: cheap"}},
 		{name: "add form on its last field", registry: tabRegistry, bare: true, set: filled(mfSubPeriod, ""),
 			want: []string{"> Subscription period: < (none) >"}},

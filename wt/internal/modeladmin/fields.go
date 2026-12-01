@@ -183,6 +183,23 @@ func checkServeArgs(providerID string, args []string) error {
 	return nil
 }
 
+// ParseContextWindow reads a form's Context text. Empty is not given; 0 is
+// given and clears the window; a whole number of tokens from 1 to
+// math.MaxInt32 (the registry's own limit) is the window. Anything else — a
+// suffix (262k), a separator (262,144), a fraction, a negative, a number too
+// large — is a FieldError on FieldContextWindow.
+func ParseContextWindow(text string) (tokens int, given bool, err error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, false, nil
+	}
+	n, perr := strconv.ParseUint(text, 10, 31)
+	if perr != nil {
+		return 0, false, fieldErr(FieldContextWindow, "context window must be a whole number of tokens from 1; 0 clears it")
+	}
+	return int(n), true, nil
+}
+
 // ParsePrice reads a price a user typed: empty is "no price" (given false);
 // otherwise a finite number that is not negative. An error names the field
 // as the flag is spelled.

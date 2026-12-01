@@ -20,6 +20,7 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modeladmin"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/themes"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/tuilayout"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/windows"
 )
 
 // The model form's fields, top to bottom.
@@ -29,6 +30,7 @@ const (
 	mfFamily
 	mfTags
 	mfLocation
+	mfContext
 	mfInput
 	mfCache
 	mfOutput
@@ -41,9 +43,9 @@ const (
 // modeladmin.FieldError uses for them, so a refused save puts the cursor on
 // the field at fault.
 var (
-	modelFormLabels = [mfCount]string{"Provider", "Model name", "Family", "Tags", "Location", "Input $/M", "Cache $/M", "Output $/M", "Subscription $", "Subscription period"}
+	modelFormLabels = [mfCount]string{"Provider", "Model name", "Family", "Tags", "Location", "Context", "Input $/M", "Cache $/M", "Output $/M", "Subscription $", "Subscription period"}
 	modelFormFields = [mfCount]string{
-		modeladmin.FieldProvider, modeladmin.FieldName, modeladmin.FieldFamily, modeladmin.FieldTags, modeladmin.FieldLocation,
+		modeladmin.FieldProvider, modeladmin.FieldName, modeladmin.FieldFamily, modeladmin.FieldTags, modeladmin.FieldLocation, modeladmin.FieldContextWindow,
 		modeladmin.FieldInputPrice, modeladmin.FieldCachePrice, modeladmin.FieldOutputPrice, modeladmin.FieldSubscriptionPrice, modeladmin.FieldSubscriptionPeriod,
 	}
 	locationChoices = []string{"", "local", "cloud"}
@@ -82,9 +84,12 @@ type modelForm struct {
 	// refuses (config.Model.Malformed): the registry writer refuses to write
 	// such a row back, and no field of the form can repair it.
 	malformed bool
-	cursor    int
-	err       string
-	saving    bool
+	// native is true for an edit of a native model: its window is its
+	// agent's own, so the Context field is shown and not editable.
+	native bool
+	cursor int
+	err    string
+	saving bool
 }
 
 // modelSavedMsg reports a save of the form.
@@ -120,6 +125,9 @@ func (f *modelForm) value(field int) string {
 // the model name are fixed once a model exists (or was found on disk): usage
 // history and profiles key on the id they make.
 func (f *modelForm) editable(field int) bool {
+	if field == mfContext && f.native {
+		return false
+	}
 	return f.mode == modelFormAdd || (field != mfProvider && field != mfName)
 }
 
@@ -128,8 +136,9 @@ func (f *modelForm) editable(field int) bool {
 // among them), without mlx_lm_server — its model is a target+draft pairing,
 // which takes two artifacts: `wt-model model add mlx_lm_server <target> --draft
 // <draft>` adds one, and the form has no field for a draft — and without
-// claude-subscription: its model needs a context window and the form has no
-// field for one, so `wt-model model add ... --context-window N` adds it.
+// claude-subscription: its model needs a context window, and an empty Context
+// field means none (the default applies), so `wt-model model add ...
+// --context-window N` adds it.
 func formProviders(cfg *config.Config) []string {
 	ids := []string{}
 	for _, p := range cfg.Providers {
@@ -210,12 +219,22 @@ func (m *model) openModelForm(row *modeladmin.Row) {
 			f.choice[mfSubPeriod] = max(0, slices.Index(periodChoices, mdl.Cost.SubscriptionPeriod))
 			values[mfInput], values[mfCache], values[mfOutput] = priceText(mdl.Cost.InputPricePerMillion), priceText(mdl.Cost.CachePricePerMillion), priceText(mdl.Cost.OutputPricePerMillion)
 			values[mfSubPrice] = priceText(mdl.Cost.SubscriptionPrice)
+			// The model's own window, not the effective one: an empty field
+			// is "none stated" and the list shows the default.
+			if mdl.ContextWindow > 0 {
+				values[mfContext] = strconv.Itoa(int(mdl.ContextWindow))
+			}
+			f.native = mdl.Native
 		}
 	}
 	for field := range f.text {
 		// The value goes in before the suggestions: bubbles v1.0.0 panics on
 		// the accept key when SetValue follows a matched suggestion.
-		f.text[field] = editorkit.NewTextInput(values[field], "")
+		placeholder := ""
+		if field == mfContext {
+			placeholder = "tokens (default " + windows.Short(windows.DefaultFloor) + ")"
+		}
+		f.text[field] = editorkit.NewTextInput(values[field], placeholder)
 		// No "> " prompt: the label is beside it, and editorkit.RenderFormFields marks
 		// the focused row.
 		f.text[field].Prompt = ""
@@ -376,8 +395,23 @@ func (m *model) saveModelFormCmd() tea.Cmd {
 		}
 		return &v
 	}
+	var window *int
+	if f.native {
+		// Its agent's own window: nothing is sent.
+	} else if v := given(mfContext); v != nil {
+		tokens, ok, err := modeladmin.ParseContextWindow(*v)
+		if err != nil {
+			return func() tea.Msg { return modelSavedMsg{err: err} }
+		}
+		// An edit that empties a field that had a value removes the window,
+		// as 0 does.
+		if ok || f.mode == modelFormEdit {
+			window = &tokens
+		}
+	}
 	fields := modeladmin.Fields{
-		Family: given(mfFamily), Tags: given(mfTags), Location: given(mfLocation),
+		ContextWindow: window,
+		Family:        given(mfFamily), Tags: given(mfTags), Location: given(mfLocation),
 		InputPrice: given(mfInput), CachePrice: given(mfCache), OutputPrice: given(mfOutput),
 		SubscriptionPrice: given(mfSubPrice), SubscriptionPeriod: given(mfSubPeriod),
 	}
@@ -667,6 +701,8 @@ func (m *model) modelFormView() string {
 	for field := first; field < first+count; field++ {
 		value := f.value(field)
 		switch {
+		case field == mfContext && f.native:
+			value = "(its agent's own)"
 		case !f.editable(field):
 			value = middleCut(value, m.modelFieldRoom(field))
 		case isChoice(field):
