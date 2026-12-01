@@ -447,6 +447,56 @@ func TestReadTokenFileReportsSymlinkDirDanglingAndOwner(t *testing.T) {
 	})
 }
 
+// TestReadTokenFileProblemLinesAreOneCleanLineWithoutAToken pins the exact
+// text of the directory and dangling-link problems and the owner a symlinked
+// file reports. It matters because status and the plan print Problem as one
+// line, a directory error has no OS error behind it (tokenProblem must not
+// depend on one), a path or link target can carry control characters, and
+// rotate refuses a symlink before it looks at the owner, so NotOwned only
+// has to be right for a path that is not a link.
+func TestReadTokenFileProblemLinesAreOneCleanLineWithoutAToken(t *testing.T) {
+	const secret = "tok-for-the-test-xxxxxxxxxxxxxxxxxxxxxxxxx"
+	oneLine := func(t *testing.T, got string) {
+		t.Helper()
+		if strings.ContainsAny(got, "\n\r\t\x1b") || strings.Contains(got, secret) {
+			t.Errorf("problem %q is not one clean line without the token", got)
+		}
+	}
+	t.Run("directory", func(t *testing.T) {
+		f := newFakeEnv(t)
+		f.putFile(svcToken, secret+"\n", 0o600)
+		f.dirs[svcToken] = true
+		ts := readTokenFile(f.Env(), svcToken)
+		want := "token file " + svcToken + ": is a directory; run wt-model setup"
+		if ts.Problem != want || ts.Kind != tokenfile.KindRead || !ts.HasKind {
+			t.Errorf("state = %+v, want problem %q with KindRead", ts, want)
+		}
+		oneLine(t, ts.Problem)
+	})
+	t.Run("dangling link with a control character in its target", func(t *testing.T) {
+		f := newFakeEnv(t)
+		f.dangling[svcToken] = true
+		f.links[svcToken] = "/Users/user_name/dot\nfiles/server.token"
+		ts := readTokenFile(f.Env(), svcToken)
+		want := "token file " + svcToken + " is a symlink to /Users/user_name/dot files/server.token, which does not exist; run wt-model setup"
+		if ts.Problem != want {
+			t.Errorf("Problem = %q, want %q", ts.Problem, want)
+		}
+		oneLine(t, ts.Problem)
+	})
+	t.Run("owner is the followed file's", func(t *testing.T) {
+		const target = "/Users/user_name/dotfiles/server.token"
+		f := newFakeEnv(t)
+		f.putFile(target, secret+"\n", 0o600)
+		f.links[svcToken] = target
+		f.owners[target] = 502
+		ts := readTokenFile(f.Env(), svcToken)
+		if !ts.Symlink || !ts.NotOwned {
+			t.Errorf("state = %+v, want a symlink whose followed target is not owned", ts)
+		}
+	})
+}
+
 // TestReadTokenFileFingerprintsAGoodFileAndNeverStoresTheToken pins that a
 // readable token file gets its fingerprint and short flag and nothing else of
 // the value. It matters because status compares copies by fingerprint, and

@@ -106,7 +106,10 @@ type TokenFileState struct {
 	// (Exists is still true: the link itself is there).
 	Dangling bool
 	// NotOwned is whether the file's owner is not this host's user; an
-	// unknown owner counts as owned.
+	// unknown owner counts as owned. It is judged on the followed (Stat)
+	// info, so for a symlink it is the target's owner, not the link's:
+	// rotate refuses a symlink before it looks at the owner, and for any
+	// other path the followed and the link's own owner are the same.
 	NotOwned bool
 	// Fingerprint (tokenfile.Fingerprint) and Short are filled when the file
 	// was read and holds a token. A loose file is never read, so it has
