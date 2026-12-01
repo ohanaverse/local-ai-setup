@@ -119,6 +119,49 @@ func TestTokenStatusWithoutARecordNeverClaimsStartedBeforeTheFileChanged(t *test
 	}
 }
 
+// TestTokenStatusWithoutARecordFollowsTheGatewayTLSSetting pins that with no
+// runtime record the ping goes to the plist's --listen over https with the
+// home's certificate when [gateway] says serve speaks TLS, stays plain http
+// when it does not, and is not made at all (no silent http://) when the
+// settings cannot be used: it matters because the spec says this case honours
+// [gateway], and a TLS server pinged in the clear would read as not reachable.
+func TestTokenStatusWithoutARecordFollowsTheGatewayTLSSetting(t *testing.T) {
+	noRecord := func(tls modelmode.LocalTLS) *fakeEnv {
+		f := svcManaged(t, svcToken)
+		f.putFile(svcToken, statusToken+"\n", 0o600)
+		f.localTLS = &tls
+		return f
+	}
+	t.Run("on", func(t *testing.T) {
+		f := noRecord(modelmode.LocalTLS{Cert: "/scratch/cert.pem", On: true, DialName: "localhost"})
+		s := ObserveTokenStatus(context.Background(), f.Env(), TokenStatusWant{})
+		if s.Holds != HoldsYes || len(f.pingEps) != 1 {
+			t.Fatalf("Holds = %v after %d pings", s.Holds, len(f.pingEps))
+		}
+		ep := f.pingEps[0]
+		if ep.Origin() != "https://"+svcListen || ep.CAFile != "/scratch/cert.pem" || ep.ServerName != "localhost" || ep.VerifyAt.IsZero() {
+			t.Errorf("endpoint = %q ca %q name %q verify-at zero %v", ep.Origin(), ep.CAFile, ep.ServerName, ep.VerifyAt.IsZero())
+		}
+	})
+	t.Run("off", func(t *testing.T) {
+		f := noRecord(modelmode.LocalTLS{})
+		ObserveTokenStatus(context.Background(), f.Env(), TokenStatusWant{})
+		if len(f.pingEps) != 1 || f.pingEps[0].Origin() != "http://"+svcListen || f.pingEps[0].CAFile != "" {
+			t.Errorf("want one plain http ping; calls %q", f.calls)
+		}
+	})
+	t.Run("unusable", func(t *testing.T) {
+		f := noRecord(modelmode.LocalTLS{Err: "[gateway] tls_cert: no such file"})
+		s := ObserveTokenStatus(context.Background(), f.Env(), TokenStatusWant{})
+		if f.called("Net.Ping") {
+			t.Errorf("a ping was made; calls %q", f.calls)
+		}
+		if s.Holds != HoldsUnreachable || s.HoldsReason != "wt-model's TLS settings cannot be used ([gateway] tls_cert: no such file)" {
+			t.Errorf("Holds = %v %q", s.Holds, s.HoldsReason)
+		}
+	})
+}
+
 // TestTokenStatusReadsNoSessionsAndWritesNothing pins the read-only promise:
 // no session endpoint is asked and no file, launchd job or process changes: it
 // matters because status is what a person runs to look, never to act.

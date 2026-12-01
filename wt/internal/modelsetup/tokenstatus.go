@@ -8,6 +8,7 @@ import (
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelping"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/servestate"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/tokenfile"
 )
 
@@ -131,7 +132,7 @@ func readStatusToken(env Env, f TokenFileState) (tok, reason string) {
 
 // askServer pings the server with tok and classifies the answer: the
 // record's endpoint (TLS fields included) when one was read, else the plist's
-// --listen over plain http.
+// --listen with the home's [gateway] TLS setting (noRecordEndpoint).
 func askServer(ctx context.Context, env Env, st ServiceState, tok string, scrub func(string) string) (HoldsState, string) {
 	var ep modelping.Endpoint
 	switch {
@@ -141,7 +142,10 @@ func askServer(ctx context.Context, env Env, st ServiceState, tok string, scrub 
 			return HoldsUnreachable, scrub(err.Error())
 		}
 	case st.Agent.Listen != "":
-		ep = serviceEndpoint(st.Agent.Listen, tok)
+		var reason string
+		if ep, reason = noRecordEndpoint(env, st.Agent.Listen, tok); reason != "" {
+			return HoldsUnreachable, scrub(reason)
+		}
 	default:
 		return HoldsUnreachable, "no runtime record and no listen address in the plist"
 	}
@@ -159,6 +163,26 @@ func askServer(ctx context.Context, env Env, st ServiceState, tok string, scrub 
 		msg = err.Error()
 	}
 	return HoldsUnreachable, scrub(msg)
+}
+
+// noRecordEndpoint is the endpoint of the plist's listen when no runtime
+// record can give one: serviceEndpoint's plain http, made https with the
+// home's certificate when [gateway] says serve speaks TLS (the reading the
+// Mode tab's local url follows), so a TLS server with no record is not
+// pinged in the clear. [gateway] settings that cannot be used give a reason
+// and no endpoint, never a silent http://. The certificate is checked at the
+// current time, as nothing records when the server started.
+func noRecordEndpoint(env Env, listen, tok string) (modelping.Endpoint, string) {
+	ep := serviceEndpoint(listen, tok)
+	tls := env.Config.LocalTLS()
+	if tls.Err != "" {
+		return modelping.Endpoint{}, "wt-model's TLS settings cannot be used (" + tls.Err + ")"
+	}
+	if tls.On {
+		ep.URL, ep.CAFile, ep.ServerName = servestate.DialURLTLS(listen), tls.Cert, tls.DialName
+		ep.VerifyAt = env.Host.Now()
+	}
+	return ep, ""
 }
 
 // copyState compares the client copy at path with tok in memory. A copy that

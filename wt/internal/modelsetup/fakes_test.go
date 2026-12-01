@@ -116,8 +116,9 @@ type fakeEnv struct {
 	// Net.
 	ping        modelapi.Ping
 	pingErr     error
-	pingErrs    []error  // consumed one per Ping before ping/pingErr apply
-	pingTokens  []string // the token of each Ping, in order
+	pingErrs    []error              // consumed one per Ping before ping/pingErr apply
+	pingTokens  []string             // the token of each Ping, in order
+	pingEps     []modelping.Endpoint // each Ping's endpoint, token included: a test reads fields, never prints it
 	getStatus   int
 	getBody     []byte
 	getErr      error
@@ -632,6 +633,7 @@ type fakeNet struct{ f *fakeEnv }
 func (x fakeNet) Ping(_ context.Context, ep modelping.Endpoint) (modelapi.Ping, modelping.Kind, string, error) {
 	x.f.rec("Net.Ping %s", ep.Origin())
 	x.f.pingTokens = append(x.f.pingTokens, ep.Token)
+	x.f.pingEps = append(x.f.pingEps, ep)
 	var err error
 	if len(x.f.pingErrs) > 0 {
 		err = x.f.pingErrs[0]
