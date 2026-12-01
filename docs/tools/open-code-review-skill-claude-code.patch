@@ -1,0 +1,53 @@
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -38,10 +38,12 @@
+ 
+ **Otherwise run `ocr review` directly.** Do not probe with `command -v ocr` or `ocr --version` first; that adds an unnecessary tool call on the normal path.
+ 
++**Run every `ocr` command with `ANTHROPIC_CUSTOM_HEADERS` unset** — write `env -u ANTHROPIC_CUSTOM_HEADERS ocr review ...` (the same prefix for `ocr llm test`). Inside a Claude Code session that variable can carry a gateway token header (`X-Wt-Model-Token`) which `ocr` forwards beside its own `Authorization`; a wt-model gateway rejects that pair with a misleading `401 missing or wrong bearer token`. `scripts/review_pr.py` already strips it for its `ocr` child, so PR mode needs no prefix. The table and the first example below carry the prefix; add it to any other `ocr` command you run.
++
+ For a workspace review, omit revision flags and `--analysis`. **Pass business context via `--background`** when available:
+ 
+ ```bash
+-ocr review --audience agent --background "business context here"
++env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent --background "business context here"
+ ```
+ 
+ **Argument handling:**
+@@ -60,11 +62,11 @@
+ 
+ | User says | Command to run |
+ |-----------|---------------|
+-| "review my changes" / "review the working copy" | `ocr review --audience agent -b "context"` |
+-| "review feature branch" | `ocr review --audience agent -b "context" --from <base> --to <branch> --analysis --format json` |
+-| "review the current branch against main" | `ocr review --audience agent -b "context" --from main --analysis --format json` |
+-| "review commit abc123" | `ocr review --audience agent -b "context" --commit abc123 --analysis --format json` |
+-| "what would be reviewed?" (dry-run) | `ocr review --preview` |
++| "review my changes" / "review the working copy" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context"` |
++| "review feature branch" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context" --from <base> --to <branch> --analysis --format json` |
++| "review the current branch against main" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context" --from main --analysis --format json` |
++| "review commit abc123" | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --audience agent -b "context" --commit abc123 --analysis --format json` |
++| "what would be reviewed?" (dry-run) | `env -u ANTHROPIC_CUSTOM_HEADERS ocr review --preview` |
+ 
+ **Behavior and impact analysis:**
+ 
+@@ -182,6 +184,7 @@
+ ## Gotchas
+ 
+ - **LLM must be configured first** — `ocr review` will fail loudly if no LLM is reachable. See the Troubleshooting section below if this happens.
++- **A 401 from a gateway provider inside Claude Code** — `ocr llm test` passes in a plain terminal but fails here with `401 … missing or wrong bearer token`: the session's `ANTHROPIC_CUSTOM_HEADERS` is being forwarded as a second credential. Rerun with `env -u ANTHROPIC_CUSTOM_HEADERS`.
+ - **Working directory matters** — `ocr review` operates on the Git repo at the current directory. Use `--repo /path/to/repo` to run from elsewhere.
+ - **Untracked files are reviewed in workspace mode** — running bare `ocr review` includes staged, unstaged, *and* untracked changes. Stage selectively if you want narrower scope.
+ - **Large diffs may hit token limits** — `MAX_TOKENS` sets the prompt budget (`200000` in the review template; `ocr scan` uses `58888`); conversation context is compressed to stay within this prompt budget. Model output is capped separately by `MAX_COMPLETION_TOKENS` (`16384`). A file whose diff alone exceeds ~80% of `MAX_TOKENS` is skipped before the LLM is called.
+--- a/scripts/review_pr.py
++++ b/scripts/review_pr.py
+@@ -153,6 +153,9 @@
+             "--audience", "agent", "--analysis", "--format", "json", "--output", str(folder / "review.json")]
+     if background:
+         args.extend(["--background", background])
++    # A Claude Code session exports ANTHROPIC_CUSTOM_HEADERS (e.g. X-Wt-Model-Token); ocr's Anthropic SDK
++    # forwards it beside its own Authorization, and a wt-model gateway answers that pair with a 401.
++    env = {key: value for key, value in env.items() if key != "ANTHROPIC_CUSTOM_HEADERS"}
+     with subprocess.Popen(args, cwd=folder, env=env, stdout=sys.stderr,
+                           start_new_session=os.name == "posix") as child:
+         try:
