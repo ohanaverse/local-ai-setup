@@ -289,7 +289,7 @@ func TestHeartbeatUnauthorizedNotesTokenAndKeepsRunning(t *testing.T) {
 	default:
 	}
 	ns := n.all()
-	if len(ns) != 1 || !strings.Contains(ns[0], "token_file under [model-server]") || !strings.Contains(ns[0], "rotated") || !strings.Contains(ns[0], "client session") {
+	if len(ns) != 1 || !strings.Contains(ns[0], "token_file under [model-server]") || !strings.Contains(ns[0], "rotated") || !strings.Contains(ns[0], "client session") || !strings.Contains(ns[0], "wt token import") {
 		t.Errorf("notes = %q", ns)
 	}
 	// The note's cost claim must stay truthful: a stopped loop cannot renew
