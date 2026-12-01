@@ -64,19 +64,21 @@ func tokenImportCmd(a *app) *cobra.Command {
 			"or a server that does not answer is a refusal that leaves the existing\n" +
 			"token file untouched; --no-check saves a token whose server cannot answer\n" +
 			"and says it is unverified. A terminal on stdin is refused (a typed token\n" +
-			"would echo): redirect a file or pass --from-file.\n\n" +
+			"would echo), including --from-file -: redirect a file or pass a real PATH.\n\n" +
 			"Flags:\n" +
 			"  --url URL         The model server's url; defaults to the stored one\n" +
 			"  --from-file PATH  Read the token from PATH (\"-\" is stdin)\n" +
 			"  --no-check        Save the token even when the server does not answer\n" +
 			"  --handshake       Print the ready line before reading, for wt-model token copy-to\n\n" +
-			"This machine's mode local is refused: there the token file is the server's\n" +
-			"own, so run `wt-model token rotate` on this machine instead.\n\n" +
+			"A stored local mode is refused even when the environment overrides it: there\n" +
+			"the token file is the server's own, so run `wt-model token rotate` instead.\n\n" +
 			"Exit codes:\n" +
 			"  0  imported\n" +
-			"  1  refused or failed; nothing was changed",
+			"  1  refused before anything was written (nothing changed), or failed during\n" +
+			"     the write; the token file may already hold the new token while\n" +
+			"     [model-server] is unchanged — run the import again",
 		Example: "  wt token import < FILE\n  wt token import --from-file FILE --url http://HOST:8787",
-		Args:    cobra.NoArgs,
+		Args:    tokenImportArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runTokenImport(cmd, o)
 		},
@@ -88,11 +90,34 @@ func tokenImportCmd(a *app) *cobra.Command {
 	return cmd
 }
 
+// tokenImportArgs refuses a positional without quoting it. cobra.NoArgs would
+// echo args[0], printing a token passed as `wt token import "$WT_MODEL_TOKEN"`.
+func tokenImportArgs(_ *cobra.Command, args []string) error {
+	if len(args) != 0 {
+		return errors.New("wt token import takes no positional arguments; pipe the token (wt token import < FILE) or pass --from-file FILE; nothing was changed")
+	}
+	return nil
+}
+
 // runTokenImport is `wt token import`. Each step returns before the next on
 // failure, so a refusal writes nothing: the token value goes only into the
 // plan that writes it, and the output names the fingerprint, never the token.
 func runTokenImport(cmd *cobra.Command, o importOpts) error {
 	stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+
+	// Read the stored table before announcing readiness. An inline token makes
+	// every non-native session refuse before token_file is read, so copy-to must
+	// not send a replacement that cannot take effect. Its value is never shown.
+	env := modelmode.DefaultEnv()
+	file := env.Config.Read()
+	stored := config.ModelServerState{}
+	if file.Table != nil {
+		stored = *file.Table
+	}
+	if stored.Token != "" {
+		return exitcode.New(1, errors.New(
+			"config.toml's [model-server] holds an inline token, which every non-native session refuses before it reads token_file, so the import would not take effect — remove the token key by hand (its value is not shown here or deleted), then run the import again; nothing was changed"), false)
+	}
 
 	// 1. --handshake: the ready line first, so copy-to knows an importer is
 	// there before it writes the token to this stdin.
@@ -100,12 +125,12 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 		fmt.Fprintln(stdout, modelmode.ImportHandshakeLine)
 	}
 
-	// 2. Input: one framed line. A terminal with no --from-file is refused
-	// before anything is read (a typed token would echo).
+	// 2. Input: one framed line. A terminal on stdin is refused before anything
+	// is read, whether no --from-file or its explicit "-" alias selected stdin.
 	var in io.Reader
 	switch {
 	case o.fromFile == "-" || o.fromFile == "":
-		if o.fromFile == "" && stdinTTY() {
+		if stdinTTY() {
 			return exitcode.New(1, errors.New(
 				"stdin is a terminal, where a typed token would echo — redirect a file into it (wt token import < FILE) or pass --from-file FILE; nothing was changed"), false)
 		}
@@ -125,18 +150,18 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 		return exitcode.New(1, fmt.Errorf("the token input was refused: %s; nothing was changed", importRule(err)), false)
 	}
 
-	// 3. This machine's mode and url. A local machine holds the server's own
-	// token file, so importing over it would break the server; a stored native
-	// or an unset mode is turned remote, as the Mode tab's remote plan does.
-	env := modelmode.DefaultEnv()
-	file := env.Config.Read()
-	stored := config.ModelServerState{}
-	if file.Table != nil {
-		stored = *file.Table
-	}
-	if modelmode.ResolveMode(stored.Mode, stored.URL, stored.TokenFile, os.Getenv).Mode == modelmode.ModeLocal {
+	// 3. This machine's stored mode, not its environment-resolved mode: an
+	// override must not bypass the server machine's refusal. WT_MODEL_MODE=local
+	// is the one environment mode that refuses too, as the spec states.
+	storedMode, _ := modelmode.ParseMode(stored.Mode)
+	envMode, _ := modelmode.ParseMode(os.Getenv("WT_MODEL_MODE"))
+	if storedMode == modelmode.ModeLocal {
 		return exitcode.New(1, errors.New(
-			"this machine's mode is local, where the token file is the server's own; importing over it would break the server — run wt-model token rotate on this machine instead; nothing was changed"), false)
+			"this machine's stored mode is local, where the token file is the server's own; importing over it would break the server — run wt-model token rotate on this machine instead; nothing was changed"), false)
+	}
+	if envMode == modelmode.ModeLocal {
+		return exitcode.New(1, errors.New(
+			"WT_MODEL_MODE=local selects the machine's own server token file; importing over it would break the server — run wt-model token rotate on this machine instead; nothing was changed"), false)
 	}
 	url := strings.TrimSpace(o.url)
 	if url == "" {
@@ -146,27 +171,37 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 		return exitcode.New(1, errors.New("no model server url is stored here; pass --url URL; nothing was changed"), false)
 	}
 
-	// 4. Check the pasted token against the server. --no-check still observes
-	// (for the token file and host state) but zeroes the check, so a stored
-	// token the server no longer accepts cannot refuse the plan.
-	var st modelmode.State
-	if o.noCheck {
-		st = modelmode.Observe(cmd.Context(), env, modelmode.ObserveOptions{})
-		st.Server = modelmode.ServerState{}
-	} else {
-		st = modelmode.Observe(cmd.Context(), env, modelmode.ObserveOptions{CheckURL: url, CheckToken: tok})
+	// 4. Always offer the pasted token to the server. --no-check relaxes only a
+	// check that could not verify it; a reachable 401 or another API still
+	// refuses, so a bad replacement cannot destroy a working token.
+	st := modelmode.Observe(cmd.Context(), env, modelmode.ObserveOptions{CheckURL: url, CheckToken: tok})
+	addr := modelping.Addr(url)
+	saveUnchecked := false
+	if !st.Server.Checked {
+		if !o.noCheck {
+			msg := st.Server.Message
+			if msg == "" {
+				msg = "not checked"
+			}
+			return exitcode.New(1, fmt.Errorf(
+				"the server at %s was not checked (%s); nothing was changed — fix what stopped the check, or pass --no-check to save the token unverified",
+				addr, msg), false)
+		}
+		saveUnchecked = true
 	}
 	if st.Server.Checked && !st.Server.OK {
-		addr := modelping.Addr(url)
 		switch st.Server.Kind {
 		case modelmode.KindUnauthorized:
 			return exitcode.New(1, fmt.Errorf(
 				"the server at %s refused this token (fingerprint %s); nothing was changed — check it is the server's current token (on the server host: wt-model token status)",
 				addr, tokenfile.Fingerprint(string(tok))), false)
 		case modelmode.KindUnreachable:
-			return exitcode.New(1, fmt.Errorf(
-				"the server at %s did not answer the check (%s); nothing was changed — start it or fix --url, or pass --no-check to save the token unverified",
-				addr, modelmode.ServerFailure(st.Server)), false)
+			if !o.noCheck {
+				return exitcode.New(1, fmt.Errorf(
+					"the server at %s did not answer the check (%s); nothing was changed — start it or fix --url, or pass --no-check to save the token unverified",
+					addr, modelmode.ServerFailure(st.Server)), false)
+			}
+			saveUnchecked = true
 		default:
 			// A server that is not this one: saving a token for it is not a way
 			// out, so --no-check is not offered.
@@ -177,7 +212,7 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 	}
 
 	// 5. Plan and apply: the Mode tab's remote plan over the pasted token.
-	plan, err := modelmode.BuildPlanWith(st, modelmode.Desired{Mode: modelmode.ModeRemote, URL: url, PastedToken: tok}, modelmode.PlanHooks{})
+	plan, err := modelmode.BuildPlanWith(st, modelmode.Desired{Mode: modelmode.ModeRemote, URL: url, PastedToken: tok, SaveUnchecked: saveUnchecked}, modelmode.PlanHooks{})
 	if err != nil {
 		var refusal *modelmode.RefusalError
 		if errors.As(err, &refusal) {
@@ -190,7 +225,7 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 		return err
 	}
 	if res := modelmode.Apply(cmd.Context(), env, plan, nil); res.Err != nil {
-		return modelclient.Still(res.Err, "the token file may be unchanged; run the import again")
+		return modelclient.Still(res.Err, "the token file may already hold the new token while [model-server] is unchanged; run the import again")
 	}
 
 	// 6. Notes: what makes the import not take effect here, a short token, an
@@ -203,8 +238,12 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 	if tokenfile.Short(string(tok)) {
 		fmt.Fprintf(stderr, "wt: note: the token is shorter than 32 characters (fingerprint %s); wt-model token rotate makes longer ones\n", tokenfile.Fingerprint(string(tok)))
 	}
-	if o.noCheck {
-		fmt.Fprintln(stderr, "wt: note: the server was not checked (--no-check); the token is saved unverified")
+	if saveUnchecked {
+		if st.Server.Checked {
+			fmt.Fprintln(stderr, "wt: note: the server did not answer (--no-check); the token is saved unverified")
+		} else {
+			fmt.Fprintln(stderr, "wt: note: the server was not checked (--no-check); the token is saved unverified")
+		}
 	}
 	if stored.TokenFile != "" {
 		old := modelmode.ExpandIn(strings.TrimSpace(stored.TokenFile), st.Host.Home)

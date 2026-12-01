@@ -71,9 +71,10 @@ whether the running server holds that token, and which client copies on that
 machine match; `wt-model token rotate` replaces the token with a generated one,
 restarts the server onto it and names the files and holders that still have the
 old one (running sessions must be relaunched; a remote client needs the new
-token). Both are host commands, described in
-[wt-model.md](wt-model.md#wt-model-token); a session has no token command of
-its own here.
+token). On a client, `wt token import` saves the token and points the session
+at it; on the server host, `wt-model token copy-to HOST` sends it to that
+importer over ssh. The host commands are described in
+[wt-model.md](wt-model.md#wt-model-token), and the client command below.
 
 ### Environment overrides
 
@@ -152,7 +153,7 @@ the same last clause:
 - A url with no host, or one that does not parse: `the model server url does
   not parse as a url with a host (it is not shown) — write it as
   http://HOST:PORT under [model-server] in config.toml, or in WT_MODEL_URL`.
-- An inline token: `[model-server] token is not used for auth — while it is set wt writes config.toml 0600, and no save loosens an existing stricter mode — put the token in a file with mode 0600 and set token_file`.
+- An inline token: `[model-server] token is not used for auth — while it is set wt writes config.toml 0600, and no save loosens an existing stricter mode — move the token into a file with mode 0600, set token_file, and remove the token key`.
 - A token file group or other can read: `token file PATH is accessible by
   group or other (mode MODE); run 'chmod 600 PATH'`, then `check token_file
   under [model-server] in config.toml` (or `check the file
@@ -431,23 +432,31 @@ domain-separated SHA-256) stands for it, and appears in the one success line.
 wt token import [--url URL] [--from-file PATH] [--no-check] [--handshake]
 ```
 
-The work runs in this order, each step refusing before the next:
+The work runs in this order, each step refusing before the next. A legacy
+inline `token` under `[model-server]` is refused before the handshake and
+before stdin is read: remove that key by hand first, or the imported file
+would still never be used (its value is neither shown nor deleted).
 
 1. **The input is framed before anything is read into a plan**: exactly one
    newline-terminated line (an EOF without the newline is a truncation), at
    most 4 KiB read, printable ASCII with no spaces. Every refusal names the
    rule and never an input byte. A terminal on stdin is refused (a typed
-   token would echo): redirect a file (`wt token import < FILE`) or pass
-   `--from-file PATH` (`-` is stdin).
-2. **This machine's mode**: a stored `local` mode is refused, because there
-   the token file is the server's own and an import over it would break the
-   server (the way out is `wt-model token rotate` on that machine).
+   token would echo), whether stdin came from no flag or `--from-file -`:
+   redirect a file (`wt token import < FILE`) or pass a real `--from-file PATH`.
+   A positional argument is refused without quoting it.
+2. **This machine's mode**: a stored `local` mode is refused even when
+   `WT_MODEL_MODE` or the endpoint environment overrides it, because there the
+   token file is the server's own and an import over it would break the server
+   (the way out is `wt-model token rotate` on that machine).
+   `WT_MODEL_MODE=local` is refused too.
 3. **The url**: `--url` if given, else the stored `[model-server]` url; with
    neither it refuses (`no model server url is stored here; pass --url`).
-4. **The server check**: the token is offered to the server. A refused token
-   exits 1 and leaves an existing token file untouched; a server that does not
-   answer also refuses, unless `--no-check`, which saves the token and says it
-   is unverified.
+4. **The server check**: the token is always offered to the server, even with
+   `--no-check`. A refused token or another API always exits 1 and leaves an
+   existing token file untouched. A server that does not answer, or a check
+   that could not be made, is allowed only with `--no-check`, which saves the
+   token and says it is unverified. A reachable accepted token prints no
+   unverified note.
 5. **The write**: the Mode tab's remote plan writes the token to
    `~/.config/agent-wt/remote-model-server.token` at mode 0600 and sets
    `[model-server]` to `mode = "remote"` with that url. Importing the same
@@ -465,8 +474,10 @@ using that token), when the token is shorter than 32 characters
 unverified, and when `token_file` was re-pointed at the new file (the old
 file is left in place).
 
-Exit codes: `0` imported (the same token again included); `1` refused or
-failed, nothing changed.
+Exit codes: `0` imported (the same token again included); `1` refused before
+anything was written (nothing changed), or failed during the write. In the
+latter case the token file may already hold the new token while
+`[model-server]` still has the old settings; run the import again.
 
 ## Moved to wt-model
 

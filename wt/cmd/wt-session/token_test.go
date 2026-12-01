@@ -29,6 +29,9 @@ func importRig(t *testing.T, serverTok string) (*fakeModelServer, string, string
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("HOME", xdg)
+	for _, name := range []string{"WT_MODEL_MODE", "WT_MODEL_URL", "WT_MODEL_TOKEN_FILE", "WT_MODEL_TOKEN", "WT_MODEL_CA_FILE"} {
+		t.Setenv(name, "")
+	}
 	f := newFakeModelServer(t)
 	f.Token = serverTok
 	tokPath := filepath.Join(xdg, "agent-wt", "remote-model-server.token")
@@ -138,35 +141,61 @@ func TestTokenImportRefusalsChangeNothing(t *testing.T) {
 	}
 }
 
-// TestTokenImportRefusesLocalMode: a machine whose stored mode is local holds
-// the server's own token file; importing over it would break the server.
-func TestTokenImportRefusesLocalMode(t *testing.T) {
-	_, tokPath, cfgPath := importRig(t, impTok)
-	body := strings.Replace(mustRead(t, cfgPath), `mode = "remote"`, `mode = "local"`, 1)
-	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
+// TestTokenImportRefusesStoredLocalDespiteEnvOverrides pins the stored-local
+// refusal against WT_MODEL_MODE and endpoint overrides. Why: an override must
+// not turn an import into a write to the machine that runs the server.
+func TestTokenImportRefusesStoredLocalDespiteEnvOverrides(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"no override", nil},
+		{"remote mode", map[string]string{"WT_MODEL_MODE": "remote"}},
+		{"native mode", map[string]string{"WT_MODEL_MODE": "native"}},
+		{"endpoint", map[string]string{"WT_MODEL_URL": "http://127.0.0.1:1", "WT_MODEL_TOKEN_FILE": "/nonexistent"}},
 	}
-	before := mustRead(t, tokPath)
-	out, err := runImport(t, impTok+"\n")
-	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(out+err.Error(), "wt-model token rotate") || mustRead(t, tokPath) != before {
-		t.Fatalf("err = %v\n%s", err, out)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, tokPath, cfgPath := importRig(t, impTok)
+			body := strings.Replace(mustRead(t, cfgPath), `mode = "remote"`, `mode = "local"`, 1)
+			if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			tokBefore, cfgBefore := mustRead(t, tokPath), mustRead(t, cfgPath)
+			out, err := runImport(t, impTok+"\n")
+			if err == nil || exitcode.Of(err) != 1 || !strings.Contains(out+err.Error(), "stored mode is local") ||
+				!strings.Contains(out+err.Error(), "wt-model token rotate") {
+				t.Fatalf("err = %v\n%s", err, out)
+			}
+			if mustRead(t, tokPath) != tokBefore || mustRead(t, cfgPath) != cfgBefore {
+				t.Fatal("the stored-local refusal changed a file")
+			}
+		})
 	}
 }
 
-// TestTokenImportRefusesATerminalStdin: with no --from-file a terminal on
-// stdin is refused before anything is read (a typed token would echo).
+// TestTokenImportRefusesATerminalStdin pins both spellings of stdin: no flag
+// and --from-file -. Why: either would let a typed token echo into scrollback
+// or an agent transcript, and the failReader proves neither is read.
 func TestTokenImportRefusesATerminalStdin(t *testing.T) {
-	_, tokPath, _ := importRig(t, impTok)
-	before := mustRead(t, tokPath)
-	stubStdinTTY(t, true)
-	root := rootCmdWith(testHooks())
-	root.SetIn(failReader{t})
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
-	root.SetArgs([]string{"token", "import"})
-	err := root.Execute()
-	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "--from-file") || mustRead(t, tokPath) != before {
-		t.Fatalf("err = %v", err)
+	for _, args := range [][]string{nil, {"--from-file", "-"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			_, tokPath, _ := importRig(t, impTok)
+			before := mustRead(t, tokPath)
+			stubStdinTTY(t, true)
+			root := rootCmdWith(testHooks())
+			root.SetIn(failReader{t})
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs(append([]string{"token", "import"}, args...))
+			err := root.Execute()
+			if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "--from-file") || mustRead(t, tokPath) != before {
+				t.Fatalf("err = %v", err)
+			}
+		})
 	}
 }
 
@@ -176,8 +205,44 @@ func TestTokenImportNoCheck(t *testing.T) {
 	f, tokPath, _ := importRig(t, impTok)
 	f.Close()
 	out, err := runImport(t, impTok+"\n", "--no-check")
-	if err != nil || mustRead(t, tokPath) != impTok+"\n" || !strings.Contains(out, "not checked") {
+	if err != nil || mustRead(t, tokPath) != impTok+"\n" ||
+		!strings.Contains(out, "did not answer") || !strings.Contains(out, "unverified") {
 		t.Fatalf("err = %v\n%s", err, out)
+	}
+}
+
+// TestTokenImportNoCheckStillRefusesAReachableUnauthorized pins that
+// --no-check relaxes only an unreachable server, never a server's 401. Why:
+// otherwise a stale replacement silently destroys a working token file.
+func TestTokenImportNoCheckStillRefusesAReachableUnauthorized(t *testing.T) {
+	const wrong = "wrong-token-0123456789-abcdefghijklmnopqr"
+	_, tokPath, cfgPath := importRig(t, impTok)
+	tokBefore, cfgBefore := mustRead(t, tokPath), mustRead(t, cfgPath)
+	out, err := runImport(t, wrong+"\n", "--no-check")
+	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(out+err.Error(), "refused this token") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if mustRead(t, tokPath) != tokBefore || mustRead(t, cfgPath) != cfgBefore {
+		t.Fatal("a reachable 401 under --no-check changed a file")
+	}
+}
+
+// TestTokenImportNoCheckAcceptedTokenIsNotCalledUnverified pins the successful
+// --no-check case: the candidate is still offered to the reachable server and
+// no unverified note is printed. Why: the flag must not skip a check that can
+// prove the token good or bad.
+func TestTokenImportNoCheckAcceptedTokenIsNotCalledUnverified(t *testing.T) {
+	f, tokPath, _ := importRig(t, impTok)
+	pingsBefore := f.count("GET /control/v1/ping")
+	out, err := runImport(t, impTok+"\n", "--no-check")
+	if err != nil || mustRead(t, tokPath) != impTok+"\n" {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if f.count("GET /control/v1/ping") <= pingsBefore {
+		t.Fatal("--no-check did not offer the candidate token to the server")
+	}
+	if strings.Contains(out, "unverified") || strings.Contains(out, "not checked") {
+		t.Fatalf("an accepted token was called unverified:\n%s", out)
 	}
 }
 
@@ -215,6 +280,9 @@ func TestTokenImportNeedsAUrlBeforeWriting(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("HOME", xdg)
+	for _, name := range []string{"WT_MODEL_MODE", "WT_MODEL_URL", "WT_MODEL_TOKEN_FILE", "WT_MODEL_TOKEN", "WT_MODEL_CA_FILE"} {
+		t.Setenv(name, "")
+	}
 	f := newFakeModelServer(t)
 	f.Token = impTok
 	out, err := runImport(t, impTok+"\n")
@@ -227,6 +295,67 @@ func TestTokenImportNeedsAUrlBeforeWriting(t *testing.T) {
 	out, err = runImport(t, impTok+"\n", "--url", f.URL)
 	if err != nil || !strings.Contains(mustRead(t, filepath.Join(xdg, "agent-wt", "config.toml")), `mode = "remote"`) {
 		t.Fatalf("err = %v\n%s", err, out)
+	}
+}
+
+// TestTokenImportRefusesAnUncheckedServer pins a server observation that could
+// not make its request (a relative configured ca_file). Why: without --no-check
+// an unchecked import must not replace a working token and call it verified.
+func TestTokenImportRefusesAnUncheckedServer(t *testing.T) {
+	f, tokPath, cfgPath := importRig(t, impTok)
+	body := strings.Replace(mustRead(t, cfgPath), f.URL, "https://gpu.example:8787", 1)
+	body += "ca_file = \"certs/ca.pem\"\n"
+	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tokBefore, cfgBefore := mustRead(t, tokPath), mustRead(t, cfgPath)
+	pingsBefore := f.count("GET /control/v1/ping")
+	out, err := runImport(t, impTok+"\n")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	for _, want := range []string{"was not checked", "ca_file", "--no-check", "nothing was changed"} {
+		if !strings.Contains(out+err.Error(), want) {
+			t.Errorf("output lacks %q:\n%s%v", want, out, err)
+		}
+	}
+	if f.count("GET /control/v1/ping") != pingsBefore {
+		t.Fatal("a request was made despite the unchecked observation")
+	}
+	if mustRead(t, tokPath) != tokBefore || mustRead(t, cfgPath) != cfgBefore {
+		t.Fatal("the unchecked-server refusal changed a file")
+	}
+}
+
+// TestTokenImportRefusesAnInlineTokenBeforeHandshake pins the legacy inline
+// token refusal before the ready line and before stdin is read. Why: importing
+// while that key survives would report success but leave every session refused,
+// and copy-to must not send a secret to an importer that cannot take effect.
+func TestTokenImportRefusesAnInlineTokenBeforeHandshake(t *testing.T) {
+	const legacy = "SENTINEL-legacy-inline-token-0123456789"
+	_, tokPath, cfgPath := importRig(t, impTok)
+	body := mustRead(t, cfgPath) + "token = \"" + legacy + "\"\n"
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokBefore, cfgBefore := mustRead(t, tokPath), mustRead(t, cfgPath)
+	stubStdinTTY(t, false)
+	var out bytes.Buffer
+	root := rootCmdWith(testHooks())
+	root.SetIn(failReader{t})
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"token", "import", "--handshake"})
+	err := root.Execute()
+	if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), "inline token") {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	text := out.String() + err.Error()
+	if strings.Contains(text, legacy) || strings.Contains(text, "token imported") || strings.Contains(text, modelmode.ImportHandshakeLine) {
+		t.Fatalf("the refusal leaked, announced readiness, or claimed success:\n%s", text)
+	}
+	if mustRead(t, tokPath) != tokBefore || mustRead(t, cfgPath) != cfgBefore {
+		t.Fatal("the inline-token refusal changed a file")
 	}
 }
 
@@ -295,6 +424,8 @@ func TestTokenImportNeverPrintsTheToken(t *testing.T) {
 		{"truncated", sent, sent, false, nil},
 		{"space", "SENTINEL bad\n", sent, false, nil},
 		{"unreadable from-file", "", sent, false, []string{"--from-file", filepath.Join(t.TempDir(), "SENTINEL-nofile")}},
+		{"positional token", "", sent, false, []string{sent}},
+		{"positional token after separator", "", sent, false, []string{"--", sent}},
 	}
 	for _, r := range runs {
 		f, _, _ := importRig(t, r.serverTok)
