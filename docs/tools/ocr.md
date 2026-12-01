@@ -68,6 +68,44 @@ ocr version                                        # open-code-review v1.14.5 (�
   or `npx skills add`. The delegate skill is not installed anywhere (native
   mode already has the wt-model gateway as its provider).
 
+  **Patch the skill after every install or update.** Upstream's skill runs
+  `ocr` with the caller's environment, and inside a Claude Code session that
+  makes the gateway answer `401` (§2, "401 inside Claude Code").
+  [`open-code-review-skill-claude-code.patch`](open-code-review-skill-claude-code.patch)
+  fixes it: `scripts/review_pr.py` drops `ANTHROPIC_CUSTOM_HEADERS` from the
+  `ocr` child's environment, and `SKILL.md` says to prefix direct `ocr` calls
+  with `env -u ANTHROPIC_CUSTOM_HEADERS` (it writes the prefix into its command
+  table and first example, so a copied row works). It is made against
+  upstream's `skills/open-code-review` at commit `de86a3b8` (release v1.14.5,
+  the same commit `ocr version` prints): both files' git blob hashes match that
+  commit's, so a failed hunk later means upstream changed those lines, not that
+  the patch was wrong. From the repo root:
+
+  ```bash
+  for d in ~/.claude/skills/open-code-review ~/.pi/agent/skills/open-code-review; do
+    [ -d "$d" ] || continue
+    if grep -q ANTHROPIC_CUSTOM_HEADERS "$d/scripts/review_pr.py" &&
+       grep -q ANTHROPIC_CUSTOM_HEADERS "$d/SKILL.md"; then
+      echo "$d: already patched"
+    else
+      patch -N -p1 -d "$d" < docs/tools/open-code-review-skill-claude-code.patch
+    fi
+  done
+  ```
+
+  A fresh `npx skills add` or copy brings back the unpatched files, so rerun
+  the loop afterwards; it skips a copy whose two files are both patched, and
+  `-N` makes `patch` skip a hunk it finds already applied (saved as a `.rej`)
+  instead of asking to reverse it. A failed hunk
+  (`1 out of 1 hunks failed`) means upstream changed those lines. `patch`
+  still applied the other file's hunks and left `*.rej` and `*.orig` beside
+  the file, so delete those, make the same two edits by hand (the patch is
+  short), and regenerate the patch file from the result with `diff -u`
+  against a fresh upstream copy. Check it with a PR review run from
+  inside Claude Code (the skill's `review_pr.py <number>`); it reaches the
+  gateway, and `ocr llm test` there still needs the `env -u` prefix, since
+  only the script strips the variable.
+
 ### Where OCR keeps its state
 
 | Path | Owner | Contents |
@@ -112,6 +150,46 @@ Quick health check (connects + does a real tool-call round trip):
 ```bash
 ocr llm test                                # ✅ through the gateway, 127.0.0.1:8787
 ```
+
+#### 401 inside Claude Code: `env -u ANTHROPIC_CUSTOM_HEADERS`
+
+Run from a plain terminal the check passes; run from inside a Claude Code
+session it can fail with
+
+```text
+Error: llm request failed: POST "http://127.0.0.1:8787/v1/messages": 401 Unauthorized {"error":{"message":"missing or wrong bearer token", …}}
+```
+
+although the token, the server and `api_key_cmd` are all fine (found 2026-11-30;
+`curl` with the same token returns 200).
+
+- **Cause.** Claude Code exports `ANTHROPIC_CUSTOM_HEADERS` to its children,
+  and when a session reaches the gateway in header mode (#597) it holds
+  `X-Wt-Model-Token: <the wt token>`. `ocr`'s Anthropic SDK sends that
+  variable's headers on every request, beside the `Authorization: Bearer
+  <wt token>` that `api_key_cmd` builds. A request carrying `X-Wt-Model-Token`
+  is checked as header mode, which refuses an `Authorization` that is the wt
+  token (`authenticated` in `wt/internal/modelgateway/gateway.go`, so a
+  client's own login cannot be mistaken for it). The two credentials together
+  are a 401, worded as the plain "missing or wrong bearer token" and naming
+  neither header. The token in the header is the same, valid one; nothing is
+  stale, and rotating it changes nothing.
+- **Fix.** Unset that one variable for the `ocr` call:
+
+  ```bash
+  env -u ANTHROPIC_CUSTOM_HEADERS ocr llm test
+  env -u ANTHROPIC_CUSTOM_HEADERS ocr review --from main
+  ```
+
+  Leave `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` alone: the captured
+  request carried no header from either.
+- **The skill.** Upstream's `open-code-review` skill does not do this; the
+  patch in §1 makes `scripts/review_pr.py` strip the variable for its `ocr`
+  child, and tells an agent to prefix a direct `ocr` call.
+- **Seeing it for yourself.** Point a scratch copy of `config.json` (a scratch
+  `HOME`, a fake `server.token`, `url` at a local listener that prints request
+  headers) at it: the request carries both `Authorization` and
+  `X-Wt-Model-Token`. Never print the real token's value.
 
 The gateway is `wt-model serve`, kept up by the LaunchAgent
 `local.wt-model.serve`; `cat ~/.config/wt-model/serve.json` shows its pid and
@@ -384,6 +462,7 @@ ocr --version
 | Budget skips groups *before* dispatch | leave unlimited or pad generously |
 | Sessions stored under `~/.opencodereview/sessions/<repo-path>` | macOS `/tmp` symlink → run from the resolved path (`/private/tmp/...`) or pass `--repo` |
 | Per-request timeout 600s (provider `timeout_sec`) vs task budget 15×effort min | independent knobs; slow cloud models may need `--timeout` raised |
+| `ocr` gets `401 missing or wrong bearer token` only inside Claude Code, though the token is right | Claude Code's `ANTHROPIC_CUSTOM_HEADERS` carries `X-Wt-Model-Token`, which `ocr` sends beside its own `Authorization`, and the gateway refuses the pair: run `env -u ANTHROPIC_CUSTOM_HEADERS ocr …` (§2); patch the skill (§1) |
 | OCR's "api key" is the wt-model **token**, not the LiteLLM key | `api_key_cmd` reads `server.token` (host) or `remote-model-server.token` (VM); the gateway swaps it upstream |
 | A VM can't reach `localhost:4000` | point OCR at the host's gateway `http://<host-ip>:8787`; `localhost` is the VM |
 | Host serve binds loopback by default | VM-facing bind is a hand-run `wt-model serve --listen 0.0.0.0:8787`; in the managed plist it is a temporary test only — `wt-model setup` refuses non-loopback there (`is not loopback`) and its overwrite restores loopback (§2 step 1) |
@@ -397,7 +476,7 @@ ocr --version
 ```bash
 # gateway (same host): url http://127.0.0.1:8787, token ~/.config/wt-model/server.token
 # from a VM:           url http://<host-ip>:8787, token ~/.config/agent-wt/remote-model-server.token
-ocr llm test                     # connectivity ✅
+ocr llm test                     # connectivity ✅ (inside Claude Code: env -u ANTHROPIC_CUSTOM_HEADERS ocr llm test)
 ocr config set model alias/open-flash      # switch active model
 ocr review --preview --from main           # dry run
 ocr review --from main                      # review branch vs main ✅
