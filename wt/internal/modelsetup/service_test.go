@@ -195,6 +195,28 @@ func TestObserveServiceTokenPathPrecedence(t *testing.T) {
 	}
 }
 
+// TestObserveServiceExposesBothTokenFilesForTheRefusal pins that, when the
+// plist and the record name different token files, the state carries both
+// paths (Token.Path the plist's, Record.Record.TokenFile the record's) and
+// the sessions reader is still called once with the record: it matters
+// because the plan's refusal for that disagreement (Task 1.6 rule 3) is what
+// makes the reader's file and the plist's file the same file before any
+// question, and it can only compare what observation reports.
+func TestObserveServiceExposesBothTokenFilesForTheRefusal(t *testing.T) {
+	const plistTok, recTok = "/p/plist.token", "/r/record.token"
+	f := svcManaged(t, plistTok)
+	f.setRecord(servestate.Record{PID: 4242, Listen: svcListen, TokenFile: recTok})
+	f.sessionsReply = map[string]int{"omlx/a": 1}
+	st := ObserveService(context.Background(), f.Env(), ServiceObserve{})
+	if st.Token.Path != plistTok || st.Record.Record.TokenFile != recTok || !st.Record.Alive {
+		t.Errorf("Token.Path = %q, Record.TokenFile = %q, Alive = %v, want %q, %q, true",
+			st.Token.Path, st.Record.Record.TokenFile, st.Record.Alive, plistTok, recTok)
+	}
+	if f.sessionsCalls != 1 || st.Sessions.Outcome != SessionsCounted {
+		t.Errorf("sessions calls = %d, outcome = %v, want one counted read", f.sessionsCalls, st.Sessions.Outcome)
+	}
+}
+
 // TestObserveServiceInSessionAndRecordError pins InSession and a record read
 // error as ObserveService reports them: it matters because the plan warns
 // before restarting the server a session runs on, and an unreadable record
