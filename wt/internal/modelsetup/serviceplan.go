@@ -24,8 +24,11 @@ const (
 
 // defaultRestartKind is the restart a loaded, managed agent whose plist the
 // job already runs gets. Task 1.0's live check showed a plain kickstart -k
-// makes serve re-read the token file and config.toml; if that were disproved,
-// this one constant flips to RestartReload.
+// makes serve re-read the token file and config.toml (rows 4 and 5 of
+// .superpowers/sdd/2026-11-30-wt-model-token-lifecycle/task-1.0-report.md: a
+// new token file's bearer answered 200 and the old one 401 after one kickstart
+// -k, and a [gateway] line appended to config.toml took effect); if that were
+// disproved, this one constant flips to RestartReload.
 const defaultRestartKind = RestartKickstart
 
 // Advice is one line the command prints before the plan: a warning or a note.
@@ -130,8 +133,18 @@ func buildRestartPlan(st ServiceState, want ServiceWant) (ServicePlan, error) {
 	if st.Agent.Err != "" {
 		return refuse("the LaunchAgent plist "+st.Agent.PlistPath+" cannot be read ("+st.Agent.Err+")", "fix or remove it, or run wt-model setup")
 	}
+	// ObserveService leaves Agent.Listen and Agent.TokenFile empty when the
+	// plist's arguments do not name them (ParseAgentPlist reads only the
+	// two-token --listen A / --token-file P form), so an empty name says
+	// nothing and is not compared; the token file the plan then holds is the
+	// one the token check read (st.Token.Path).
+	tokenFile := st.Agent.TokenFile
+	if tokenFile == "" {
+		tokenFile = st.Token.Path
+	}
 	if rec := st.Record.Record; st.Record.Seen && st.Record.Alive &&
-		(filepath.Clean(rec.TokenFile) != filepath.Clean(st.Agent.TokenFile) || rec.Listen != st.Agent.Listen) {
+		((st.Agent.TokenFile != "" && filepath.Clean(rec.TokenFile) != filepath.Clean(st.Agent.TokenFile)) ||
+			(st.Agent.Listen != "" && rec.Listen != st.Agent.Listen)) {
 		return refuse(fmt.Sprintf("the running server was not started by the LaunchAgent: it uses %s with %s, the plist names %s with %s",
 			rec.Listen, rec.TokenFile, st.Agent.Listen, st.Agent.TokenFile),
 			"stop that server, or run wt-model setup to make the plist match it")
@@ -148,7 +161,7 @@ func buildRestartPlan(st ServiceState, want ServiceWant) (ServicePlan, error) {
 	p := ServicePlan{
 		Op:        want.Op,
 		Listen:    st.Agent.Listen,
-		TokenFile: st.Agent.TokenFile,
+		TokenFile: tokenFile,
 		PlistPath: st.Agent.PlistPath,
 		LockPath:  SetupLockPath(st.ConfigHome),
 		LastPath:  RestartLastPath(st.ConfigHome),

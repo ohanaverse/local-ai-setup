@@ -183,6 +183,33 @@ func TestBuildServicePlanRestartRefusesRecordPlistDisagreement(t *testing.T) {
 	}
 }
 
+// TestBuildServicePlanRestartPlistWithoutFlagsComparesOnlyWhatItNames pins
+// that a plist whose arguments carry no --listen or --token-file (a form
+// ParseAgentPlist leaves empty, e.g. --listen=ADDR) is not refused as
+// disagreeing with the live server, and that the plan's token file is the
+// one the token check read: it matters because ObserveService leaves
+// Agent.Listen and Agent.TokenFile empty then, and an empty string must not
+// read as a different server or print as an empty path in the advice.
+func TestBuildServicePlanRestartPlistWithoutFlagsComparesOnlyWhatItNames(t *testing.T) {
+	st := baseServiceState()
+	st.Agent.Listen, st.Agent.TokenFile = "", ""
+	st.Sessions = SessionsState{Outcome: SessionsRefused}
+	p := mustServicePlan(t, st, restartWant())
+	if p.TokenFile != plLocalTok {
+		t.Errorf("TokenFile = %q, want the checked token path %q", p.TokenFile, plLocalTok)
+	}
+	if !strings.Contains(p.Format(), "the running server refuses the token in "+plLocalTok+" ") {
+		t.Errorf("advice lost the token path:\n%s", p.Format())
+	}
+
+	// A name the plist does give is still compared.
+	st = baseServiceState()
+	st.Agent.Listen = ""
+	st.Record.Record.TokenFile = "/r/record.token"
+	p, err := BuildServicePlan(st, restartWant())
+	mustRefuseService(t, p, err, "was not started by the LaunchAgent")
+}
+
 // TestBuildServicePlanRestartRefusesLooseOrMissingTokenFileBeforeAnyStep pins
 // that a token file serve would not load stops the plan before any step: it
 // matters because a restart onto it would crash-loop under KeepAlive.
