@@ -19,7 +19,8 @@ import (
 // predicates the handlers use: the mode keys once an observation is in and
 // nothing is out (the form is inert while busy), down where the chosen mode
 // has fields, a and g while a write may run
-// (setupWriteBlocked), s/x/R for local (setupControlBlocked). c and r both
+// (setupWriteBlocked), T while a token rotation may run (setupRotateBlocked),
+// s/x/R for local (setupControlBlocked). c and r both
 // read the machine again, c to check after a change elsewhere, r to read a
 // config.toml repaired by hand.
 func (m *model) setupHints() []string {
@@ -64,6 +65,11 @@ func (m *model) setupHints() []string {
 		add(hint{"a", "apply"})
 		// g, the subscription switch (#693), is a write like a.
 		keys = append(keys, hint{"g", "gateway"})
+	}
+	if m.setupRotateBlocked() == "" {
+		// T rotates the token the way g is a write: in the first two tiers
+		// only, and never while the rotation is blocked.
+		keys = append(keys, hint{"T", "rotate token"})
 	}
 	if m.setupLiteLLMBlocked() == "" {
 		add(hint{"k", "key"})

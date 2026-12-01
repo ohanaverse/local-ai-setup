@@ -832,6 +832,17 @@ server elsewhere (remote)", the mirror of the Mode tab's local pointer note.
   another listen or token file, still refuses.
   Every other plan, and a rotate with that agent not loaded, still refuses to
   touch it.
+  `T` rotates the local server's token, as `wt-model token rotate` does, with
+  the same plan: it lists each step, asks (default no) naming the client
+  sessions it cuts, then writes a new token file, restarts the server onto it,
+  checks that the server accepts it, and shows the new fingerprint with the
+  stale copies it found (names only) on a result screen. It acts only in local
+  mode with a token file present; otherwise its status line says why and
+  nothing is changed. The tab never shows a token, only the fingerprint. It
+  has no `--no-restart` and does not scan agent transcripts: use
+  `wt-model token rotate --no-restart` or `--scan-transcripts` for those. Run
+  it from a plain terminal, not from a session that reaches its model through
+  this server: the restart cuts that session's next request.
   One apply runs at a time on a machine: a second `wt-model setup` or
   `wt config` apply waits for the first to finish, on
   `~/.config/wt-model/setup.lock` (a plain lock file, never removed), and

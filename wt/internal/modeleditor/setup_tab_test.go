@@ -1117,6 +1117,13 @@ func TestSetupTabFitsTheTerminalInEveryPhase(t *testing.T) {
 			st.Resolution = modelmode.Resolution{Mode: modelmode.ModeLocal, Source: modelmode.SourceStored}
 			return setupEditor(t, &setupMachine{states: []modelsetup.State{st}}, w, h)
 		},
+		"rotate confirm": func(t *testing.T, w, h int) *model {
+			return keys(t, setupEditor(t, &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture()}, w, h), "T")
+		},
+		"rotate result": func(t *testing.T, w, h int) *model {
+			sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: rotateResultFixture(), rotateProgress: progress}
+			return keys(t, setupEditor(t, sm, w, h), "T", "y")
+		},
 	}
 	// reached says the phase was really reached, so a fit is not measured on
 	// the wrong screen.
@@ -1139,6 +1146,8 @@ func TestSetupTabFitsTheTerminalInEveryPhase(t *testing.T) {
 		"off macOS local": func(m *model) bool {
 			return !m.setup.state.Platform.OK && m.setup.want.Mode == modelmode.ModeLocal
 		},
+		"rotate confirm": func(m *model) bool { return m.setup.phase == setupConfirm && m.setup.prompt == promptRotate },
+		"rotate result":  func(m *model) bool { return m.setup.result != nil && strings.Contains(m.setup.status, "token rotated") },
 	}
 	for name, open := range phases {
 		for _, size := range tabSizes {
@@ -1275,18 +1284,22 @@ func TestSetupTabHintsNameOnlyKeysThatAct(t *testing.T) {
 	if h := hintLine(m); strings.Contains(h, "left/right") || strings.Contains(h, "a apply") || !strings.Contains(h, "r re-read") {
 		t.Errorf("before the first observation the hints are %q", h)
 	}
+	noTok := fullState()
+	noTok.Token.Exists = false
 	cases := []struct {
 		name     string
 		st       modelsetup.State
 		has, not []string
 	}{
-		{"local", fullState(), []string{"left/right", "a apply", "s/x/R", "down"}, nil},
-		// A remote machine's choice starts on local, whose keys act.
-		{"remote", remoteState(), []string{"a apply", "down", "s/x/R"}, nil},
-		{"parse error", parseErrState(), []string{"r re-read"}, []string{"a apply", "s/x/R"}},
+		{"local", fullState(), []string{"left/right", "a apply", "s/x/R", "down", "T rotate token"}, nil},
+		// A remote machine's choice starts on local, whose keys act; it has no
+		// token file, so T does not.
+		{"remote", remoteState(), []string{"a apply", "down", "s/x/R"}, []string{"T rotate"}},
+		{"parse error", parseErrState(), []string{"r re-read"}, []string{"a apply", "s/x/R", "T rotate"}},
+		{"no token file", noTok, []string{"a apply"}, []string{"T rotate"}},
 	}
 	for _, c := range cases {
-		h := hintLine(setupEditor(t, &setupMachine{states: []modelsetup.State{c.st}}, 120, 24))
+		h := hintLine(setupEditor(t, &setupMachine{states: []modelsetup.State{c.st}}, 140, 24))
 		for _, k := range c.has {
 			if !strings.Contains(h, k) {
 				t.Errorf("%s: hints %q lack %q", c.name, h, k)
@@ -1300,8 +1313,26 @@ func TestSetupTabHintsNameOnlyKeysThatAct(t *testing.T) {
 	}
 	native := fullState()
 	native.Resolution.Mode = modelmode.ModeNative
-	if h := hintLine(setupEditor(t, &setupMachine{states: []modelsetup.State{native}}, 120, 24)); strings.Contains(h, "down") {
-		t.Errorf("native has no fields, yet the hints are %q", h)
+	if h := hintLine(setupEditor(t, &setupMachine{states: []modelsetup.State{native}}, 140, 24)); strings.Contains(h, "down") || strings.Contains(h, "T rotate") {
+		t.Errorf("native has no fields and no token to rotate, yet the hints are %q", h)
+	}
+}
+
+// TestSetupTabRotateHintIsInTheFirstTwoTiersOnly pins the T5 rule for T and
+// the tier rule it shares with g: the key is named, with its label, in the
+// fullest tier, as a bare key in the second, and not at all in the
+// narrowest (a 40-column terminal), and it is never named while it is
+// blocked (busy, no token file).
+func TestSetupTabRotateHintIsInTheFirstTwoTiersOnly(t *testing.T) {
+	m := setupEditor(t, &setupMachine{states: []modelsetup.State{fullState()}}, 140, 24)
+	tiers := m.setupHints()
+	// The tiers are joined with " · ", so the bare key is " T " in the second.
+	if len(tiers) != 3 || !strings.Contains(tiers[0], "T rotate token") || !strings.Contains(tiers[1], " T ") || strings.Contains(tiers[1], "T rotate") || strings.Contains(tiers[2], "T") {
+		t.Fatalf("tiers = %q", tiers)
+	}
+	m.setup.busy = true
+	if h := strings.Join(m.setupHints(), "|"); strings.Contains(h, "T") {
+		t.Errorf("busy hints name T: %q", h)
 	}
 }
 
@@ -2011,7 +2042,7 @@ func TestSetupTabGatewayKeyIsBlockedLikeEveryWrite(t *testing.T) {
 		t.Errorf("parse error: phase %v status %q", m.setup.phase, m.setup.status)
 	}
 	sm = &setupMachine{states: []modelsetup.State{fullState()}}
-	m = setupEditor(t, sm, 120, 30)
+	m = setupEditor(t, sm, 140, 30)
 	if h := hintLine(m); !strings.Contains(h, "g gateway") {
 		t.Errorf("hints lack g: %q", h)
 	}
