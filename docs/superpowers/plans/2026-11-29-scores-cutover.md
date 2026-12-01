@@ -1071,5 +1071,5 @@ Not a subagent task. Preconditions: the stack is merged (`gh pr view` each of th
 
 - llmbench's capability eval as a second scorer (spec fits; `scorer = "llmbench-eval"`).
 - Window fills from OpenRouter and the ollama daemon, the accuracy pass (stage 2b, recorded in the stage-2 design).
-- Issue #770 (the `identity: ` stderr shape).
+- Issue #770 (the `identity: ` stderr shape): done 2026-11-30, the notes are `wt-model: note: identity: ...`.
 - `wt usage` rolled up by identity.
