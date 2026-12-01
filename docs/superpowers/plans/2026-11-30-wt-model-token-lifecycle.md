@@ -1360,8 +1360,8 @@ func (r failReader) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// TestTokenImportRefusesATerminalStdin: with no --from-file a terminal on
-// stdin is refused before anything is read (a typed token would echo).
+// TestTokenImportRefusesATerminalStdin: bare stdin and --from-file - both
+// refuse a terminal before anything is read (a typed token would echo).
 func TestTokenImportRefusesATerminalStdin(t *testing.T) {
 	_, tokPath, _ := importRig(t, impTok)
 	before := mustRead(t, tokPath)
@@ -1383,7 +1383,7 @@ func TestTokenImportNoCheck(t *testing.T) {
 	f, tokPath, _ := importRig(t, impTok)
 	f.Close()
 	out, err := runImport(t, impTok+"\n", "--no-check")
-	if err != nil || mustRead(t, tokPath) != impTok+"\n" || !strings.Contains(out, "not checked") {
+	if err != nil || mustRead(t, tokPath) != impTok+"\n" || !strings.Contains(out, "did not answer") || !strings.Contains(out, "unverified") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 }
@@ -1692,6 +1692,7 @@ func importsAfterReady(banner []string, result ...string) remoteScript {
 type fakeSSH struct {
 	mu      sync.Mutex
 	argvs   [][]string
+	envs    [][]string
 	in      *recordedStdin
 	killed  bool
 	script  remoteScript
@@ -1728,9 +1729,11 @@ func copyHost(t *testing.T, f *fakeSSH, listen string) *host {
 	h.sshResolve = func(context.Context, string) (sshTarget, error) { return f.target, nil }
 	h.sshKnownHost = func(context.Context, string) (bool, error) { return f.known, nil }
 	h.sshHandshakeTimeout = 2 * time.Second
-	h.sshStart = func(_ context.Context, argv []string) (sshSession, error) {
+	h.sshStart = func(_ context.Context, argv, env []string) (sshSession, error) {
 		f.mu.Lock()
-		f.argvs, f.started = append(f.argvs, append([]string(nil), argv...)), f.started+1
+		f.argvs = append(f.argvs, append([]string(nil), argv...))
+		f.envs = append(f.envs, append([]string(nil), env...))
+		f.started++
 		f.mu.Unlock()
 		pr, pw := io.Pipe()
 		s := &fakeSession{f: f, out: pr, done: make(chan struct{})}
@@ -1886,9 +1889,11 @@ func TestCopyToNeverPutsTheTokenInArgvOrEnv(t *testing.T) {
 			}
 		}
 	}
-	for _, e := range os.Environ() {
-		if strings.Contains(e, copyTok) {
-			t.Errorf("the token is in the environment")
+	for _, env := range f.envs {
+		for _, e := range env {
+			if strings.Contains(e, copyTok) {
+				t.Errorf("the token is in ssh's child environment")
+			}
 		}
 	}
 }

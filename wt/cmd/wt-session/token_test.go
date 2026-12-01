@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -243,6 +244,46 @@ func TestTokenImportNoCheckAcceptedTokenIsNotCalledUnverified(t *testing.T) {
 	}
 	if strings.Contains(out, "unverified") || strings.Contains(out, "not checked") {
 		t.Fatalf("an accepted token was called unverified:\n%s", out)
+	}
+}
+
+// TestTokenImportApplyFailureReportsPossiblePartialWrite forces the config
+// lock open to fail after the token step. Why: exit 1 must not claim nothing
+// changed when the token is already replaced and config.toml kept the old URL.
+func TestTokenImportApplyFailureReportsPossiblePartialWrite(t *testing.T) {
+	f, tokPath, cfgPath := importRig(t, impTok)
+	body := strings.Replace(mustRead(t, cfgPath), f.URL, "http://127.0.0.1:1", 1)
+	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lockDir, err := os.MkdirTemp("", "wt-import-lock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(lockDir) })
+	ln, err := net.Listen("unix", filepath.Join(lockDir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	if err := os.Symlink(ln.Addr().String(), cfgPath+".lock"); err != nil {
+		t.Fatal(err)
+	}
+	cfgBefore := mustRead(t, cfgPath)
+	out, err := runImport(t, impTok+"\n", "--url", f.URL)
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	for _, want := range []string{"token file may already hold the new token", "[model-server] is unchanged", "run the import again"} {
+		if !strings.Contains(out+err.Error(), want) {
+			t.Errorf("output lacks %q:\n%s%v", want, out, err)
+		}
+	}
+	if mustRead(t, tokPath) != impTok+"\n" {
+		t.Fatal("the fixture did not reach the token-written partial state")
+	}
+	if mustRead(t, cfgPath) != cfgBefore {
+		t.Fatal("the fixture did not leave config.toml unchanged")
 	}
 }
 
