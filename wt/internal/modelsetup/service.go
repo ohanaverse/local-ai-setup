@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
@@ -94,7 +96,21 @@ type TokenFileState struct {
 	HasKind bool
 	Perm    os.FileMode
 	ModTime time.Time
-	// Fingerprint and Short are filled by a later change; empty for now.
+	// Symlink is whether Path is a symlink; LinkTarget is its target as
+	// Readlink gives it, cleaned with modelping.Clean.
+	Symlink    bool
+	LinkTarget string
+	// IsDir is whether Path (followed) is a directory.
+	IsDir bool
+	// Dangling is whether Path is a symlink whose target does not exist
+	// (Exists is still true: the link itself is there).
+	Dangling bool
+	// NotOwned is whether the file's owner is not this host's user; an
+	// unknown owner counts as owned.
+	NotOwned bool
+	// Fingerprint (tokenfile.Fingerprint) and Short are filled when the file
+	// was read and holds a token. A loose file is never read, so it has
+	// neither. The token itself is never stored.
 	Fingerprint string
 	Short       bool
 }
@@ -203,12 +219,14 @@ func observeSessions(ctx context.Context, env Env, r RecordState) SessionsState 
 }
 
 // readTokenFile reads the token file through env.FS in tokenfile.Load's
-// order: Stat, CheckMode (a loose file is never read), ReadFile, Parse. The
-// token is checked and dropped; it reaches no field and no error text.
+// order, with the path's own facts first: Lstat (a symlink reads its target
+// through Readlink), Stat of what the path resolves to, CheckMode (a loose
+// file is never read), ReadFile, Parse. The token is checked and dropped; its
+// fingerprint and length class are the only things kept, and it reaches no
+// other field and no error text.
 func readTokenFile(env Env, path string) TokenFileState {
 	ts := TokenFileState{Path: path}
-	info, err := env.FS.Stat(path)
-	if err != nil {
+	notFound := func(err error) {
 		ts.Kind, ts.HasKind = tokenfile.KindStat, true
 		if errors.Is(err, fs.ErrNotExist) {
 			ts.Problem = fmt.Sprintf("token file %s does not exist; run wt-model setup", path)
@@ -216,15 +234,46 @@ func readTokenFile(env Env, path string) TokenFileState {
 			ts.Exists = true
 			ts.Problem = tokenProblem(&tokenfile.Error{Path: path, Kind: tokenfile.KindStat, Detail: fsReason(err), Err: err})
 		}
+	}
+	li, err := env.FS.Lstat(path)
+	if err != nil {
+		notFound(err)
 		return ts
 	}
-	ts.Exists, ts.Perm, ts.ModTime = true, info.Mode().Perm(), info.ModTime()
+	ts.Exists = true
+	if li.Mode()&fs.ModeSymlink != 0 {
+		ts.Symlink = true
+		if target, err := env.FS.Readlink(path); err == nil {
+			ts.LinkTarget = modelping.Clean(target)
+		}
+	}
+	info, err := env.FS.Stat(path)
+	if err != nil {
+		if ts.Symlink && errors.Is(err, fs.ErrNotExist) {
+			ts.Dangling = true
+			ts.Kind, ts.HasKind = tokenfile.KindStat, true
+			ts.Problem = fmt.Sprintf("token file %s is a symlink to %s, which does not exist; run wt-model setup", path, ts.LinkTarget)
+			return ts
+		}
+		ts.Exists = false
+		notFound(err)
+		return ts
+	}
+	ts.Perm, ts.ModTime = info.Mode().Perm(), info.ModTime()
+	if uid, known := fileOwner(info); known && uid != env.Host.UID() {
+		ts.NotOwned = true
+	}
 	fail := func(err error) {
 		var te *tokenfile.Error
 		if errors.As(err, &te) {
 			ts.Kind, ts.HasKind = te.Kind, true
 		}
 		ts.Problem = tokenProblem(err)
+	}
+	if info.IsDir() {
+		ts.IsDir = true
+		fail(&tokenfile.Error{Path: path, Kind: tokenfile.KindRead, Detail: "is a directory"})
+		return ts
 	}
 	if err := tokenfile.CheckMode(path, ts.Perm); err != nil {
 		fail(err)
@@ -237,8 +286,23 @@ func readTokenFile(env Env, path string) TokenFileState {
 	}
 	if _, err := tokenfile.Parse(path, ts.Perm, raw); err != nil {
 		fail(err)
+		return ts
+	}
+	// Parse trims the same way; its token is not returned for an empty file,
+	// and a good one is taken here only to be fingerprinted and dropped.
+	if tok := strings.TrimSpace(string(raw)); tok != "" {
+		ts.Fingerprint, ts.Short = tokenfile.Fingerprint(tok), tokenfile.Short(tok)
 	}
 	return ts
+}
+
+// fileOwner is the owner uid a file's info carries, and false when the info
+// has none (a test's fake, or a file system that reports none).
+func fileOwner(info fs.FileInfo) (uid int, known bool) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		return int(st.Uid), true
+	}
+	return 0, false
 }
 
 // fsReason is the OS reason of a file call's error without the operation and

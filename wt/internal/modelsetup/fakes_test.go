@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,6 +37,13 @@ type fakeEnv struct {
 	// Lstat sees them, Stat and ReadFile report them absent.
 	dangling  map[string]bool
 	backupErr error
+	// links maps a path to the target the symlink there names: Lstat sees a
+	// symlink, Stat and ReadFile follow it to files[target], Readlink returns
+	// the target. dirs holds paths that are directories; owners the owner uid
+	// by path (absent: unknown, which readTokenFile treats as owned).
+	links  map[string]string
+	dirs   map[string]bool
+	owners map[string]int
 
 	// Launchd.
 	launchdUnavailable bool
@@ -153,6 +161,10 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	return &fakeEnv{
 		t:            t,
 		files:        map[string][]byte{},
+		dangling:     map[string]bool{},
+		links:        map[string]string{},
+		dirs:         map[string]bool{},
+		owners:       map[string]int{},
 		modes:        map[string]os.FileMode{},
 		jobs:         map[string]LaunchdJob{},
 		lingering:    map[string]int{},
@@ -284,10 +296,13 @@ func (f *fakeEnv) called(prefix string) bool {
 type fakeFS struct{ f *fakeEnv }
 
 type fakeInfo struct {
-	name string
-	size int
-	mode os.FileMode
-	mod  time.Time
+	name  string
+	size  int
+	mode  os.FileMode
+	mod   time.Time
+	dir   bool
+	owner int
+	owned bool // owner is known; Sys is nil otherwise
 }
 
 // getReply is one canned Net.Get answer.
@@ -301,12 +316,42 @@ func (i fakeInfo) Name() string       { return i.name }
 func (i fakeInfo) Size() int64        { return int64(i.size) }
 func (i fakeInfo) Mode() fs.FileMode  { return i.mode }
 func (i fakeInfo) ModTime() time.Time { return i.mod }
-func (i fakeInfo) IsDir() bool        { return false }
-func (i fakeInfo) Sys() any           { return nil }
+func (i fakeInfo) IsDir() bool        { return i.dir }
+func (i fakeInfo) Sys() any {
+	if !i.owned {
+		return nil
+	}
+	return &syscall.Stat_t{Uid: uint32(i.owner)}
+}
+
+// info is the fake's FileInfo for the file at p whose content and mode are
+// those of the file at src (p itself, or the target of a followed link).
+func (f *fakeEnv) info(p, src string) fakeInfo {
+	i := fakeInfo{name: p, size: len(f.files[src]), mode: f.modes[src], mod: f.modTimes[src], dir: f.dirs[p]}
+	if i.dir {
+		i.mode |= os.ModeDir
+	}
+	for _, k := range []string{p, src} {
+		if uid, ok := f.owners[k]; ok {
+			i.owner, i.owned = uid, true
+			break
+		}
+	}
+	return i
+}
+
+// follow resolves a symlink at p one level (the fake's links are never
+// chained): the target path, or p itself when p is no link.
+func (f *fakeEnv) follow(p string) string {
+	if t, ok := f.links[p]; ok {
+		return t
+	}
+	return p
+}
 
 func (x fakeFS) ReadFile(p string) ([]byte, error) {
 	x.f.rec("FS.ReadFile %s", p)
-	d, ok := x.f.files[p]
+	d, ok := x.f.files[x.f.follow(p)]
 	if !ok {
 		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
 	}
@@ -315,23 +360,33 @@ func (x fakeFS) ReadFile(p string) ([]byte, error) {
 
 func (x fakeFS) Stat(p string) (fs.FileInfo, error) {
 	x.f.rec("FS.Stat %s", p)
-	d, ok := x.f.files[p]
-	if !ok {
+	src := x.f.follow(p)
+	if _, ok := x.f.files[src]; !ok && !x.f.dirs[p] {
 		return nil, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrNotExist}
 	}
-	return fakeInfo{p, len(d), x.f.modes[p], x.f.modTimes[p]}, nil
+	return x.f.info(p, src), nil
 }
 
 func (x fakeFS) Lstat(p string) (fs.FileInfo, error) {
 	x.f.rec("FS.Lstat %s", p)
-	if x.f.dangling[p] {
-		return fakeInfo{p, 0, os.ModeSymlink | 0o777, x.f.modTimes[p]}, nil
+	_, linked := x.f.links[p]
+	if x.f.dangling[p] || linked {
+		return fakeInfo{name: p, mode: os.ModeSymlink | 0o777, mod: x.f.modTimes[p]}, nil
 	}
-	d, ok := x.f.files[p]
-	if !ok {
+	if _, ok := x.f.files[p]; !ok && !x.f.dirs[p] {
 		return nil, &fs.PathError{Op: "lstat", Path: p, Err: fs.ErrNotExist}
 	}
-	return fakeInfo{p, len(d), x.f.modes[p], x.f.modTimes[p]}, nil
+	return x.f.info(p, p), nil
+}
+
+// Readlink returns the target of a fake link, fs.ErrInvalid for a path that
+// is no link (like readlink(2) on a regular file).
+func (x fakeFS) Readlink(p string) (string, error) {
+	x.f.rec("FS.Readlink %s", p)
+	if t, ok := x.f.links[p]; ok {
+		return t, nil
+	}
+	return "", &fs.PathError{Op: "readlink", Path: p, Err: fs.ErrInvalid}
 }
 
 func (x fakeFS) WriteAtomic(p string, d []byte, m os.FileMode) error {
