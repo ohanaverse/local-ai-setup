@@ -42,6 +42,9 @@ Bare `wt-model` prints its help and exits 0.
 | `wt-model served <provider>` | The model ids a local provider's server is serving now | [wt-start-stop.md](wt-start-stop.md#wt-model-served-provider) |
 | `wt-model warm <provider> <model>` | Load a model into a running omlx server with one short request | [wt-start-stop.md](wt-start-stop.md#wt-model-warm-provider-model) |
 | `wt-model stop <provider>\|--all` | Stop every running model of a provider, or every local model, asking first about a model client sessions use | [wt-start-stop.md](wt-start-stop.md) |
+| `wt-model restart [--dry-run] [--yes] [--reload]` | Restart the serve LaunchAgent: one atomic kickstart, or a reload when the plist changed; asks first when client sessions are live | [wt-restart.md](wt-restart.md) |
+| `wt-model token status [--scan-transcripts]` / `wt-model token rotate [--dry-run] [--yes] [--no-restart] [--scan-transcripts]` | Show the token file, whether the running server holds its token, and where copies are; replace the token with a generated one, restart onto it and name the stale copies. Neither prints a token: a fingerprint stands for it | [wt-model.md](wt-model.md#wt-model-token) |
+| `wt-model token copy-to [--url URL] [--remote-wt PATH] [--dry-run] [--yes] HOST` | Send the token to `wt token import` on HOST over ssh, for a remote client; the token goes on stdin only after HOST's ready line, and only its fingerprint is printed | [wt-model.md](wt-model.md#wt-model-token) |
 
 `wt-model stop` takes a provider or `--all`, never a model id: given one it
 is a usage error (exit 1) naming `wt stop <model>`, the session command that
@@ -158,9 +161,24 @@ LiteLLM key, so neither is ever open.
   umask 077; head -c 32 /dev/urandom | base64 > ~/.config/wt-model/server.token
   ```
 
-- To rotate, write a new file (the same command), restart `wt-model serve`
-  and give every client the new token. The old token stops working when the
-  old process ends.
+- To rotate, run `wt-model token rotate` (`--dry-run` first): it writes a new
+  generated token to the same file (the command above, in effect; 0600, the
+  old token is kept nowhere), restarts the server onto it, checks that the new
+  server accepts it and prints the new fingerprint. It then names the files
+  that still hold the old token, and reminds you of the holders no scan can
+  see: running agent sessions (relaunch them) and remote clients (they need the
+  new token). Give every client the new token with
+  `wt-model token copy-to HOST` (ssh runs `wt token import` on HOST; the token
+  goes on stdin only after HOST prints `wt-token-import v1 ready`). The old
+  token stops working when
+  the old process ends. By hand the same steps are: write a new file with the
+  command above, `wt-model restart`, and give every client the new token
+  (by hand: `remote-model-server.token` in each client's agent-wt config home,
+  `~/.config/agent-wt` by default, mode 0600).
+  `wt-model token status` says whether the running server holds the file's
+  token. All three commands show a fingerprint (8 hex characters of a
+  domain-separated SHA-256), never the token; see
+  [wt-model.md](wt-model.md#wt-model-token).
 
 A client sends the token as `Authorization: Bearer TOKEN`. The gateway also
 accepts it as `x-api-key: TOKEN`; when an `Authorization: Bearer` header is
@@ -175,6 +193,50 @@ its own choosing), `api-key`, `x-api-key`, `x-goog-api-key` and
 (#692). A host that names its own key header with LiteLLM's
 `general_settings.litellm_key_header_name`, which wt never writes, has one
 more the gateway does not know; leave it unset.
+
+### Copying the token to a client
+
+`wt-model token copy-to HOST` reads the server's token file on this machine
+and sends it to `wt token import` on HOST over ssh. It is the one path that
+moves a token to another machine without anyone handling its value.
+
+- **The destination is an allowlist, not a denylist**: `[user@]host` with
+  letters, digits, `.`, `_` or `-` (a bracketed IPv6 host too), and neither
+  part may start with `-`. The plan prints the destination ssh resolves
+  (`ssh -G`'s hostname and user) beside the fingerprint, so a `Host` alias
+  that points elsewhere is visible.
+- **The host must already be known**: it must be found in `known_hosts`. An
+  unknown host is accepted only when a terminal answers ssh's own host-key
+  prompt; `--yes` never overrides that, so an agent with `--yes` cannot send
+  the token to a machine the user has never connected to. wt adds no
+  host-key option of its own and honours the user's ssh config.
+- **The ssh options and child environment are fixed**: `-T -o RequestTTY=no
+  -o RemoteCommand=none -o ClearAllForwardings=yes -o PermitLocalCommand=no`,
+  then `--`, HOST and one remote command (`wt token import --handshake`, with
+  a single-quoted `--url 'URL'` when given so IPv6 brackets are not a shell
+  glob; `--remote-wt PATH` replaces `wt` for a remote whose non-login `PATH`
+  lacks `~/.local/bin`). There is no free-form remote command. Before starting
+  ssh, copy-to drops every inherited environment entry whose value contains
+  the token, so `SendEnv` cannot forward it before the handshake.
+- **The handshake comes before the secret**: the token is written to ssh's
+  stdin only after HOST prints `wt-token-import v1 ready`. A remote with an
+  older `wt`, a shell startup that eats stdin, or any other program never
+  prints it, and nothing is sent: ssh is killed and the command says what it
+  saw, cleaned.
+- **Remote output is relayed cleaned and redacted**: flattened, bounded to a
+  few lines, with any occurrence of the token replaced by `[redacted]`.
+- `--url` is optional: when the client has a stored url, the import keeps it;
+  when it has none and none was passed, the remote import fails before writing
+  anything and names the exact rerun. The rerun uses `https://` for a TLS
+  server (from its runtime record, or the stopped server's `[gateway]`
+  certificate), with `ca_file`/`WT_MODEL_CA_FILE` guidance; it never suggests
+  plain http to such a server. A server that listens on loopback only draws a
+  warning before anything is sent (a remote client cannot reach it).
+
+Exit codes: `0` sent and imported (or `--dry-run`); `1` could not start (a bad
+host, url or `--remote-wt`, an unknown host with no terminal, no ssh, no
+usable token file), nothing sent; `2` the handshake never came or the remote
+import failed; `3` approval missing or declined.
 
 ## Proxy url and key
 
@@ -213,6 +275,19 @@ reader resolves it — the key is never printed, only masked.
   mode off at the next `serve` restart (the safe direction) and brings serve
   back on plain HTTP (sessions configured with `https://` then fail at the
   handshake, never in clear).
+- The same `config.toml` may hold a `[cloud_sync]` table with one hand-edited
+  key, `price_refresh = "6h"`, that turns on the scheduled price refresh
+  (off when the key is absent: nothing is fetched unless you ask). The value
+  is a duration string from `1h` to `168h` (`"90m"` is too short; `"1d"` is
+  not a duration, write `"24h"`). Serve reads it once, at start (restart it
+  after an edit), says `wt-model: refreshing OpenRouter prices every 6h0m0s
+  (the first in 2m0s)` after its announce line, and then runs the OpenRouter
+  flow of `wt-model cloud-sync` on that schedule: the first run two minutes
+  after the start, then every interval. A value that is not a string, not a
+  duration, or outside the range is off with one `wt-model: warning:` line
+  naming the key and what is wrong (never the value). What a run does and
+  never does is in [wt-cloud-sync.md](wt-cloud-sync.md#scheduled-price-refresh).
+  `litellm set` and `wt-model gateway` keep the table as written.
 - The same `config.toml` may hold a `[scoring]` table with one hand-edited
   key, `file = "/Users/user_name/.config/local-ai/scores.toml"`: the scores
   file wt-model reads (a leading `~` is expanded; a relative path is kept as
@@ -389,10 +464,12 @@ tls_key  = "~/.config/wt-model/tls/server.key"
   and waits on the new url. The Mode tab swaps only the scheme of a stored
   loopback url (`127.0.0.1`, `::1`, `localhost`, any port; a non-loopback or
   hand-written url is kept) and, since a session cannot restart serve, notes
-  that it must be restarted on the host (`wt-model setup` does it).
-- **Rotation and renewal.** Replace both files and reload the LaunchAgent
-  ([Renewal and rotation](#renewal-and-rotation)). There is no hot reload,
-  and a restart cuts the streams in flight.
+  that it must be restarted on the host (`wt-model setup` or
+  `wt-model restart` does it).
+- **Rotation and renewal.** Replace both files and run `wt-model restart`
+  ([Renewal and rotation](#renewal-and-rotation)); it refuses, before it
+  stops anything, a key pair serve would refuse. There is no hot reload, and
+  a restart cuts the streams in flight.
 
 ### Making a certificate
 
@@ -461,15 +538,14 @@ is to be confirmed by the phase 3 live check (#597).
 2. Restart the serve LaunchAgent:
 
    ```bash
-   launchctl bootout gui/$(id -u)/local.wt-model.serve
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wt-model.serve.plist
+   wt-model restart
    ```
 
    Run it from a terminal that does not depend on the gateway (not from an
-   agent session that reaches its model through this server: the bootout
-   ends that session's requests). Do not use `launchctl kickstart -k` for
-   it: that restarts the job launchd already holds, while bootout then
-   bootstrap loads it afresh.
+   agent session that reaches its model through this server: the restart
+   ends that session's requests). `wt-model restart` reloads (bootout, then
+   bootstrap) by itself when the plist's arguments differ from the loaded
+   job's.
 3. A session machine that copied the old self-signed certificate as its
    `ca_file` needs the new one copied too.
 
@@ -755,6 +831,8 @@ server elsewhere (remote)", the mirror of the Mode tab's local pointer note.
   changes nothing else. A plan that restarts or unloads a running LiteLLM or
   wt-model (`launchctl kickstart -k`, `bootout`) says so: requests in flight
   are cut at once, unlike `wt-model litellm restart`, which lets them finish.
+  The same restart, without the rest of the plan, is
+  [`wt-model restart`](wt-restart.md).
   A key rotation reloads LiteLLM (it unloads the job and bootstraps the edited
   plist; a `kickstart -k` would restart the definition launchd already holds,
   with the old key), so LiteLLM is down for the reload, about 15 seconds.
@@ -767,6 +845,28 @@ server elsewhere (remote)", the mirror of the Mode tab's local pointer note.
   another listen or token file, still refuses.
   Every other plan, and a rotate with that agent not loaded, still refuses to
   touch it.
+  `T` rotates the local server's token, as `wt-model token rotate` does, with
+  the same plan: it lists each step, asks (default no) naming the client
+  sessions it cuts, then writes a new token file, restarts the server onto it,
+  checks that the server accepts it, and shows the new fingerprint with the
+  stale-copy report (names only) on a result screen. The key follows the
+  server's token file, not a session copy chosen by `WT_MODEL_TOKEN`,
+  `WT_MODEL_TOKEN_FILE` or `[model-server] token_file`. It acts only in local
+  mode with a local LaunchAgent and that served file present; otherwise its
+  status line says why and nothing is changed. Under the setup lock, the apply
+  re-reads the service and refuses a plan whose target, plist, listen address
+  or restart kind changed (or which now refuses), before any write or restart.
+  The stale-copy report appears whenever the token write completed, even when
+  the restart or verification failed; an unreadable old token says no scan was
+  made, and a clean scan says no known file holds it. A failed durable write is
+  called unconfirmed, never certainly unchanged, and points at
+  `wt-model token status`. The tab never shows a token, only the fingerprint.
+  It has no `--no-restart` and does not scan agent transcripts. When either is
+  wanted, run `wt-model token rotate --no-restart` or
+  `wt-model token rotate --scan-transcripts` instead of `T`; a later scan
+  cannot find the token an earlier rotation replaced. Run T from a plain
+  terminal, not from a session that reaches its model through
+  this server: the restart cuts that session's next request.
   One apply runs at a time on a machine: a second `wt-model setup` or
   `wt config` apply waits for the first to finish, on
   `~/.config/wt-model/setup.lock` (a plain lock file, never removed), and

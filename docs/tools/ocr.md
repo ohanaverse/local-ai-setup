@@ -190,6 +190,9 @@ although the token, the server and `api_key_cmd` are all fine (found 2026-11-30;
   `HOME`, a fake `server.token`, `url` at a local listener that prints request
   headers) at it: the request carries both `Authorization` and
   `X-Wt-Model-Token`. Never print the real token's value.
+- **Is the token stale?** No: the 401 above carries a valid token. To tell a
+  stale token file from a good one without printing either, run
+  `wt-model token status` on the server host (it compares fingerprints).
 
 The gateway is `wt-model serve`, kept up by the LaunchAgent
 `local.wt-model.serve`; `cat ~/.config/wt-model/serve.json` shows its pid and
@@ -223,11 +226,10 @@ aliases don't use it. The general VM/two-machine layout is
    Editing the managed `local.wt-model.serve` plist's `--listen` instead is a
    **temporary test only** — wt owns that plist and keeps it loopback-only:
    - the edit is inert until the job is reloaded (a loaded job serves its old
-     arguments; `wt-model setup` itself always follows a plist change with a
-     bootout/bootstrap for exactly that reason):
+     arguments). `wt-model restart` reloads the job because the plist's
+     arguments changed:
      ```bash
-     launchctl bootout gui/$(id -u)/local.wt-model.serve
-     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.wt-model.serve.plist
+     wt-model restart
      ```
    - while the plist holds a non-loopback address, every `wt-model setup`
      local-mode run refuses with `listen address <addr> is not loopback`
@@ -235,8 +237,9 @@ aliases don't use it. The general VM/two-machine layout is
      listen from the managed plist;
    - entering the suggested `127.0.0.1:<port>` there still applies, and the
      plan's **overwrite** of wt's plist silently restores loopback — dropping
-     the VM bind. Put the loopback address back and reload yourself once the
-     test is done, or expect setup to rewrite it on the next local apply.
+     the VM bind. Put the loopback address back and run `wt-model restart`
+     once the test is done, or expect setup to rewrite it on the next local
+     apply.
 2. **VM — get the token onto the VM.** The canonical spot is
    `~/.config/agent-wt/remote-model-server.token` (0600), which `wt config`'s
    Mode tab → `remote` writes when it pings a remote server and saves a pasted

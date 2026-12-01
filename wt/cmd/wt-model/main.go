@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
@@ -32,6 +33,9 @@ var version = "0.1.0"
 type serveRuntime struct {
 	Record    servestate.Store
 	StartSync func(ctx context.Context, cfg *config.Config, errOut io.Writer)
+	// PriceRefreshFirst is how long serve waits before its first scheduled
+	// price refresh (priceRefreshFirstDelay when zero); a test shortens it.
+	PriceRefreshFirst time.Duration
 }
 
 // rootCmd builds the wt-model command tree; mk supplies the server's
@@ -58,7 +62,7 @@ func rootCmdOver(mk depsFactory, h *host, rt serveRuntime) *cobra.Command {
 	root.SetVersionTemplate("wt-model {{.Version}}\n")
 	// One host config for the whole tree: every admin command reads the
 	// registry through the same h.
-	root.AddCommand(serveCmd(mk, rt, h), litellmCmd(h), modelCmd(h, rt.Record), setupCmd(h, rt.Record), servedCmd(h), warmCmd(h), cloudSyncCmd(h), stopCmd(h, rt.Record), aliasCmd(h, rt.Record), gatewayCmd(h), usageCmd(h), identityCmd(h))
+	root.AddCommand(serveCmd(mk, rt, h), litellmCmd(h), modelCmd(h, rt.Record), setupCmd(h, rt.Record), servedCmd(h), warmCmd(h), cloudSyncCmd(h), stopCmd(h, rt.Record), tokenCmd(h, rt.Record), restartCmd(h, rt.Record), aliasCmd(h, rt.Record), gatewayCmd(h), usageCmd(h), identityCmd(h))
 	silenceUsageOnError(root)
 	return root
 }

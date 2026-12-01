@@ -237,11 +237,16 @@ each flip reported as a price update and written to LiteLLM's routes.
 - **What uses which price.** The model picker applies the rows: it shows,
   and sorts by, the level in force when it opens, marked `~` ([The price
   the picker shows](#the-price-the-picker-shows)). LiteLLM's route carries
-  the model's own price, the dearest level, at every hour. LiteLLM logs
-  OpenRouter's own cost figure for a request where it reads one and prices
-  the request from the route where it does not; for those requests, in the
-  hours another level applies, the spend `wt usage` shows is higher than
-  what was charged. It is not lower as long as the dearest level is also
+  the model's own price, the dearest level, and, when the model has exactly
+  one `openrouter` row, that row as `model_info.off_peak_pricing`, so the
+  route bills the row's hours at its level ([What LiteLLM bills in the
+  off-peak hours](#what-litellm-bills-in-the-off-peak-hours)). A model with
+  several levels has more than LiteLLM's one off-peak tier can hold: the
+  sync warns and the route bills the dearest level at every hour. LiteLLM
+  logs OpenRouter's own cost figure for a request where it reads one and
+  prices the request from the route where it does not; for those requests,
+  in the hours another level applies and the route has no block, the spend
+  `wt usage` shows is higher than what was charged. It is not lower as long as the dearest level is also
   the highest on input and cached input, which wt does not check. (Which
   requests are priced from the route depends on the API the agent speaks
   and on the LiteLLM version. With LiteLLM 1.103.1 it was the Responses
@@ -283,8 +288,11 @@ is refused, nothing is stamped and the stale-pricing notice stays.
 - **A listed price can still differ between two syncs** for a reason that
   is not the clock: [A listed price that moves between
   syncs](#a-listed-price-that-moves-between-syncs).
-- **Only the picker follows the clock.** The route, and spend computed
-  from it, use the dearest level at every hour.
+- **The picker follows the clock itself; the route follows LiteLLM's.** A
+  model with exactly one `openrouter` row bills that row's hours at its
+  level; a model with several levels uses the dearest level at every hour
+  ([What LiteLLM bills in the off-peak
+  hours](#what-litellm-bills-in-the-off-peak-hours)).
 - **A row of the model that breaks the registry's rules** (one written by
   hand: [A row you write by hand](#a-row-you-write-by-hand)) makes wt
   refuse to write that model, and the openrouter flow stamps every model
@@ -371,7 +379,9 @@ route sync) LiteLLM's routes.
   kept. The model picker applies the row: outside ollama's peak hours it shows the
   off-peak price ([The price the picker
   shows](#the-price-the-picker-shows)). LiteLLM's route carries the peak
-  price at every hour.
+  price as its flat rate and the row as `model_info.off_peak_pricing`, so
+  it bills the off-peak hours at the off-peak price ([What LiteLLM bills in
+  the off-peak hours](#what-litellm-bills-in-the-off-peak-hours)).
 - **Local models are never touched.** Only ollama cloud entries and `*:cloud`
   / `*-cloud` tags are in scope. An entry marked `location = "cloud"` whose
   `model_name` is not a cloud tag is removed from the registry like any other
@@ -776,9 +786,35 @@ reads them. For every model, the picker's COST column uses the price **in force 
   and when it is rebuilt after a start attempt. A picker left open across a
   window boundary keeps the prices and the order it opened with; reopen it
   for the new ones.
-- **Only the picker follows the clock.** LiteLLM's route, and so any spend
-  LiteLLM computes from it, uses the model's own price at every hour, and
-  `wt-model model list` shows no price at all.
+- **The picker reads the clock when it is built.** `wt-model model list`
+  shows no price at all. What LiteLLM bills is a separate rule, next.
+
+### What LiteLLM bills in the off-peak hours
+
+LiteLLM prices a request when it is served, from its route. A route carries
+the model's flat prices and, where the registry's `cost.time_prices` can be
+expressed in it, a `model_info.off_peak_pricing` block that LiteLLM applies
+to the hours it names (UTC). `wt-model litellm sync` (and every route write)
+builds the block, and a changed block replaces the stored route once, as a
+changed price does.
+
+- **What maps:** a model with exactly one `time_prices` row that the
+  registry accepts and whose `timezone` is `UTC`, which is every row
+  `cloud-sync` writes for a model with one off-peak level. Each window keeps
+  its meaning, a window belongs to the weekday it starts on, and one that
+  runs past midnight is cut at midnight. Each rate the row leaves unset is
+  the flat price, and the cache price is on both cache keys.
+- **What is skipped, with a warning from the sync** (`<id>: ...`): a model
+  with two or more accepted rows (LiteLLM holds one off-peak tier, so an
+  OpenRouter model with several levels is skipped whole), and a row whose
+  timezone is not `UTC` (LiteLLM's hours are UTC, and a zone with daylight
+  saving moves its hours against UTC during the year). The route then bills
+  the flat price at every hour. A row the registry refuses is not applied
+  anywhere and gets no warning.
+- **A model's own `model_info.off_peak_pricing` wins** over the one derived
+  from its rows, as any hand-written `model_info` key does.
+- **Requests already logged are not repriced.** Only requests served after
+  the route was replaced use the block.
 
 ### A row you write by hand
 
@@ -837,6 +873,48 @@ with `wt: config error: parse <registry>: toml: line N (last key
 "models.cost.time_prices.windows"): incompatible types: TOML value has type
 string; destination has type slice (fix that file by hand)` until that line
 is fixed, as for a wrong type anywhere else in the registry.
+
+## Scheduled price refresh
+
+OpenRouter changes prices, and a price in the registry is read when a
+request is logged, so a price that is a week old bills a week of requests
+at the wrong rate. `wt-model serve` can run the refresh itself. It is off
+until the wt-model home's `config.toml` says
+
+```toml
+[cloud_sync]
+price_refresh = "6h"
+```
+
+(a duration from `1h` to `168h`; serve reads it at start; the keys and
+warnings are in [wt-model-server.md](wt-model-server.md)). Serve then runs
+the openrouter flow two minutes after it starts and every interval after
+that, the way `wt-model cloud-sync --only openrouter --yes` would, with
+three limits that make an unattended run safe:
+
+- **Only OpenRouter's list is read.** The ollama flow can pull and delete
+  models and has no prices-only mode, so it is never run on a schedule.
+  Ollama's prices change with `wt-model cloud-sync` run by hand.
+- **No removal is approved.** A plan that removes a model (one OpenRouter no
+  longer lists) is refused whole, as a `--yes` run without the digest is
+  (exit 5 there), so the run writes nothing: no price update either. The
+  log says so and names the command that shows the removal; approve it
+  with the digest from `wt-model cloud-sync --only openrouter --dry-run`
+  and the schedule carries on from the next run. A refusal repeats each
+  interval until then, which is the point: it is meant to be noticed.
+- **Routes are synced only when a price changed**, as for a run by hand. A
+  database route is replaced with no proxy restart; a route in
+  `config.yaml` restarts the proxy once (see [the routes](internals/litellm-routes.md)).
+
+Each run leaves lines in serve's log (the LaunchAgent's stderr), all
+starting `wt-model: price refresh: `: the summary
+(`refreshed 2 model(s); 1 price(s) changed`, or `no OpenRouter-priced model
+in the registry; nothing to refresh`), the plan's warnings, the route
+sync's lines, and for a run that did not apply, the plan's error and a
+`not applied: …` line naming the dry run. A run that fails (OpenRouter
+unreachable, a registry row that will not load) is the same lines; the next
+interval is its retry, and serve never stops for it. A refresh stamps the
+models it matches, so it clears the stale-pricing notice below.
 
 ## The stale-pricing notice
 

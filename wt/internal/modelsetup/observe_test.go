@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelping"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/tokenfile"
 )
 
 const (
@@ -83,6 +86,40 @@ func TestObserveRecognisesAManagedAndAnUnmanagedPlist(t *testing.T) {
 	}
 }
 
+// TestObserveServedTokenIgnoresSessionTokenOverrides pins the distinction
+// between the token a session would send and the server file T would rotate:
+// a literal WT_MODEL_TOKEN or a missing WT_MODEL_TOKEN_FILE/stored client copy
+// can win the session choice while the managed agent's sound file remains the
+// served target. The Setup key must see that target, not the session's choice.
+func TestObserveServedTokenIgnoresSessionTokenOverrides(t *testing.T) {
+	served := svcHome + "/.config/wt-model/server.token"
+	missing := svcHome + "/.config/agent-wt/missing-client.token"
+	cases := []struct {
+		name        string
+		setup       func(f *fakeEnv)
+		sessionPath string
+	}{
+		{"environment file", func(f *fakeEnv) { f.env["WT_MODEL_TOKEN_FILE"] = missing }, missing},
+		{"literal environment token", func(f *fakeEnv) { f.env["WT_MODEL_TOKEN"] = obsFakeToken }, ""},
+		{"stored client file", func(f *fakeEnv) { f.configFile.Table.TokenFile = missing }, missing},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := obsConfigured(t)
+			f.putFile(served, obsFakeToken+"\n", 0o600)
+			f.putFile(obsAgentPath, string(RenderAgentPlist(AgentSpec{Binary: "/b/wt-model", Listen: DefaultListen, TokenFile: served, Path: "/bin", Home: svcHome})), 0o600)
+			c.setup(f)
+			st := Observe(context.Background(), f.Env(), ObserveOptions{SkipLiteLLMProbe: true})
+			if st.Token.Path != c.sessionPath {
+				t.Errorf("session Token.Path = %q, want %q", st.Token.Path, c.sessionPath)
+			}
+			if st.ServedToken.Path != served || !st.ServedToken.Exists || st.ServedToken.Problem != "" {
+				t.Errorf("ServedToken = %+v, want the sound agent file %s", st.ServedToken, served)
+			}
+		})
+	}
+}
+
 // TestObserveListenerOursVersusForeign pins that a listener is Ours only when
 // its pid is the LaunchAgent job's pid.
 func TestObserveListenerOursVersusForeign(t *testing.T) {
@@ -148,6 +185,145 @@ func TestObserveNeverPrintsASecret(t *testing.T) {
 			if strings.HasPrefix(c, w) {
 				t.Errorf("Observe wrote: %s", c)
 			}
+		}
+	}
+}
+
+// TestObserveFillsTokenCheckInLocalMode pins the Setup tab's token check:
+// in local mode with a sound token file and a ping made, the check carries the
+// file's fingerprint and what the one ping Observe made said (accepted,
+// refused with 401, or no answer); a loose or missing file, and the remote and
+// native modes, leave it zero. It matters because the row says whether the
+// server holds the file's token, and must claim that only on evidence; no
+// token may reach the State.
+func TestObserveFillsTokenCheckInLocalMode(t *testing.T) {
+	fp := tokenfile.Fingerprint(obsFakeToken)
+	good := modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+	cases := []struct {
+		name  string
+		setup func(f *fakeEnv)
+		want  TokenCheck
+	}{
+		{"accepted", func(f *fakeEnv) { f.ping = good }, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsYes}},
+		{"refused", func(f *fakeEnv) { f.pingErr = &modelping.UnauthorizedError{Addr: "http://127.0.0.1:8787"} }, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsNo}},
+		{"no answer", func(f *fakeEnv) { f.pingErr = errors.New("connection refused") }, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsUnreachable}},
+		{"loose file", func(f *fakeEnv) { f.ping = good; f.modes[obsTokenPath] = 0o644 }, TokenCheck{}},
+		{"missing file", func(f *fakeEnv) { f.ping = good; delete(f.files, obsTokenPath) }, TokenCheck{}},
+		{"remote", func(f *fakeEnv) { f.ping = good; f.configFile.Table.Mode = "remote" }, TokenCheck{}},
+		{"native", func(f *fakeEnv) { f.ping = good; f.configFile.Table.Mode = "native" }, TokenCheck{}},
+	}
+	for _, c := range cases {
+		f := obsConfigured(t)
+		c.setup(f)
+		st := Observe(context.Background(), f.Env(), ObserveOptions{})
+		if st.TokenCheck != c.want {
+			t.Errorf("%s: TokenCheck = %+v, want %+v", c.name, st.TokenCheck, c.want)
+		}
+		if strings.Contains(fmt.Sprintf("%+v", st.TokenCheck), obsFakeToken) {
+			t.Errorf("%s: TokenCheck holds the token", c.name)
+		}
+	}
+}
+
+// TestObserveLeavesTokenCheckUncheckedWhenAnEnvOverrideChangedThePing pins
+// that WT_MODEL_TOKEN (a literal beats the file) and WT_MODEL_URL (it points
+// the ping elsewhere) leave the check unchecked: the ping did not use the
+// file's token against the local server, so the row must not say what the
+// file holds.
+func TestObserveLeavesTokenCheckUncheckedWhenAnEnvOverrideChangedThePing(t *testing.T) {
+	for name, set := range map[string]func(f *fakeEnv){
+		"WT_MODEL_TOKEN": func(f *fakeEnv) { f.env["WT_MODEL_TOKEN"] = "tok-OTHER-0123456789" },
+		"WT_MODEL_URL":   func(f *fakeEnv) { f.env["WT_MODEL_URL"] = "http://127.0.0.1:9999" },
+	} {
+		f := obsConfigured(t)
+		f.ping = modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+		set(f)
+		st := Observe(context.Background(), f.Env(), ObserveOptions{})
+		if !st.Server.Checked {
+			t.Errorf("%s: the ping was not made, so the case proves nothing: %+v", name, st.Server)
+		}
+		if st.TokenCheck != (TokenCheck{}) {
+			t.Errorf("%s: TokenCheck = %+v, want unchecked", name, st.TokenCheck)
+		}
+	}
+}
+
+// TestObserveLeavesTokenCheckUncheckedWhenTheCheckedFileIsNotTheServedOne pins
+// that the Setup tab's token check claims nothing when the file the ping used
+// (a stored [model-server] token_file, or WT_MODEL_TOKEN_FILE) is another path
+// than the LaunchAgent's --token-file, while the same file named through the
+// environment still checks. It matters because a stale *copy* gets a 401 too:
+// reporting "restart needed (press R)" there would have the user restart the
+// server — cutting every client session — without changing what the copy
+// holds, and `token status` judges the served file, not the copy.
+func TestObserveLeavesTokenCheckUncheckedWhenTheCheckedFileIsNotTheServedOne(t *testing.T) {
+	const copyPath = "/Users/user_name/.config/agent-wt/copy.token"
+	setup := func(t *testing.T) *fakeEnv {
+		f := obsConfigured(t)
+		f.files[obsAgentPath] = RenderAgentPlist(AgentSpec{Binary: "/b/wt-model", Listen: DefaultListen, TokenFile: obsTokenPath, Path: "/bin", Home: "/h"})
+		f.ping = modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+		f.files[copyPath] = []byte(obsFakeToken + "\n")
+		f.modes[copyPath] = 0o600
+		return f
+	}
+
+	f := setup(t)
+	f.configFile.Table.TokenFile = copyPath
+	st := Observe(context.Background(), f.Env(), ObserveOptions{})
+	if st.Token.Path != copyPath || !st.Server.Checked {
+		t.Fatalf("the case did not ping with the copy: Token = %+v, Server = %+v", st.Token, st.Server)
+	}
+	if st.TokenCheck != (TokenCheck{}) {
+		t.Errorf("a stored token_file naming a copy: TokenCheck = %+v, want unchecked", st.TokenCheck)
+	}
+
+	f = setup(t)
+	f.env["WT_MODEL_TOKEN_FILE"] = copyPath
+	st = Observe(context.Background(), f.Env(), ObserveOptions{})
+	if st.Token.Path != copyPath || st.TokenCheck != (TokenCheck{}) {
+		t.Errorf("WT_MODEL_TOKEN_FILE naming a copy: Token = %+v, TokenCheck = %+v, want unchecked", st.Token, st.TokenCheck)
+	}
+
+	// The same served file named through the environment is still a real
+	// check: only a *different* file silences the row.
+	f = setup(t)
+	f.env["WT_MODEL_TOKEN_FILE"] = obsTokenPath
+	st = Observe(context.Background(), f.Env(), ObserveOptions{})
+	if want := (TokenCheck{Checked: true, Fingerprint: tokenfile.Fingerprint(obsFakeToken), Holds: HoldsYes}); st.TokenCheck != want {
+		t.Errorf("the served file itself through WT_MODEL_TOKEN_FILE: TokenCheck = %+v, want %+v", st.TokenCheck, want)
+	}
+}
+
+// TestObserveLeavesTokenCheckUncheckedWhenThePingWentToAnotherServer pins that
+// a local mode whose stored url is not the local server's (a different host),
+// or whose caller asked for a check url (CheckURL), leaves the token check
+// unchecked, while the stored url that is the local one still checks. It
+// matters because the ping used the file's token against whatever url won, and
+// the row must not say what the local server holds from another server's answer.
+func TestObserveLeavesTokenCheckUncheckedWhenThePingWentToAnotherServer(t *testing.T) {
+	good := modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+	fp := tokenfile.Fingerprint(obsFakeToken)
+	cases := []struct {
+		name string
+		url  string
+		opts ObserveOptions
+		want TokenCheck
+	}{
+		{"stored url is the local one", "http://127.0.0.1:8787", ObserveOptions{}, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsYes}},
+		{"no stored url", "", ObserveOptions{}, TokenCheck{Checked: true, Fingerprint: fp, Holds: HoldsYes}},
+		{"stored url is another host", "http://gpu.example:8787", ObserveOptions{}, TokenCheck{}},
+		{"check url", "", ObserveOptions{ObserveOptions: modelmode.ObserveOptions{CheckURL: "http://127.0.0.1:9999", CheckToken: modelmode.Secret("tok-OTHER-0123456789")}}, TokenCheck{}},
+	}
+	for _, c := range cases {
+		f := obsConfigured(t)
+		f.ping = good
+		f.configFile.Table.URL = c.url
+		st := Observe(context.Background(), f.Env(), c.opts)
+		if !st.Server.Checked {
+			t.Errorf("%s: the ping was not made, so the case proves nothing: %+v", c.name, st.Server)
+		}
+		if st.TokenCheck != c.want {
+			t.Errorf("%s: TokenCheck = %+v, want %+v", c.name, st.TokenCheck, c.want)
 		}
 	}
 }
@@ -426,5 +602,41 @@ func TestObserveReadsTheGatewaySwitch(t *testing.T) {
 	env.Gateway = nil
 	if st := Observe(context.Background(), env, ObserveOptions{}); st.Gateway != (GatewayState{}) {
 		t.Errorf("Gateway = %+v with no seam, want zero", st.Gateway)
+	}
+}
+
+// TestObservePlatformAndAgentMatchObserve pins that the two extracted reads
+// give exactly what Observe reports for the platform and the agent, in a
+// supported host, an unsupported one and one with no plist. ObserveService
+// calls the same two functions, so this is what keeps it and Observe from
+// drifting apart.
+func TestObservePlatformAndAgentMatchObserve(t *testing.T) {
+	managed := string(RenderAgentPlist(AgentSpec{Binary: "/b/wt-model", Listen: DefaultListen, TokenFile: obsTokenPath, Path: "/bin", Home: "/h"}))
+	cases := map[string]func(f *fakeEnv){
+		"darwin with a managed plist and a loaded job": func(f *fakeEnv) {
+			f.putFile(obsAgentPath, managed, 0o644)
+			f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: 7}
+			f.jobArgs = map[string][]string{AgentLabel: {"/b/wt-model", "serve"}}
+		},
+		"not darwin": func(f *fakeEnv) {
+			f.goos = "linux"
+			f.putFile(obsAgentPath, managed, 0o644)
+		},
+		"darwin with no plist": func(f *fakeEnv) {},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := obsConfigured(t)
+			setup(f)
+			ctx := context.Background()
+			want := Observe(ctx, f.Env(), ObserveOptions{})
+			platform := observePlatform(f.Env())
+			if !reflect.DeepEqual(platform, want.Platform) {
+				t.Errorf("observePlatform = %+v, Observe says %+v", platform, want.Platform)
+			}
+			if agent := observeAgent(ctx, f.Env(), platform); !reflect.DeepEqual(agent, want.Agent) {
+				t.Errorf("observeAgent = %+v, Observe says %+v", agent, want.Agent)
+			}
+		})
 	}
 }

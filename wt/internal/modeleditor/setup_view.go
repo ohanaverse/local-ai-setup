@@ -19,7 +19,8 @@ import (
 // predicates the handlers use: the mode keys once an observation is in and
 // nothing is out (the form is inert while busy), down where the chosen mode
 // has fields, a and g while a write may run
-// (setupWriteBlocked), s/x/R for local (setupControlBlocked). c and r both
+// (setupWriteBlocked), T while a token rotation may run (setupRotateBlocked),
+// s/x/R for local (setupControlBlocked). c and r both
 // read the machine again, c to check after a change elsewhere, r to read a
 // config.toml repaired by hand.
 func (m *model) setupHints() []string {
@@ -34,6 +35,9 @@ func (m *model) setupHints() []string {
 	case setupConfirm:
 		if st.prompt == promptGateway {
 			return []string{"y write · n/esc cancel · ctrl+c quit", "y · n/esc · ctrl+c quit"}
+		}
+		if st.prompt == promptRotate {
+			return []string{"y rotate · n/esc cancel · ctrl+c quit", "y · n/esc · ctrl+c quit"}
 		}
 		if st.prompt == promptRunUnused {
 			return []string{"y run · n/esc cancel · ctrl+c quit", "y · n/esc · ctrl+c quit"}
@@ -61,6 +65,11 @@ func (m *model) setupHints() []string {
 		add(hint{"a", "apply"})
 		// g, the subscription switch (#693), is a write like a.
 		keys = append(keys, hint{"g", "gateway"})
+	}
+	if m.setupRotateBlocked() == "" {
+		// T rotates the token the way g is a write: in the first two tiers
+		// only, and never while the rotation is blocked.
+		keys = append(keys, hint{"T", "rotate token"})
 	}
 	if m.setupLiteLLMBlocked() == "" {
 		add(hint{"k", "key"})
@@ -199,21 +208,21 @@ func litellmLines(st modelsetup.State) []editorkit.Line {
 	return append(lines, editorkit.Line{Label: "", Text: "the salt key and provider keys are not checked", Tone: editorkit.ToneDim})
 }
 
-// gatewayRestartAfter is the restart advice in the gateway row and prompt:
-// x then s only in local mode, where those keys work.
+// gatewayRestartAfter is the restart advice in the gateway row: R only in
+// local mode, where that key works.
 func gatewayRestartAfter(mode modelmode.Mode) string {
 	if mode == modelmode.ModeLocal {
-		return "restart serve after (x then s)"
+		return "restart serve after (R, or wt-model restart)"
 	}
-	return "restart serve after (launchctl bootout, then bootstrap)"
+	return "restart serve after (wt-model restart on the host)"
 }
 
 // gatewayRestartPrompt is the parenthesis of the g prompt.
 func gatewayRestartPrompt(mode modelmode.Mode) string {
 	if mode == modelmode.ModeLocal {
-		return "x then s here: bootout, bootstrap"
+		return "R here, or wt-model restart"
 	}
-	return "launchctl bootout, then bootstrap; x and s work only in local mode"
+	return "wt-model restart on the host; R works only in local mode"
 }
 
 // gatewayLine is the status row of the home's [gateway] subscription switch
@@ -232,8 +241,9 @@ func gatewayLine(g modelsetup.GatewayState, mode modelmode.Mode) editorkit.Line 
 // setupStatusLines is the status block: the effective mode and where it
 // came from (with remoteElsewhere under it when that is remote), the url,
 // the token file, the pair, the agent, the server check, the LiteLLM checks,
-// the env-override line and the problems.
-func setupStatusLines(st modelsetup.State, home string) []editorkit.Line {
+// the env-override line and the problems. restartKey is whether R acts now
+// (the token row says "press R" only then).
+func setupStatusLines(st modelsetup.State, home string, restartKey bool) []editorkit.Line {
 	lines := []editorkit.Line{modeview.ModeLine(st.State)}
 	if st.Resolution.Mode == modelmode.ModeRemote {
 		lines = append(lines, editorkit.Line{Label: "", Text: remoteElsewhere, Tone: editorkit.ToneDim})
@@ -243,7 +253,11 @@ func setupStatusLines(st modelsetup.State, home string) []editorkit.Line {
 	if st.Config.ParseErr != "" {
 		pair = editorkit.Line{Label: "pair", Text: "not read", Tone: editorkit.ToneDim}
 	}
-	lines = append(lines, modeview.TokenLine(st.State, home), pair)
+	lines = append(lines, modeview.TokenLine(st.State, home))
+	if l, ok := tokenCheckLine(st.TokenCheck, restartKey); ok {
+		lines = append(lines, l)
+	}
+	lines = append(lines, pair)
 	lines = append(lines, agentLines(st)...)
 	lines = append(lines, modeview.ServerCheckLine(st.State))
 	lines = append(lines, litellmLines(st)...)
@@ -253,6 +267,26 @@ func setupStatusLines(st modelsetup.State, home string) []editorkit.Line {
 		lines = append(lines, env)
 	}
 	return append(lines, modeview.ProblemLines(st.State)...)
+}
+
+// tokenCheckLine continues the token group with whether the server holds the
+// token file's token: nothing when the check was not made or the server did
+// not answer (the server-check row says why). Only the fingerprint shows.
+func tokenCheckLine(tc modelsetup.TokenCheck, restartKey bool) (editorkit.Line, bool) {
+	if !tc.Checked {
+		return editorkit.Line{}, false
+	}
+	head := "ok (" + tc.Fingerprint + "); "
+	switch tc.Holds {
+	case modelsetup.HoldsYes:
+		return editorkit.Line{Text: head + "server holds it", Tone: editorkit.ToneNone}, true
+	case modelsetup.HoldsNo:
+		if restartKey {
+			return editorkit.Line{Text: head + "restart needed (press R)", Tone: editorkit.ToneWarn}, true
+		}
+		return editorkit.Line{Text: head + "server does not hold it", Tone: editorkit.ToneWarn}, true
+	}
+	return editorkit.Line{}, false
 }
 
 // remotePointerNote is the mirror of the Mode tab's local pointer note
@@ -351,7 +385,7 @@ func (m *model) setupBody(room int) string {
 			head = append(head, styles[editorkit.ToneBad].Render(l))
 		}
 	}
-	groups := editorkit.Groups(setupStatusLines(st, m.home), m.width, styles)
+	groups := editorkit.Groups(setupStatusLines(st, m.home, m.setupControlBlocked() == ""), m.width, styles)
 	radios, notes := m.modeChoice()
 	var fieldLines []string
 	if fields := m.setupFieldLines(); len(fields) > 0 {
@@ -413,6 +447,8 @@ func (m *model) setupPromptView(bar string, dim lipgloss.Style) string {
 		}
 		text = "this writes [gateway] subscription_passthrough in the wt-model home's config.toml (a backup is made). serve reads it once, at start: restart it afterwards (" + gatewayRestartPrompt(st.want.Mode) + ")."
 		return editorkit.PromptView(bar, text, "Turn subscription passthrough "+word+"? [y/N]", m.setupHints(), m.width, m.height, dim)
+	case promptRotate:
+		return editorkit.PlanPromptView(bar, st.rotateText, st.rotate.Question+" [y/N]", m.setupHints(), m.width, m.height, dim)
 	case promptReplaceRemote:
 		text = fmt.Sprintf("config.toml says remote: applying %s replaces its url and token. next: to use that server again, set remote on `wt config`'s Mode tab.", st.planWant.Mode)
 		question = "Continue? [y/N]"

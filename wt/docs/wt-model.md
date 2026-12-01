@@ -24,6 +24,7 @@ wt-model identity list|resolve|add|suggest   # which registry rows are the same 
                                   # (a scorer's scores.toml joins through it: wt-scores.md)
 wt-model model add mlx_lm_server <target> --draft <draft> --family F   # a target+draft pairing
 wt-model usage [--since DUR] [--json]   # what each alias and served model handled; see "wt-model usage" below
+wt-model token status|rotate|copy-to  # the server's token file: check it, replace it, send it to a client; see "wt-model token" below
 ```
 
 `wt-model served` and `wt-model warm` (what a provider serves, and loading a model
@@ -751,10 +752,9 @@ unless `--force-in-use`, which also removes redirects in use); a plain
 
 **Upgrade order.** An older `wt-model` refuses every registry write once
 `[[aliases]]` exists, and ignores alias rows (its start, stop and sync neither
-add nor remove them). Run `make install` and restart the serve LaunchAgent
-before the first `alias set`; edit the plist if its program changed, then
-`launchctl bootout` and `bootstrap` it: a `kickstart` alone keeps the old
-loaded definition. Install the server and the clients together: a client
+add nor remove them). Run `make install`, then run `wt-model restart` before
+the first `alias set` (it reloads the job itself when the plist's arguments
+changed, which a `kickstart` alone would not pick up). Install the server and the clients together: a client
 refuses a server whose wire schema differs from its own, in either direction
 (`wt/CHANGELOG.md`, the scores cutover moved it to 3).
 
@@ -959,12 +959,8 @@ leaves one file per change in `backups/`; delete old ones by hand. Asking for wh
 `already on; nothing was changed` and writes nothing, and `--dry-run` says what
 would change and writes nothing.
 
-A change takes effect when serve is started afresh: a bootout then a bootstrap
-(in `wt-model setup` press `x` then `s`; or `launchctl bootout
-gui/<uid>/local.wt-model.serve`, then `launchctl bootstrap gui/<uid>
-~/Library/LaunchAgents/local.wt-model.serve.plist`); the command says so. A
-`kickstart` is not offered: it restarts the definition launchd already holds,
-and `R` is that restart.
+A change takes effect when serve is restarted: run `wt-model restart` (or press
+`R` in `wt-model setup`); the command says so.
 With the mode on, serve checks the proxy for subscription hazards at start and
 then every minute, and turns the mode off at the first hazard (it stays off
 until serve is restarted)
@@ -972,6 +968,203 @@ until serve is restarted)
 
 Exit codes: `0` done (also when nothing needed changing), `1` any failure: a word
 other than `on` or `off`, a `config.toml` that cannot be read or written.
+
+## `wt-model token`
+
+```text
+wt-model token status [--scan-transcripts]
+wt-model token rotate [--dry-run] [--yes] [--no-restart] [--scan-transcripts]
+wt-model token copy-to [--url URL] [--remote-wt PATH] [--dry-run] [--yes] HOST
+```
+
+The model server's token file (the path the `local.wt-model.serve`
+LaunchAgent names with `--token-file`, `~/.config/wt-model/server.token` for a
+setup `wt-model setup` made). None of these commands prints a token, puts one
+in an error or keeps one in a backup: the only thing ever shown is a fingerprint,
+the first 8 hex characters of SHA-256 over a domain label and the token
+(`tokenfile.Fingerprint`). Two copies of a token have the same fingerprint.
+All three commands run on the machine that runs the server.
+
+### `status`
+
+Read-only. It prints a block of rows (an illustrative shape, not live
+output):
+
+```text
+token file   /Users/user_name/.config/wt-model/server.token
+mode         0600 (ok)
+modified     2026-12-01 10:00:00
+fingerprint  1a2b3c4d
+server       pid 4242, listening 127.0.0.1:8787, started 2026-12-01 10:00:05
+server holds this token   yes
+client copies on this machine
+  /Users/user_name/.config/agent-wt/remote-model-server.token   absent
+  files holding the current value: /Users/user_name/.pi/agent/models.json
+```
+
+- The token file: path, mode (a loose mode is flagged with the `chmod 600`
+  fix, and the file is then not read, so there is no fingerprint), modified
+  time and fingerprint. A token shorter than 32 characters adds a warning
+  (also on stderr) that `wt-model token rotate` replaces it.
+- The server: the running server's runtime record (pid, listen address,
+  start time), or `no runtime record`.
+- `server holds this token`: answered by pinging the server with the file's
+  token. `yes`; `no` with the reason (the file changed after the server
+  started, or the server holds a different token: run `wt-model restart`); or
+  `not reachable` with the reason (no record and no listen address, a refused
+  connection, TLS settings that cannot be used).
+- Client copies on this machine: the remote client file
+  `~/.config/agent-wt/remote-model-server.token`, `same`, `differs` or
+  `absent` against the server's token. Then the files that hold the current
+  value, by name only (a `[model-server]` token file on another path shows up
+  there, not as a `same`/`differs` row), and an `orphan` line when an earlier
+  setup left `~/.config/agent-wt/model-server.token`, which nothing reads.
+
+The fixed scan list is: the `[model-server]` token file (when it is another
+path), the remote client file, pi's `~/.pi/agent/models.json`, the slot
+profiles `~/.config/agent-wt/slot-profiles.toml` and
+`~/.config/agent-wt/config.toml`. Each file is read up to 4 MiB at each end
+(first and last); a larger or unreadable one is named as not fully scanned.
+Names only, never a line of any file.
+
+`--scan-transcripts` adds the agents' session transcripts
+(`~/.claude/projects`, pi's sessions). It is off by default because those
+directories can be large, and it is bounded by 20 seconds for all roots
+together, with no file-count cap: a large transcript directory is read to the
+end unless the time runs out. A root that hit the bound is printed as
+`not fully scanned: ROOT: stopped after the 20s time bound`, and a root with
+transcripts over 4 MiB (read at both ends, so a token appended late in a long
+session is still found; their middle is not read) adds one
+`not fully scanned: ROOT: N transcripts over 4 MiB were only partly read`
+line, so a clean result is never mistaken for a complete one.
+
+Exit codes: `0` printed, whatever the state (a loose file included); `1` no
+readable token file (missing, a directory, a dangling link) or a
+`config.toml` that cannot be read, the block printed first; `2` and `3` are not
+used.
+
+### `rotate`
+
+Replaces the token file with a generated token (32 random bytes, base64, mode
+0600: what `umask 077; head -c 32 /dev/urandom | base64 > FILE` makes by hand,
+which stays the fallback), restarts the server onto it, checks that the new
+server accepts it and prints the new fingerprint. The old token is kept
+nowhere: no backup.
+
+Every refusal comes before anything is written: a token file that is a
+symlink (the refusal names the resolved target, an absolute path even for a
+relative dotfiles link, and the way out is to set the token file to it or
+replace the link with a file), a directory or another user's; a server that
+is not the agent's own
+(a live runtime record that names another server than the plist's); an agent that cannot be restarted (an unmanaged plist that is
+not loaded or lacks `--listen` or `--token-file`, a bad `[gateway]` TLS pair).
+`wt-model restart`'s refusals apply, as rotate restarts through the same
+engine. It prints the plan, then asks (`--yes` answers). The restart cuts the
+in-flight requests of the server's client sessions, and the question says
+how many sessions use it. With no terminal and no `--yes` it exits 3 and
+changes nothing. `--dry-run` prints the plan and changes nothing. After
+confirmation, the apply re-reads the service under the setup lock without
+asking for client sessions again. A fresh refusal or a changed token file,
+plist, listen address or restart kind stops it before any write or restart
+(exit 1, nothing changed); otherwise the wait uses the runtime record read
+under that lock, so another restart completed while the question was open is
+not accepted as this one's new server.
+
+After a successful rotation it prints `wt-model: token rotated: fingerprint XXXXXXXX`,
+then the stale-copy report: the known files that still hold the old token
+(`files still holding the old token: ...`, or `no known file holds the old
+token`), any location not fully scanned, and two reminders for the holders
+no scan can see: running agent sessions hold the old token in their
+environment (relaunch them), and remote clients hold their own copy (send the
+new token with `wt-model token copy-to HOST`). The scan reads the same fixed
+list as `status`; `--scan-transcripts` adds the transcripts, with the same
+bounds. The report is printed whenever the new token was written, including on
+the exit-2 path where the restart could not be confirmed: the old token is
+kept nowhere and `token status` scans for the *new* value, so that output is
+the only record of the copies still holding the old one. When the old token
+could not be read (the file was missing, empty or unreadable) the report says
+`the old token could not be read: no scan for its copies was made` instead of
+claiming no file holds it, and no file is scanned.
+
+`--no-restart` writes the file only. It says `wt-model: token written:
+fingerprint XXXXXXXX (server not restarted)`, that the running server still
+holds the old token, and prints the `wt-model serve --listen ...` command to
+restart by hand (`wt-model restart` does it). Run from inside a session that
+uses this server, any rotate warns on stderr (`wt-model: warning: ...`) that
+the restart cuts that session's own model; it never refuses for that.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Rotated and the new server answers; or `--dry-run`; or `--no-restart` wrote the file |
+| 1 | Could not start, no restart issued: a refused token file, no agent to restart, a bad flag, a failed write. After a failed write the file's content is unconfirmed (a durable write renames before its last fsync): `wt-model token status` shows which token is on disk |
+| 2 | The token was written or the restart issued but the new server did not answer in time: the stale-copy report is still printed, then run `wt-model restart`, then `wt-model token status` |
+| 3 | Approval missing (no terminal and no `--yes`) or declined |
+
+The Setup tab (`wt-model setup`) shows the same check in its token group:
+`ok (FINGERPRINT); server holds it`, or, when the server does not, `ok
+(FINGERPRINT); restart needed (press R)` (`server does not hold it` when R
+cannot act at that moment). No such line is shown when the check was not made
+or the server did not answer (the server-check row says why): in remote or
+native mode, under `WT_MODEL_TOKEN` or `WT_MODEL_URL`, for a loose or missing
+token file, and when the session's token file (`WT_MODEL_TOKEN_FILE` or
+`[model-server] token_file`) names another path than the LaunchAgent's
+`--token-file`. That last case is a stale *copy*: its 401 is a reason to
+update the copy, not to restart the server. The tab's `T` key runs the same
+rotation plan; [wt-model-server.md](wt-model-server.md#wt-model-setup) has its
+local-agent and served-file rules.
+
+### `copy-to`
+
+Send the server's token to `wt token import` on another machine, over ssh:
+
+```text
+wt-model token copy-to [--url URL] [--remote-wt PATH] [--dry-run] [--yes] HOST
+```
+
+The token goes to ssh's stdin only, after HOST has printed
+`wt-token-import v1 ready`; it never appears in argv, the environment or the
+terminal, and only its fingerprint is printed. Before starting ssh, copy-to
+removes every inherited environment entry whose value contains the token, so
+`SendEnv` cannot forward it ahead of the handshake. HOST must be `[user@]host`
+(letters, digits, `.`, `_`, `-`, or a bracketed IPv6 host), and already be in
+`known_hosts`: an unknown host is accepted only when a terminal answers ssh's
+own host-key prompt, and `--yes` never overrides that. So an agent with
+`--yes` cannot send the token to a machine the user has never connected to.
+
+The ssh options are fixed (`-T -o RequestTTY=no -o RemoteCommand=none -o
+ClearAllForwardings=yes -o PermitLocalCommand=no`), and the one remote command
+is `wt token import --handshake`, with a single-quoted `--url 'URL'` when given
+(the quoting keeps an IPv6 literal's brackets from becoming a remote-shell
+glob). `--remote-wt PATH` names the `wt` program on HOST's non-login `PATH`
+when plain `wt` is not there. There is no free-form remote command. Remote output is relayed
+cleaned, capped to a few lines, with any occurrence of the token replaced by
+`[redacted]`.
+
+`--url` is optional: a client that already has a stored url keeps it; a
+client with none and no `--url` fails before writing anything, and `copy-to`
+names the exact rerun. Its scheme follows the runtime record's TLS state (or
+the stopped server's `[gateway]` certificate): a TLS server gets `https://`,
+plus advice to set the client's `ca_file` or `WT_MODEL_CA_FILE` unless its CA
+is already trusted. A server that listens on loopback only draws a warning
+before anything is sent (a remote client cannot reach it).
+
+`--dry-run` prints the plan (the destination `ssh -G` resolves, the remote
+command, the fingerprint and the url) and starts no ssh. Without `--yes` it
+asks before sending; with no terminal that is exit 3.
+
+```bash
+wt-model token copy-to --dry-run client.example
+wt-model token copy-to --yes --url http://this-host:8787 client.example
+```
+
+Exit codes:
+
+| Exit | Meaning |
+|---|---|
+| 0 | Sent and imported (or `--dry-run`) |
+| 1 | Could not start: a bad host, url or `--remote-wt`; an unknown host with no terminal; no ssh; no usable token file. Nothing was sent |
+| 2 | The handshake never came, or the remote import failed; the remote's cleaned output is relayed |
+| 3 | Approval missing (no terminal and no `--yes`) or declined |
 
 ## What stays a hand edit of `registry.toml`
 

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -411,7 +412,10 @@ type CostWindow struct {
 // levels of a model OpenRouter prices by time of day, whose flat price is
 // the dearest level); a user may write more by hand. ModelCost.PriceAt
 // (price_at.go) applies them, and the model picker shows what it returns.
-// A LiteLLM route carries the flat prices. What a row means: the first row
+// A LiteLLM route carries the flat prices, and a model with exactly one
+// applied UTC row also sends it as model_info.off_peak_pricing
+// (litellm.OffPeakPricing); any other model's route bills the flat prices at
+// every hour. What a row means: the first row
 // whose window contains an instant wins, per field, falling back to the
 // flat prices. A row the registry's validator refuses is not applied
 // (TimePrice.Problem).
@@ -1445,6 +1449,63 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// WriteFileDurable is WriteFileAtomic that also survives a power cut: it syncs
+// the temp file before the rename, so the new bytes are on disk before the
+// name points at them, and syncs the parent directory after, so the rename
+// itself is. It is for a file whose old copy is the only one (the model
+// server's token, the LaunchAgent plist); WriteFileAtomic stays the cheap
+// writer for the rest. A directory sync a filesystem does not support
+// (EINVAL, ENOTSUP) is ignored; any other error is returned.
+func WriteFileDurable(path string, data []byte, perm os.FileMode) (err error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	// Best-effort cleanup so a failed write/sync/chmod/rename never leaves a
+	// (possibly secret-bearing) temp file behind; after a successful rename
+	// the name no longer exists and the error is ignored.
+	defer func() { _ = os.Remove(tmp) }()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	// CreateTemp makes the file 0600; set the requested mode explicitly.
+	if err := os.Chmod(tmp, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// syncDir fsyncs a directory so a rename into it is durable. A filesystem
+// that cannot sync a directory (EINVAL, ENOTSUP) is not an error.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	serr := d.Sync()
+	cerr := d.Close()
+	if serr != nil && !errors.Is(serr, syscall.EINVAL) && !errors.Is(serr, syscall.ENOTSUP) {
+		return serr
+	}
+	return cerr
 }
 
 // Save writes cfg to the config path using an atomic temp-file + rename,

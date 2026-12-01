@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelping"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/servestate"
 )
 
 // fakeEnv implements every seam in memory. It records each call in order in
@@ -31,10 +33,18 @@ type fakeEnv struct {
 	modTimes map[string]time.Time // Stat's ModTime by path
 	modes    map[string]os.FileMode
 	writeErr map[string]error // WriteAtomic of this path fails, writing nothing
+	readErr  map[string]error // ReadFile of this path fails (nil map: none)
 	// dangling holds paths that are a symlink whose target does not exist:
 	// Lstat sees them, Stat and ReadFile report them absent.
 	dangling  map[string]bool
 	backupErr error
+	// links maps a path to the target the symlink there names: Lstat sees a
+	// symlink, Stat and ReadFile follow it to files[target], Readlink returns
+	// the target. dirs holds paths that are directories; owners the owner uid
+	// by path (absent: unknown, which readTokenFile treats as owned).
+	links  map[string]string
+	dirs   map[string]bool
+	owners map[string]int
 
 	// Launchd.
 	launchdUnavailable bool
@@ -52,6 +62,9 @@ type fakeEnv struct {
 	// label): a plan that unloads two jobs can then time out on one.
 	lingerLabel string
 	lingering   map[string]int
+	// lingerPID, when set, is the pid Print reports for a lingering label
+	// (the old process launchd has not seen exit yet); 0 reports no pid.
+	lingerPID int
 	// parents is each pid's parent for the fake ParentPID (absent: none).
 	parents map[int]int
 	// onCall, when set, sees every recorded call as it is made: a test
@@ -61,6 +74,33 @@ type fakeEnv struct {
 	// litellmPID, when set, makes a Bootstrap of the LiteLLM plist load and
 	// run the local.litellm.proxy job with this pid.
 	litellmPID int
+	// jobArgs is the argv Print reports as loaded, by label (absent: nil,
+	// which means unknown).
+	jobArgs map[string][]string
+	// onKickstart and onBootstrap run after a Kickstart or Bootstrap that
+	// succeeded has been recorded: a restart test uses them to setRecord a
+	// record with a new pid and a later Started (the new server started).
+	onKickstart, onBootstrap func(f *fakeEnv)
+	// bootstrapFailFirst makes the first N Bootstrap calls fail (bootstrapErr
+	// fails every call); bootstrapCalls counts the calls made.
+	bootstrapFailFirst int
+	bootstrapCalls     int
+
+	// Runtime record, sessions, pid liveness and the signal shield.
+	// Env().Record is a real file store in a temp directory (a Store is
+	// file-based, not an interface); recordSeen writes record into it.
+	record     servestate.Record
+	recordSeen bool
+	recordPath string
+	// sessionsReply is what the Sessions seam answers (copied per call),
+	// sessionsErr its error; sessionsCalls counts the calls. pidsAlive is
+	// the PidAlive answer by pid (a pid not in the map is alive).
+	sessionsReply map[string]int
+	sessionsErr   error
+	sessionsCalls int
+	pidsAlive     map[int]bool
+	// shieldCalls and releaseCalls count the shield taken and lifted.
+	shieldCalls, releaseCalls int
 
 	// ConfigStore.
 	configFile config.ModelServerFile
@@ -76,8 +116,9 @@ type fakeEnv struct {
 	// Net.
 	ping        modelapi.Ping
 	pingErr     error
-	pingErrs    []error  // consumed one per Ping before ping/pingErr apply
-	pingTokens  []string // the token of each Ping, in order
+	pingErrs    []error              // consumed one per Ping before ping/pingErr apply
+	pingTokens  []string             // the token of each Ping, in order
+	pingEps     []modelping.Endpoint // each Ping's endpoint, token included: a test reads fields, never prints it
 	getStatus   int
 	getBody     []byte
 	getErr      error
@@ -113,6 +154,90 @@ type fakeEnv struct {
 
 	routes    []string
 	routesErr error
+
+	// scanFiles is what the Scan seam holds by path (see putScan).
+	scanFiles map[string]scanFile
+}
+
+// scanFile is one file of the fake Scan seam: its content (the first bytes
+// only, for ScanSkipped) and the status ReadCapped answers. tail, when set,
+// is what ReadTail answers, so a test can script the two ends of an oversize
+// file without allocating 4 MiB.
+type scanFile struct {
+	data []byte
+	tail []byte
+	st   ScanStatus
+}
+
+// putScan places a file in the fake Scan seam.
+func (f *fakeEnv) putScan(path, content string, st ScanStatus) {
+	if f.scanFiles == nil {
+		f.scanFiles = map[string]scanFile{}
+	}
+	f.scanFiles[path] = scanFile{data: []byte(content), st: st}
+}
+
+// fakeScan is the in-memory ScanFS. It records "Scan.ReadCapped path" and
+// "Scan.Walk root", never data.
+type fakeScan struct{ f *fakeEnv }
+
+func (x fakeScan) ReadCapped(p string, _ int64) ([]byte, ScanStatus, error) {
+	x.f.rec("Scan.ReadCapped %s", p)
+	sf, ok := x.f.scanFiles[p]
+	if !ok {
+		return nil, ScanAbsent, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
+	}
+	return append([]byte(nil), sf.data...), sf.st, nil
+}
+
+// putScanEnds places an oversize file whose head and tail the fake answers
+// separately, so a token at the end of a long transcript can be tested.
+func (f *fakeEnv) putScanEnds(path, head, tail string) {
+	if f.scanFiles == nil {
+		f.scanFiles = map[string]scanFile{}
+	}
+	f.scanFiles[path] = scanFile{data: []byte(head), tail: []byte(tail), st: ScanSkipped}
+}
+
+// ReadTail answers the file's scripted tail, else its last max bytes. It
+// records "Scan.ReadTail path", never data.
+func (x fakeScan) ReadTail(p string, max int64) ([]byte, error) {
+	x.f.rec("Scan.ReadTail %s", p)
+	sf, ok := x.f.scanFiles[p]
+	if !ok {
+		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
+	}
+	if sf.tail != nil {
+		return append([]byte(nil), sf.tail...), nil
+	}
+	data := sf.data
+	if int64(len(data)) > max {
+		data = data[int64(len(data))-max:]
+	}
+	return append([]byte(nil), data...), nil
+}
+
+// Walk visits the files under root in sorted order and stops at the first
+// error visit returns, or at a cancelled or expired ctx (checked per entry,
+// as the real walk does for directories too).
+func (x fakeScan) Walk(ctx context.Context, root string, visit func(string) error) error {
+	x.f.rec("Scan.Walk %s", root)
+	var paths []string
+	for p := range x.f.scanFiles {
+		if strings.HasPrefix(p, root+"/") {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := visit(p); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 // newFakeEnv returns a darwin host with a fixed clock, launchd available, and
@@ -122,6 +247,10 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	return &fakeEnv{
 		t:            t,
 		files:        map[string][]byte{},
+		dangling:     map[string]bool{},
+		links:        map[string]string{},
+		dirs:         map[string]bool{},
+		owners:       map[string]int{},
 		modes:        map[string]os.FileMode{},
 		jobs:         map[string]LaunchdJob{},
 		lingering:    map[string]int{},
@@ -150,8 +279,99 @@ func (f *fakeEnv) Env() Env {
 			f.rec("DesiredRoutes")
 			return f.routes, f.routesErr
 		},
+		Record: f.recordStore(),
+		Scan:   fakeScan{f},
+		Sessions: func(context.Context, servestate.Record) (map[string]int, error) {
+			f.rec("Sessions")
+			f.sessionsCalls++
+			if f.sessionsErr != nil {
+				return nil, f.sessionsErr
+			}
+			m := make(map[string]int, len(f.sessionsReply))
+			for k, v := range f.sessionsReply {
+				m[k] = v
+			}
+			return m, nil
+		},
+		PidAlive: func(pid int) bool {
+			alive, ok := f.pidsAlive[pid]
+			return !ok || alive
+		},
+		Shield: func() func() {
+			f.rec("Shield")
+			f.shieldCalls++
+			return func() {
+				f.rec("Shield.release")
+				f.releaseCalls++
+			}
+		},
 	}
 }
+
+// recordStore is the fake's serve.json store, in a temp directory made on
+// first use; the record is written into it when recordSeen.
+func (f *fakeEnv) recordStore() servestate.Store {
+	if f.recordPath == "" {
+		f.recordPath = filepath.Join(f.t.TempDir(), "serve.json")
+		if f.recordSeen {
+			f.setRecord(f.record)
+		}
+	}
+	return servestate.Store{Path: f.recordPath}
+}
+
+// setRecord makes r the runtime record on disk (and the fake's record).
+func (f *fakeEnv) setRecord(r servestate.Record) {
+	f.t.Helper()
+	f.record, f.recordSeen = r, true
+	if f.recordPath == "" {
+		f.recordPath = filepath.Join(f.t.TempDir(), "serve.json")
+	}
+	if err := (servestate.Store{Path: f.recordPath}).Write(r); err != nil {
+		f.t.Fatalf("write the fake runtime record: %v", err)
+	}
+}
+
+// clearRecord removes the fake runtime record, as a clean serve shutdown does.
+func (f *fakeEnv) clearRecord() {
+	f.t.Helper()
+	f.record, f.recordSeen = servestate.Record{}, false
+	if f.recordPath != "" {
+		if err := os.Remove(f.recordPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			f.t.Fatalf("remove the fake runtime record: %v", err)
+		}
+	}
+}
+
+// putFile places a file with its content, mode and modification time (the
+// fake clock's now).
+func (f *fakeEnv) putFile(path, content string, mode os.FileMode) {
+	if f.modTimes == nil {
+		f.modTimes = map[string]time.Time{}
+	}
+	f.files[path], f.modes[path], f.modTimes[path] = []byte(content), mode, f.now
+}
+
+// launchctlPrint is a captured fragment of `launchctl print gui/UID/LABEL`
+// for the model server's job (tab-indented, as launchctl writes it).
+const launchctlPrint = "local.wt-model.serve = {\n" +
+	"\tactive count = 1\n" +
+	"\tpath = /Users/user_name/Library/LaunchAgents/local.wt-model.serve.plist\n" +
+	"\tstate = running\n" +
+	"\n" +
+	"\tprogram = /usr/local/bin/wt-model\n" +
+	"\targuments = {\n" +
+	"\t\t/usr/local/bin/wt-model\n" +
+	"\t\tserve\n" +
+	"\t\t--listen\n" +
+	"\t\t127.0.0.1:8787\n" +
+	"\t\t--token-file\n" +
+	"\t\t/h/.config/wt-model/server.token\n" +
+	"\t}\n" +
+	"\n" +
+	"\tpid = 4242\n" +
+	"\tproperties = keepalive | runatload\n" +
+	"}\n"
 
 func (f *fakeEnv) rec(format string, args ...any) {
 	call := fmt.Sprintf(format, args...)
@@ -174,10 +394,13 @@ func (f *fakeEnv) called(prefix string) bool {
 type fakeFS struct{ f *fakeEnv }
 
 type fakeInfo struct {
-	name string
-	size int
-	mode os.FileMode
-	mod  time.Time
+	name  string
+	size  int
+	mode  os.FileMode
+	mod   time.Time
+	dir   bool
+	owner int
+	owned bool // owner is known; Sys is nil otherwise
 }
 
 // getReply is one canned Net.Get answer.
@@ -191,12 +414,49 @@ func (i fakeInfo) Name() string       { return i.name }
 func (i fakeInfo) Size() int64        { return int64(i.size) }
 func (i fakeInfo) Mode() fs.FileMode  { return i.mode }
 func (i fakeInfo) ModTime() time.Time { return i.mod }
-func (i fakeInfo) IsDir() bool        { return false }
-func (i fakeInfo) Sys() any           { return nil }
+func (i fakeInfo) IsDir() bool        { return i.dir }
+func (i fakeInfo) Sys() any {
+	if !i.owned {
+		return nil
+	}
+	return &syscall.Stat_t{Uid: uint32(i.owner)}
+}
+
+// info is the fake's FileInfo for the file at p whose content and mode are
+// those of the file at src (p itself, or the target of a followed link).
+func (f *fakeEnv) info(p, src string) fakeInfo {
+	i := fakeInfo{name: p, size: len(f.files[src]), mode: f.modes[src], mod: f.modTimes[src], dir: f.dirs[p]}
+	if i.dir {
+		i.mode |= os.ModeDir
+	}
+	for _, k := range []string{p, src} {
+		if uid, ok := f.owners[k]; ok {
+			i.owner, i.owned = uid, true
+			break
+		}
+	}
+	return i
+}
+
+// follow resolves a symlink at p one level (the fake's links are never
+// chained): the target path, or p itself when p is no link. A relative link
+// is resolved against the link's own directory, as the OS does.
+func (f *fakeEnv) follow(p string) string {
+	if t, ok := f.links[p]; ok {
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(p), t)
+		}
+		return t
+	}
+	return p
+}
 
 func (x fakeFS) ReadFile(p string) ([]byte, error) {
 	x.f.rec("FS.ReadFile %s", p)
-	d, ok := x.f.files[p]
+	if err := x.f.readErr[p]; err != nil {
+		return nil, &fs.PathError{Op: "open", Path: p, Err: err}
+	}
+	d, ok := x.f.files[x.f.follow(p)]
 	if !ok {
 		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
 	}
@@ -205,23 +465,33 @@ func (x fakeFS) ReadFile(p string) ([]byte, error) {
 
 func (x fakeFS) Stat(p string) (fs.FileInfo, error) {
 	x.f.rec("FS.Stat %s", p)
-	d, ok := x.f.files[p]
-	if !ok {
+	src := x.f.follow(p)
+	if _, ok := x.f.files[src]; !ok && !x.f.dirs[p] {
 		return nil, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrNotExist}
 	}
-	return fakeInfo{p, len(d), x.f.modes[p], x.f.modTimes[p]}, nil
+	return x.f.info(p, src), nil
 }
 
 func (x fakeFS) Lstat(p string) (fs.FileInfo, error) {
 	x.f.rec("FS.Lstat %s", p)
-	if x.f.dangling[p] {
-		return fakeInfo{p, 0, os.ModeSymlink | 0o777, x.f.modTimes[p]}, nil
+	_, linked := x.f.links[p]
+	if x.f.dangling[p] || linked {
+		return fakeInfo{name: p, mode: os.ModeSymlink | 0o777, mod: x.f.modTimes[p]}, nil
 	}
-	d, ok := x.f.files[p]
-	if !ok {
+	if _, ok := x.f.files[p]; !ok && !x.f.dirs[p] {
 		return nil, &fs.PathError{Op: "lstat", Path: p, Err: fs.ErrNotExist}
 	}
-	return fakeInfo{p, len(d), x.f.modes[p], x.f.modTimes[p]}, nil
+	return x.f.info(p, p), nil
+}
+
+// Readlink returns the target of a fake link, fs.ErrInvalid for a path that
+// is no link (like readlink(2) on a regular file).
+func (x fakeFS) Readlink(p string) (string, error) {
+	x.f.rec("FS.Readlink %s", p)
+	if t, ok := x.f.links[p]; ok {
+		return t, nil
+	}
+	return "", &fs.PathError{Op: "readlink", Path: p, Err: fs.ErrInvalid}
 }
 
 func (x fakeFS) WriteAtomic(p string, d []byte, m os.FileMode) error {
@@ -306,21 +576,32 @@ func (x fakeLaunchd) Print(_ context.Context, label string) (LaunchdJob, error) 
 	x.f.rec("Launchd.Print %s", label)
 	if x.f.lingering[label] > 0 {
 		x.f.lingering[label]--
-		return LaunchdJob{Loaded: true}, x.f.launchdErr
+		return LaunchdJob{Loaded: true, Running: x.f.lingerPID != 0, PID: x.f.lingerPID}, x.f.launchdErr
 	}
-	return x.f.jobs[label], x.f.launchdErr
+	job := x.f.jobs[label]
+	if args, ok := x.f.jobArgs[label]; ok {
+		job.Arguments = append([]string(nil), args...)
+	}
+	return job, x.f.launchdErr
 }
 
 func (x fakeLaunchd) Bootstrap(_ context.Context, plist string) error {
 	x.f.rec("Launchd.Bootstrap %s", plist)
+	x.f.bootstrapCalls++
 	if x.f.bootstrapErr != nil {
 		return x.f.bootstrapErr
+	}
+	if x.f.bootstrapCalls <= x.f.bootstrapFailFirst {
+		return errors.New("launchctl bootstrap: Input/output error")
 	}
 	if x.f.launchdErr == nil && x.f.bootstrapPID != 0 {
 		x.f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: x.f.bootstrapPID}
 	}
 	if x.f.launchdErr == nil && x.f.litellmPID != 0 && plist == x.f.plistPath {
 		x.f.jobs[litellm.ProxyLabel] = LaunchdJob{Loaded: true, Running: true, PID: x.f.litellmPID}
+	}
+	if x.f.launchdErr == nil && x.f.onBootstrap != nil {
+		x.f.onBootstrap(x.f)
 	}
 	return x.f.launchdErr
 }
@@ -345,6 +626,9 @@ func (x fakeLaunchd) Kickstart(_ context.Context, label string, kill bool) error
 	x.f.rec("Launchd.Kickstart %s kill=%t", label, kill)
 	if err := x.f.kickstartErr[label]; err != nil {
 		return err
+	}
+	if x.f.launchdErr == nil && x.f.onKickstart != nil {
+		x.f.onKickstart(x.f)
 	}
 	return x.f.launchdErr
 }
@@ -398,6 +682,7 @@ type fakeNet struct{ f *fakeEnv }
 func (x fakeNet) Ping(_ context.Context, ep modelping.Endpoint) (modelapi.Ping, modelping.Kind, string, error) {
 	x.f.rec("Net.Ping %s", ep.Origin())
 	x.f.pingTokens = append(x.f.pingTokens, ep.Token)
+	x.f.pingEps = append(x.f.pingEps, ep)
 	var err error
 	if len(x.f.pingErrs) > 0 {
 		err = x.f.pingErrs[0]
@@ -537,5 +822,60 @@ func TestFakeEnvRecordsCallsInOrderAndAdvancesTheClock(t *testing.T) {
 	want := []string{"Host.Sleep 3s", "FS.WriteAtomic /x 0600", "Config.SetPair url=false key=true"}
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %q, want %q", f.calls, want)
+	}
+}
+
+// TestFakeEnvServeSeams pins the knobs the restart tests (Tasks 1.5-1.8)
+// build on: the record is a real file the engine's Store reads, a bootstrap
+// can fail a set number of times and then start a "new server" through
+// onBootstrap, the sessions and pid seams answer from their knobs, and the
+// shield records its take and release in call order.
+func TestFakeEnvServeSeams(t *testing.T) {
+	f := newFakeEnv(t)
+	f.sessionsReply = map[string]int{"m1": 2}
+	f.pidsAlive = map[int]bool{9: false}
+	f.bootstrapFailFirst = 1
+	f.jobArgs = map[string][]string{AgentLabel: {"/b", "serve"}}
+	f.onBootstrap = func(f *fakeEnv) {
+		f.setRecord(servestate.Record{PID: 11, Listen: "127.0.0.1:8787", TokenFile: "/t", Started: f.now})
+	}
+	env := f.Env()
+	ctx := context.Background()
+
+	if _, ok, err := env.Record.Read(); err != nil || ok {
+		t.Fatalf("record before any write: ok=%v err=%v, want none", ok, err)
+	}
+	if err := env.Launchd.Bootstrap(ctx, "/p"); err == nil {
+		t.Error("the first Bootstrap succeeded, want it to fail")
+	}
+	if _, ok, _ := env.Record.Read(); ok {
+		t.Error("onBootstrap ran after a failed Bootstrap")
+	}
+	if err := env.Launchd.Bootstrap(ctx, "/p"); err != nil {
+		t.Fatalf("second Bootstrap: %v", err)
+	}
+	r, ok, err := env.Record.Read()
+	if err != nil || !ok || r.PID != 11 {
+		t.Fatalf("record after onBootstrap = %+v ok=%v err=%v, want pid 11", r, ok, err)
+	}
+	job, _ := env.Launchd.Print(ctx, AgentLabel)
+	if strings.Join(job.Arguments, " ") != "/b serve" {
+		t.Errorf("Arguments = %q", job.Arguments)
+	}
+	got, err := env.Sessions(ctx, r)
+	if err != nil || got["m1"] != 2 || f.sessionsCalls != 1 {
+		t.Errorf("Sessions = %v %v (calls %d)", got, err, f.sessionsCalls)
+	}
+	if env.PidAlive(9) || !env.PidAlive(10) {
+		t.Error("PidAlive: pid 9 should be dead and an unlisted pid alive")
+	}
+	release := env.Shield()
+	release()
+	if f.shieldCalls != 1 || f.releaseCalls != 1 {
+		t.Errorf("shield calls %d release calls %d, want 1 and 1", f.shieldCalls, f.releaseCalls)
+	}
+	f.putFile("/x", "body", 0o600)
+	if info, err := env.FS.Stat("/x"); err != nil || info.Mode() != 0o600 || !info.ModTime().Equal(f.now) {
+		t.Errorf("putFile: %v %v", info, err)
 	}
 }
