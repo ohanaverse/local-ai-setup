@@ -1731,7 +1731,7 @@ func TestSetupTabDropsTheGatewayRowFirst(t *testing.T) {
 // TestSetupTabGatewayKeyTogglesTheSwitch pins #693's Setup-tab switch: g asks
 // "Turn subscription passthrough on/off? [y/N]" (default No, naming the
 // restart), n and esc write nothing, y writes the opposite of what the row
-// shows through SetGateway, says the backup and the bootout/bootstrap restart
+// shows through SetGateway, says the backup and the `wt-model restart` advice
 // (never kickstart), and reads the machine again so the row refreshes.
 func TestSetupTabGatewayKeyTogglesTheSwitch(t *testing.T) {
 	for _, on := range []bool{false, true} {
@@ -1763,7 +1763,7 @@ func TestSetupTabGatewayKeyTogglesTheSwitch(t *testing.T) {
 			t.Errorf("no re-read after the write: %v", sm.seq)
 		}
 		s := m.setup.status
-		for _, w := range []string{"subscription passthrough " + word, "was " + was, "/h/backups/b1", "bootout", "bootstrap"} {
+		for _, w := range []string{"subscription passthrough " + word, "was " + was, "/h/backups/b1", "wt-model restart"} {
 			if !strings.Contains(s, w) {
 				t.Errorf("on=%v: status %q lacks %q", on, s, w)
 			}
