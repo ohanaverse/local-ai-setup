@@ -113,15 +113,17 @@ func tokenRotateCmd(h *host, rec servestate.Store) *cobra.Command {
 			"sessions, which the question counts. --no-restart writes the file only,\n" +
 			"says the server still holds the old token and prints the serve command\n" +
 			"to restart by hand. --scan-transcripts adds the agents' session\n" +
-			"transcripts to the stale-copy scan (bounded; can be slow). A token value\n" +
-			"is never printed.\n\n" +
+			"transcripts to the stale-copy scan (bounded; can be slow). The report\n" +
+			"is printed whenever the new token was written, even when the restart\n" +
+			"could not be confirmed. A token value is never printed.\n\n" +
 			"Exit codes:\n" +
 			"  0  rotated and the new server answers (or --dry-run, or --no-restart\n" +
 			"     wrote the file)\n" +
 			"  1  could not start, nothing changed (a refused token file, no agent to\n" +
 			"     restart, a bad flag, a failed write)\n" +
 			"  2  the token was written or the restart issued but the new server did\n" +
-			"     not answer in time; run 'wt-model restart', then 'wt-model token status'\n" +
+			"     not answer in time; the stale-copy report is still printed; run\n" +
+			"     'wt-model restart', then 'wt-model token status'\n" +
 			"  3  approval missing or declined",
 		Example: "  wt-model token rotate --dry-run\n  wt-model token rotate --yes\n  wt-model token rotate --yes --no-restart",
 		Args:    cobra.NoArgs,
@@ -130,6 +132,12 @@ func tokenRotateCmd(h *host, rec servestate.Store) *cobra.Command {
 			yes, _ := cmd.Flags().GetBool("yes")
 			noRestart, _ := cmd.Flags().GetBool("no-restart")
 			scan, _ := cmd.Flags().GetBool("scan-transcripts")
+			// The report is the same on success and on a failure after the
+			// write: the old token is stale either way, and only this run
+			// still holds it.
+			report := func(out io.Writer, r modelsetup.ServiceResult) {
+				printStaleReport(out, r.Stale)
+			}
 			return h.runServicePlan(cmd, rec, serviceRun{
 				Want: modelsetup.ServiceWant{
 					Op: modelsetup.OpRotate, NoRestart: noRestart, ScanTranscripts: scan,
@@ -142,8 +150,9 @@ func tokenRotateCmd(h *host, rec servestate.Store) *cobra.Command {
 					} else {
 						fmt.Fprintf(out, "wt-model: token rotated: fingerprint %s\n", r.NewFingerprint)
 					}
-					printStaleReport(out, r.Stale)
+					report(out, r)
 				},
+				Failure: report,
 			})
 		},
 	}
@@ -158,9 +167,12 @@ func tokenRotateCmd(h *host, rec servestate.Store) *cobra.Command {
 // that hold it, the locations the scan could not read, then each reminder.
 // Names only, never a line of any file.
 func printStaleReport(out io.Writer, s modelsetup.StaleReport) {
-	if len(s.Holding) > 0 {
+	switch {
+	case s.NoToken:
+		fmt.Fprintln(out, "the old token could not be read: no scan for its copies was made")
+	case len(s.Holding) > 0:
 		fmt.Fprintf(out, "files still holding the old token: %s\n", strings.Join(s.Holding, ", "))
-	} else {
+	default:
 		fmt.Fprintln(out, "no known file holds the old token")
 	}
 	for _, sk := range s.Skipped {

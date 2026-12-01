@@ -319,16 +319,19 @@ func TestApplyServiceRotateReportsStaleCopiesByName(t *testing.T) {
 
 // TestApplyServiceRotateCancelledDuringTheWaitStillScans pins that a Ctrl-C
 // during the restart wait ends a rotate with a changed, unconfirmed result
-// (the new token is written) and that the stale scan that follows does not
-// block or panic on the cancelled context: the quick fixed-list files are
-// still reported by name, and each transcript root is skipped with a line
-// that says the run was cancelled. It matters because the cancel must not
-// hide the one fact the operator needs, which clients hold the old token.
+// (the new token is written) and that the stale scan still runs to the end:
+// the fixed-list files and the transcripts are reported by name even though
+// the caller's context is cancelled. It matters because this report is the
+// only record of which files hold the old token — no backup is kept and a
+// later `token status` scans for the new value — so the cancel must not throw
+// it away.
 func TestApplyServiceRotateCancelledDuringTheWaitStillScans(t *testing.T) {
 	f := rotateFixture(t)
 	f.onKickstart, f.onBootstrap = nil, nil
 	models := svcHome + "/.pi/agent/models.json"
+	transcript := svcHome + "/.claude/projects/p/a.jsonl"
 	f.putScan(models, `{"apiKey": "`+rotateOldToken+`"}`, ScanRead)
+	f.putScan(transcript, "the token was "+rotateOldToken, ScanRead)
 	p := rotatePlan(t, f, rotateWant())
 	p.ScanTranscripts = true
 	ctx, cancel := context.WithCancel(context.Background())
@@ -342,20 +345,45 @@ func TestApplyServiceRotateCancelledDuringTheWaitStillScans(t *testing.T) {
 	if !res.Changed || res.Err == nil || res.NewFingerprint == "" {
 		t.Fatalf("result = %+v, want changed with an unconfirmed outcome", res)
 	}
-	if !strings.Contains(res.Recovery, "wt-model restart") {
-		t.Errorf("Recovery = %q, want the restart hint", res.Recovery)
+	if !strings.Contains(res.Recovery, "wt-model restart") || !strings.Contains(res.Recovery, "wt-model token status") {
+		t.Errorf("Recovery = %q, want both the restart and the status commands", res.Recovery)
 	}
-	if len(res.Stale.Holding) != 1 || res.Stale.Holding[0] != models {
-		t.Errorf("Holding = %q, want [%s]", res.Stale.Holding, models)
+	if !contains(res.Stale.Holding, models) || !contains(res.Stale.Holding, transcript) {
+		t.Errorf("Holding = %q, want both %s and %s", res.Stale.Holding, models, transcript)
 	}
-	var cancelled int
 	for _, s := range res.Stale.Skipped {
 		if strings.HasSuffix(s, "the run was cancelled") {
-			cancelled++
+			t.Errorf("Skipped = %q, want the scan to have outlived the cancel", res.Stale.Skipped)
 		}
 	}
-	if cancelled != 2 || f.called("Scan.Walk") {
-		t.Errorf("Skipped = %q (walked: %v), want both transcript roots skipped as cancelled", res.Stale.Skipped, f.called("Scan.Walk"))
+	if !f.called("Scan.Walk") {
+		t.Error("the transcript roots were not walked after the cancel")
+	}
+}
+
+// TestApplyServiceRotateWithoutAnOldTokenSaysNoScanWasMade pins that a rotate
+// whose old token could not be read (here: no file) reports NoToken instead of
+// a clean "no known file holds the old token", and reads no file looking for
+// it. It matters because an empty old token matches nothing, so a scan would
+// print a reassurance it has no basis for.
+func TestApplyServiceRotateWithoutAnOldTokenSaysNoScanWasMade(t *testing.T) {
+	f := rotateFixture(t)
+	delete(f.files, svcToken)
+	f.putScan(svcHome+"/.pi/agent/models.json", rotateOldToken, ScanRead)
+	p := rotatePlan(t, f, rotateWant())
+	f.calls = nil
+	res := ApplyService(context.Background(), f.Env(), p, nil)
+	if res.Err != nil {
+		t.Fatalf("Err = %v", res.Err)
+	}
+	if !res.Stale.NoToken {
+		t.Errorf("Stale = %+v, want NoToken", res.Stale)
+	}
+	if len(res.Stale.Holding) != 0 || f.called("Scan.ReadCapped") {
+		t.Errorf("Holding = %q, calls %q, want no scan without an old token", res.Stale.Holding, f.calls)
+	}
+	if len(res.Stale.Reminders) != 2 {
+		t.Errorf("Reminders = %q, want both (sessions and remote clients still hold it)", res.Stale.Reminders)
 	}
 }
 

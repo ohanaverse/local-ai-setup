@@ -1061,7 +1061,13 @@ no scan can see: running agent sessions hold the old token in their
 environment (relaunch them), and remote clients hold their own copy (copy the
 new token with `wt token import` on the client). The scan reads the same fixed
 list as `status`; `--scan-transcripts` adds the transcripts, with the same
-bounds.
+bounds. The report is printed whenever the new token was written, including on
+the exit-2 path where the restart could not be confirmed: the old token is
+kept nowhere and `token status` scans for the *new* value, so that output is
+the only record of the copies still holding the old one. When the old token
+could not be read (the file was missing, empty or unreadable) the report says
+`the old token could not be read: no scan for its copies was made` instead of
+claiming no file holds it, and no file is scanned.
 
 `--no-restart` writes the file only. It says `wt-model: token written:
 fingerprint XXXXXXXX (server not restarted)`, that the running server still
@@ -1074,7 +1080,7 @@ the restart cuts that session's own model; it never refuses for that.
 |---|---|
 | 0 | Rotated and the new server answers; or `--dry-run`; or `--no-restart` wrote the file |
 | 1 | Could not start, nothing changed: a refused token file, no agent to restart, a bad flag, a failed write |
-| 2 | The token was written or the restart issued but the new server did not answer in time: run `wt-model restart`, then `wt-model token status` |
+| 2 | The token was written or the restart issued but the new server did not answer in time: the stale-copy report is still printed, then run `wt-model restart`, then `wt-model token status` |
 | 3 | Approval missing (no terminal and no `--yes`) or declined |
 
 The Setup tab (`wt-model setup`) shows the same check in its token group:

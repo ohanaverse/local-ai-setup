@@ -82,6 +82,10 @@ type StaleReport struct {
 	Skipped []string
 	// Reminders: the holders no scan can look at.
 	Reminders []string
+	// NoToken is true when there was no token to look for (the old file was
+	// missing, empty or unreadable). Nothing was scanned, so the report must
+	// say that instead of the reassuring "no known file holds the old token".
+	NoToken bool
 	// Orphan is <config home>/agent-wt/model-server.token when it exists: an
 	// earlier setup's token file that nothing reads (never read here).
 	Orphan string
@@ -104,6 +108,10 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	r := StaleReport{Reminders: []string{reminderSessions, reminderRemote}}
 	scan := env.Scan
 	available := scan != nil
+	// An empty token matches nothing, so reading the files would only buy a
+	// false "none holds it". Nothing is scanned; the orphan look below still
+	// runs, since it reads nothing.
+	r.NoToken = token == ""
 
 	skip := map[string]bool{}
 	for _, p := range o.Skip {
@@ -128,6 +136,9 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	}
 
 	for _, p := range fixedScanList(env, st) {
+		if r.NoToken {
+			break
+		}
 		if !want(p) {
 			continue
 		}
@@ -160,7 +171,7 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 		}
 	}
 
-	if !o.Transcripts || st.Home == "" {
+	if !o.Transcripts || st.Home == "" || r.NoToken {
 		return r
 	}
 	roots := []string{

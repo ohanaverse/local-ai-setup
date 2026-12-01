@@ -173,9 +173,10 @@ func TestTokenRotateRefusalIsExit1(t *testing.T) {
 }
 
 // TestTokenRotateExit2WhenTheNewServerNeverAnswers pins that a written token
-// whose restart never confirms is exit 2 and the recovery names `wt-model
-// restart`. It matters because the file and the server now disagree and the
-// person must be told how to close the gap.
+// whose restart never confirms is exit 2 and the recovery names the new
+// fingerprint, `wt-model restart` and `wt-model token status`. It matters
+// because the file and the server now disagree and the person must be told
+// how to close the gap.
 func TestTokenRotateExit2WhenTheNewServerNeverAnswers(t *testing.T) {
 	f, h := tokenRig(t)
 	f.onStart = func() {}
@@ -183,11 +184,109 @@ func TestTokenRotateExit2WhenTheNewServerNeverAnswers(t *testing.T) {
 	if err == nil || exitcode.Of(err) != 2 {
 		t.Fatalf("err = %v (exit %d), want exit 2", err, exitcode.Of(err))
 	}
-	if !strings.Contains(stderr, "wt-model restart") {
-		t.Errorf("stderr = %q, want it to name wt-model restart", stderr)
+	for _, want := range []string{"wt-model restart", "wt-model token status"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to name %s", stderr, want)
+		}
+	}
+	if !regexp.MustCompile(`fingerprint [0-9a-f]{8}`).MatchString(stderr) {
+		t.Errorf("stderr = %q, want the new fingerprint in the recovery", stderr)
 	}
 	if got := readToken(t, f); got == serviceSentinel {
 		t.Error("the new token was not written")
+	}
+}
+
+// TestTokenRotateExit2StillPrintsTheStaleReport pins that a rotate which wrote
+// the new token and then could not confirm the restart still prints the stale
+// report on stdout: the file holding the old token, both reminders, and no
+// "token rotated" line. It matters because the old token is kept nowhere and
+// `token status` scans for the new value, so this output is the only place the
+// leaked copies are ever named — above all on the path whose outcome is least
+// certain.
+func TestTokenRotateExit2StillPrintsTheStaleReport(t *testing.T) {
+	f, h := tokenRig(t)
+	f.onStart = func() {}
+	pi := filepath.Join(f.home, ".pi", "agent", "models.json")
+	f.scan.files[pi] = []byte(`{"apiKey":"` + serviceSentinel + `"}`)
+
+	stdout, stderr, err := f.exec(t, h, "token", "rotate", "--yes")
+	if err == nil || exitcode.Of(err) != 2 {
+		t.Fatalf("err = %v (exit %d), want exit 2", err, exitcode.Of(err))
+	}
+	if want := "files still holding the old token: " + pi + "\n"; !strings.Contains(stdout, want) {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	for _, want := range []string{"running agent sessions hold the old token", "remote clients hold their own copy"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want the reminder %q", stdout, want)
+		}
+	}
+	if strings.Contains(stdout, "token rotated") || strings.Contains(stdout, "no known file holds the old token") {
+		t.Errorf("stdout = %q, want no success line and no false all-clear", stdout)
+	}
+	// The report goes out before the recovery note and the returned error.
+	if !strings.Contains(stderr, "wt-model: note: the new token is in ") {
+		t.Errorf("stderr = %q, want the recovery note", stderr)
+	}
+	for _, tok := range []string{serviceSentinel, readToken(t, f)} {
+		if strings.Contains(stdout+stderr+err.Error(), tok) {
+			t.Error("a token value reached the output of a failed rotate")
+		}
+	}
+}
+
+// TestTokenRotateFailureBeforeTheWritePrintsNoStaleReport pins that a rotate
+// that failed before writing anything (exit 1) prints no stale report at all:
+// the old token is still the current one, so "no known file holds the old
+// token" would be a false statement about a scan that never ran.
+func TestTokenRotateFailureBeforeTheWritePrintsNoStaleReport(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("a read-only directory does not stop root")
+	}
+	f, h := tokenRig(t)
+	dir := filepath.Dir(f.tokenFile)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	stdout, _, err := f.exec(t, h, "token", "rotate", "--yes")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v (exit %d), want exit 1", err, exitcode.Of(err))
+	}
+	for _, unwanted := range []string{"no known file holds the old token", "files still holding the old token", "remote clients hold their own copy"} {
+		if strings.Contains(stdout, unwanted) {
+			t.Errorf("stdout = %q, want no stale report (%q)", stdout, unwanted)
+		}
+	}
+	if got := readToken(t, f); got != serviceSentinel {
+		t.Error("the token file changed on a failed write")
+	}
+}
+
+// TestTokenRotateWithoutAnOldTokenSaysNoScanWasMade pins the report for an
+// empty old token file: the rotate still writes a new token, but instead of
+// the all-clear it says no scan for the old token's copies was made. It
+// matters because an unreadable old token must never read as "no copies".
+func TestTokenRotateWithoutAnOldTokenSaysNoScanWasMade(t *testing.T) {
+	f, h := tokenRig(t)
+	if err := os.WriteFile(f.tokenFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pi := filepath.Join(f.home, ".pi", "agent", "models.json")
+	f.scan.files[pi] = []byte(serviceSentinel)
+	stdout, _, err := f.exec(t, h, "token", "rotate", "--yes")
+	if err != nil {
+		t.Fatalf("token rotate --yes: %v", err)
+	}
+	if !strings.Contains(stdout, "the old token could not be read: no scan for its copies was made\n") {
+		t.Errorf("stdout = %q, want the no-scan line", stdout)
+	}
+	if strings.Contains(stdout, "no known file holds the old token") {
+		t.Errorf("stdout = %q, want no all-clear when nothing was scanned", stdout)
+	}
+	if len(f.scan.asked) != 0 {
+		t.Errorf("the scan read %q with no old token to look for", f.scan.asked)
 	}
 }
 

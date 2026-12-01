@@ -421,7 +421,10 @@ func applyRotate(ctx context.Context, env Env, p ServicePlan, progress func(stri
 		}
 	}
 
-	r.Stale = ScanStale(ctx, env, ServiceState{Home: p.Home, ConfigHome: p.ConfigHome, Token: TokenFileState{Path: p.TokenFile}},
+	// The scan outlives a Ctrl-C (as the reload window does): it is the only
+	// record of which files still hold the old token, which is kept nowhere
+	// else, and the transcript walk stays bounded by ScanTranscriptBudget.
+	r.Stale = ScanStale(context.WithoutCancel(ctx), env, ServiceState{Home: p.Home, ConfigHome: p.ConfigHome, Token: TokenFileState{Path: p.TokenFile}},
 		old, ScanOptions{Transcripts: p.ScanTranscripts})
 	return r
 }
