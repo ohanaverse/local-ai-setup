@@ -516,3 +516,37 @@ func TestSetAliasKeepTargetsReadsTheTargetsUnderTheLock(t *testing.T) {
 		t.Fatal("a refused request wrote the registry")
 	}
 }
+
+// TestKeepStoredTargetsRefusesASecondFault pins that an alias whose
+// context_window is malformed is accepted only when that is its one fault: a
+// target field readAlias would normalise (an unreadable order here) is named
+// in Malformed first, so the stored targets are not kept and rewritten, and
+// the file is unchanged.
+func TestKeepStoredTargetsRefusesASecondFault(t *testing.T) {
+	path := scratchRegistry(t, aliasRegistry+`
+[[aliases]]
+id = "alias/w"
+context_window = "big"
+targets = [{ model = "openrouter/big" }, { model = "openrouter/small" }]
+
+[[aliases]]
+id = "alias/v"
+context_window = "big"
+targets = [{ model = "openrouter/big", order = "first" }, { model = "openrouter/small", order = 1 }]
+`)
+	before := read(t, path)
+	// The window is the only fault: the window-only set repairs it.
+	if _, err := KeepStoredTargets(loadCfg(t), AliasRequest{ID: "alias/w", ContextWindow: intp(200000), KeepTargets: true}); err != nil {
+		t.Fatalf("window-only fault refused: %v", err)
+	}
+	req := AliasRequest{ID: "alias/v", ContextWindow: intp(200000), KeepTargets: true}
+	if _, err := KeepStoredTargets(loadCfg(t), req); err == nil || !strings.Contains(err.Error(), "targets[0].order") {
+		t.Fatalf("err = %v, want the target fault named", err)
+	}
+	if _, err := SetAlias(req); err == nil || !strings.Contains(err.Error(), "targets[0].order") {
+		t.Fatalf("set err = %v, want the target fault named", err)
+	}
+	if read(t, path) != before {
+		t.Fatal("a refused set changed the registry")
+	}
+}

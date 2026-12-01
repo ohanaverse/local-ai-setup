@@ -774,7 +774,17 @@ func aliasShrinkGuard(req modeladmin.AliasRequest, acceptSmaller, approvedShrink
 		if acceptSmaller {
 			return nil
 		}
-		wc := modeladmin.AliasWindowChange(c, req)
+		// A window-only request keeps the stored targets, which the write
+		// reads again under its lock: judge the ones it will use, not the
+		// copy the caller read before.
+		r := req
+		if r.KeepTargets {
+			var err error
+			if r, err = modeladmin.KeepStoredTargets(c, r); err != nil {
+				return err
+			}
+		}
+		wc := modeladmin.AliasWindowChange(c, r)
 		if !wc.Shrinks || approvedShrink && wc.Old == approvedOld && wc.New == approvedNew {
 			return nil
 		}
