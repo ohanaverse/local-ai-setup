@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -230,5 +231,199 @@ func TestApplyServiceFallsBackToPlainHTTPWhenTheRecordGivesNoEndpoint(t *testing
 	}
 	if !f.called("Net.Ping http://" + servestate.DialAddr(DefaultListen)) {
 		t.Errorf("calls = %q, want a plain-http ping of the plan's listen address", f.calls)
+	}
+}
+
+// reloadPlan is a reload restart plan (bootout, bootstrap, wait) over the
+// healthy base state.
+func reloadPlan(t *testing.T) ServicePlan {
+	t.Helper()
+	st := baseServiceState()
+	st.Record.Record.Started = time.Date(2026, 11, 17, 11, 0, 0, 0, time.UTC)
+	p := mustServicePlan(t, st, ServiceWant{Op: OpRestart, Reload: true})
+	if p.Restart != RestartReload {
+		t.Fatalf("plan restart = %q, want reload", p.Restart)
+	}
+	return p
+}
+
+// indexOfCall is the position of the first recorded call with the prefix at or
+// after from, or -1.
+func indexOfCall(calls []string, prefix string, from int) int {
+	for i := from; i < len(calls); i++ {
+		if strings.HasPrefix(calls[i], prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+// shrinkBootstrapWindow shrinks the reload's retry tunables to a few fake
+// seconds and restores them on cleanup.
+func shrinkBootstrapWindow(t *testing.T) {
+	t.Helper()
+	oldW, oldE := BootstrapRetryWindow, BootstrapRetryEvery
+	BootstrapRetryWindow, BootstrapRetryEvery = 3*time.Second, time.Second
+	t.Cleanup(func() { BootstrapRetryWindow, BootstrapRetryEvery = oldW, oldE })
+}
+
+// TestApplyServiceReloadFinishesWhenContextCancelled pins that a cancel (a
+// Ctrl-C) after the bootout was issued cannot cut the reload short: the poll
+// for the label to go, the bootstrap and the wait all finish, so the server is
+// never stranded unloaded. A cancel before anything changed refuses and
+// changes nothing. It matters because the reload may stop the session that
+// issued it.
+func TestApplyServiceReloadFinishesWhenContextCancelled(t *testing.T) {
+	f := applyServiceFake(t)
+	f.loadedAfterBootout = 2
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.onCall = func(call string) {
+		if call == "Launchd.Bootout "+AgentLabel {
+			cancel()
+		}
+	}
+	res := ApplyService(ctx, f.Env(), reloadPlan(t), nil)
+	if res.Err != nil {
+		t.Fatalf("Err = %v", res.Err)
+	}
+	out := indexOfCall(f.calls, "Launchd.Bootout", 0)
+	sleep := indexOfCall(f.calls, "Host.Sleep", out)
+	boot := indexOfCall(f.calls, "Launchd.Bootstrap", out)
+	if out < 0 || sleep < 0 || boot < 0 || !(out < sleep && sleep < boot) {
+		t.Errorf("calls = %q, want bootout, then a poll sleep, then bootstrap", f.calls)
+	}
+	if !res.Changed || res.PID != 5000 {
+		t.Errorf("result = %+v, want changed with the new server", res)
+	}
+
+	// Cancelled before ApplyService: nothing changes.
+	f = applyServiceFake(t)
+	ctx, cancel = context.WithCancel(context.Background())
+	cancel()
+	res = ApplyService(ctx, f.Env(), reloadPlan(t), nil)
+	if !errors.Is(res.Err, context.Canceled) {
+		t.Errorf("Err = %v, want the context error", res.Err)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "Launchd.Bootout") || strings.HasPrefix(c, "Launchd.Bootstrap") || strings.HasPrefix(c, "Launchd.Kickstart") {
+			t.Errorf("a cancelled apply issued %q", c)
+		}
+	}
+	if res.Changed || f.shieldCalls != f.releaseCalls {
+		t.Errorf("Changed = %v shield %d release %d, want unchanged and balanced", res.Changed, f.shieldCalls, f.releaseCalls)
+	}
+}
+
+// TestApplyServiceReloadFinishesWhenShieldedStdoutClosed pins that a progress
+// sink whose writes fail (a closed stdout) changes nothing: the bootstrap
+// still happens, the shield is taken and lifted once each, and the lift comes
+// after the bootstrap. A nil Env.Shield works too (the no-op shield).
+func TestApplyServiceReloadFinishesWhenShieldedStdoutClosed(t *testing.T) {
+	f := applyServiceFake(t)
+	pr, pw := io.Pipe()
+	pr.Close()
+	res := ApplyService(context.Background(), f.Env(), reloadPlan(t), func(s string) { _, _ = pw.Write([]byte(s + "\n")) })
+	if res.Err != nil {
+		t.Fatalf("Err = %v", res.Err)
+	}
+	if f.shieldCalls != 1 || f.releaseCalls != 1 {
+		t.Errorf("shield %d release %d, want 1 and 1", f.shieldCalls, f.releaseCalls)
+	}
+	boot := indexOfCall(f.calls, "Launchd.Bootstrap", 0)
+	rel := indexOfCall(f.calls, "Shield.release", 0)
+	if boot < 0 || rel < boot {
+		t.Errorf("calls = %q, want the shield lifted after the bootstrap", f.calls)
+	}
+
+	f = applyServiceFake(t)
+	env := f.Env()
+	env.Shield = nil
+	if res := ApplyService(context.Background(), env, reloadPlan(t), nil); res.Err != nil {
+		t.Errorf("nil Shield: Err = %v", res.Err)
+	}
+}
+
+// TestApplyServiceReloadRetriesBootstrapThenWritesRestartLast pins the
+// bootstrap retry window and its failure ending: launchd can list the label a
+// moment after the bootout, so a refused bootstrap is retried; when the window
+// ends the by-hand recovery is printed before the shield drops and written to
+// restart-last.txt (0600, no token); a bootout that fails changes nothing.
+func TestApplyServiceReloadRetriesBootstrapThenWritesRestartLast(t *testing.T) {
+	t.Run("retries then succeeds", func(t *testing.T) {
+		shrinkBootstrapWindow(t)
+		f := applyServiceFake(t)
+		f.bootstrapFailFirst = 3
+		res := ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+		if res.Err != nil {
+			t.Fatalf("Err = %v", res.Err)
+		}
+		if f.bootstrapCalls != 4 {
+			t.Errorf("bootstrap calls = %d, want 4", f.bootstrapCalls)
+		}
+	})
+	t.Run("window ends", func(t *testing.T) {
+		shrinkBootstrapWindow(t)
+		f := applyServiceFake(t)
+		f.putFile(plLocalTok, svcSentinel+"\n", 0o600)
+		f.bootstrapErr = errors.New("launchctl bootstrap: Input/output error")
+		res := ApplyService(context.Background(), f.Env(), reloadPlan(t), func(s string) { f.rec("progress %s", s) })
+		if res.Err == nil || !res.Changed || !strings.Contains(res.Recovery, "launchctl bootstrap") {
+			t.Fatalf("result = %+v, want an error, changed and a bootstrap recovery", res)
+		}
+		last := RestartLastPath(plConfigHome)
+		if f.modes[last] != 0o600 {
+			t.Errorf("%s mode = %04o, want 0600", last, f.modes[last])
+		}
+		body := string(f.files[last])
+		if !strings.Contains(body, "launchctl bootstrap") || strings.Contains(body, svcSentinel) || strings.Contains(body, "Authorization") {
+			t.Errorf("restart-last = %q, want the recovery and no token or header", body)
+		}
+		line := -1
+		for i, c := range f.calls {
+			if strings.HasPrefix(c, "progress ") && strings.Contains(c, "launchctl bootstrap") {
+				line = i
+			}
+		}
+		rel := indexOfCall(f.calls, "Shield.release", 0)
+		if line < 0 || rel < line {
+			t.Errorf("calls = %q, want the recovery line before the shield release", f.calls)
+		}
+		if f.releaseCalls != 1 {
+			t.Errorf("release calls = %d, want 1", f.releaseCalls)
+		}
+	})
+	t.Run("bootout fails", func(t *testing.T) {
+		f := applyServiceFake(t)
+		f.jobs[AgentLabel] = LaunchdJob{Loaded: true, Running: true, PID: 4123}
+		f.bootoutErr = errors.New("Boot-out failed: 5: Input/output error")
+		res := ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+		if res.Err == nil || res.Changed {
+			t.Fatalf("result = %+v, want an error and Changed false", res)
+		}
+		if f.called("Launchd.Bootstrap") {
+			t.Errorf("calls = %q, want no bootstrap after a failed bootout", f.calls)
+		}
+		if !strings.Contains(res.Recovery, "launchctl print") || len(f.files[RestartLastPath(plConfigHome)]) == 0 {
+			t.Errorf("Recovery = %q, restart-last written = %t", res.Recovery, len(f.files[RestartLastPath(plConfigHome)]) > 0)
+		}
+		if f.shieldCalls != 1 || f.releaseCalls != 1 {
+			t.Errorf("shield %d release %d, want 1 and 1", f.shieldCalls, f.releaseCalls)
+		}
+	})
+}
+
+// TestApplyServiceReloadWritesRestartLastOnSuccessToo pins that the outcome
+// file is not only for failures: the user can read where the last reload ended.
+func TestApplyServiceReloadWritesRestartLastOnSuccessToo(t *testing.T) {
+	f := applyServiceFake(t)
+	res := ApplyService(context.Background(), f.Env(), reloadPlan(t), nil)
+	if res.Err != nil {
+		t.Fatalf("Err = %v", res.Err)
+	}
+	last := RestartLastPath(plConfigHome)
+	body, ok := f.files[last]
+	if !ok || f.modes[last] != 0o600 || !strings.Contains(string(body), "state:") {
+		t.Errorf("restart-last = %q mode %04o present %t, want a 0600 state file", body, f.modes[last], ok)
 	}
 }

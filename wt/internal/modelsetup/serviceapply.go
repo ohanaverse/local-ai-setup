@@ -79,6 +79,9 @@ func ApplyService(ctx context.Context, env Env, p ServicePlan, progress func(str
 }
 
 func applyServiceSteps(ctx context.Context, env Env, p ServicePlan, progress func(string)) ServiceResult {
+	if p.Restart == RestartReload {
+		return applyReload(ctx, env, p, progress)
+	}
 	var r ServiceResult
 	// loaded says whether launchd lists the job as far as this apply knows:
 	// it picks the by-hand recovery.
@@ -111,12 +114,140 @@ func applyServiceSteps(ctx context.Context, env Env, p ServicePlan, progress fun
 				return fail(s, err)
 			}
 		default:
-			// The reload path (bootout, then bootstrap) is a later task's; a
-			// plan that holds it stops here before anything is changed.
-			return fail(s, fmt.Errorf("the %s restart is not available yet; nothing was changed", p.Restart))
+			// A step this engine does not run for the plan's restart kind
+			// stops the apply here.
+			return fail(s, fmt.Errorf("the %s restart has no %s step this engine runs", p.Restart, s.Kind))
 		}
 		r.Done = append(r.Done, s)
 	}
+	return r
+}
+
+// reloadSteps picks the three steps of a reload plan: the bootout, the
+// bootstrap and the wait. ok is false for a plan that does not hold all three
+// (nothing is then changed).
+func reloadSteps(p ServicePlan) (out, in, wait Step, ok bool) {
+	var haveOut, haveIn, haveWait bool
+	for _, s := range p.Steps {
+		switch {
+		case s.Kind == StepBootout && !haveOut:
+			out, haveOut = s, true
+		case s.Kind == StepBootstrap && !haveIn:
+			in, haveIn = s, true
+		case s.Kind == StepWait && s.Action == ActionWaitNewServer && !haveWait:
+			wait, haveWait = s, true
+		}
+	}
+	return out, in, wait, haveOut && haveIn && haveWait
+}
+
+// applyReload is the reload restart: bootout, then bootstrap, then the wait.
+// Between the bootout and the accepted bootstrap the server is unloaded, so
+// the whole window runs on a context the caller cannot cancel and under the
+// signal shield: a Ctrl-C there would strand the server unloaded. The shield
+// is lifted exactly once, after the bootstrap was accepted (the wait is
+// interruptible again) or, when it never was, after the by-hand recovery has
+// been handed to progress. A write of the restart-last file is best effort
+// and holds no token.
+func applyReload(ctx context.Context, env Env, p ServicePlan, progress func(string)) ServiceResult {
+	var r ServiceResult
+	release := env.shield()
+	lifted := false
+	lift := func() {
+		if !lifted {
+			lifted = true
+			release()
+		}
+	}
+	outStep, inStep, waitStep, ok := reloadSteps(p)
+	if !ok {
+		lift()
+		r.Err = errors.New("the reload plan lacks its bootout, bootstrap or wait step; nothing was changed")
+		return r
+	}
+	if err := ctx.Err(); err != nil {
+		lift()
+		r.Failed = &outStep
+		r.Err = fmt.Errorf("%s: %w", stepLabel(outStep), err)
+		return r
+	}
+	// From here until the bootstrap is accepted or the window ends nothing the
+	// caller does can cancel a call.
+	ctx2 := context.WithoutCancel(ctx)
+	uid := strconv.Itoa(env.Host.UID())
+	byHandStart := "launchctl bootstrap gui/" + uid + " " + p.PlistPath
+	last := func(state, recovery string) {
+		if p.LastPath == "" {
+			return
+		}
+		body := "state: " + state + "\nplist: " + p.PlistPath + "\nlisten: " + p.Listen + "\n"
+		if recovery != "" {
+			body += "recovery: " + recovery + "\n"
+		}
+		if err := env.FS.WriteAtomic(p.LastPath, []byte(body), 0o600); err != nil {
+			r.Warnings = append(r.Warnings, "could not write "+p.LastPath+": "+modelping.Clean(fsReason(err)))
+		}
+	}
+
+	progress(stepLabel(outStep))
+	last("bootout starting", "if the server is gone: "+byHandStart)
+	warning, err := bootout(ctx2, env, AgentLabel)
+	if err != nil {
+		// Launchd still lists the job (or the bootout was never accepted):
+		// nothing was unloaded as far as is known.
+		r.Failed = &outStep
+		r.Err = fmt.Errorf("%s: %w", stepLabel(outStep), err)
+		r.Recovery = "check with: launchctl print gui/" + uid + "/" + AgentLabel + "; if it is gone, start it by hand: " + byHandStart
+		last("bootout failed, the server was not stopped", r.Recovery)
+		lift()
+		return r
+	}
+	r.Changed = true
+	if warning != "" {
+		r.Warnings = append(r.Warnings, warning)
+	}
+	r.Done = append(r.Done, outStep)
+
+	progress(stepLabel(inStep))
+	deadline := env.Host.Now().Add(BootstrapRetryWindow)
+	var berr error
+	for {
+		if berr = env.Launchd.Bootstrap(ctx2, p.PlistPath); berr == nil {
+			break
+		}
+		if !env.Host.Now().Before(deadline) {
+			break
+		}
+		if serr := env.Host.Sleep(ctx2, BootstrapRetryEvery); serr != nil {
+			berr = fmt.Errorf("%w (retry interrupted: %v)", berr, serr)
+			break
+		}
+	}
+	if berr != nil {
+		r.Failed = &inStep
+		r.Err = fmt.Errorf("%s: %w", stepLabel(inStep), berr)
+		r.Recovery = "to start it by hand: " + byHandStart
+		last("bootstrap failed, the server is unloaded", r.Recovery)
+		// The recovery is out before the shield drops: a second Ctrl-C may
+		// escape only once the user has been told what to run.
+		progress(r.Recovery)
+		lift()
+		return r
+	}
+	r.Done = append(r.Done, inStep)
+	last("bootstrapped, waiting for the new server", "")
+	lift()
+
+	progress(stepLabel(waitStep))
+	if werr := waitNewServer(ctx, env, p, &r); werr != nil {
+		r.Failed = &waitStep
+		r.Err = fmt.Errorf("%s: %w", stepLabel(waitStep), werr)
+		r.Recovery = serviceRecovery(env, p, true)
+		last("the new server did not answer: "+modelping.Clean(werr.Error()), r.Recovery)
+		return r
+	}
+	r.Done = append(r.Done, waitStep)
+	last("done, the new server answers", "")
 	return r
 }
 

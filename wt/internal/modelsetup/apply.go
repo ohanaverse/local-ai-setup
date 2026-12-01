@@ -461,8 +461,10 @@ func (a ControlAction) String() string {
 
 // Control starts, stops or restarts wt's LaunchAgent. Start bootstraps the
 // plist when the job is not loaded and kickstarts it otherwise; Stop boots
-// it out (a job that is not loaded is already stopped); Restart is
-// kickstart -k.
+// it out (a job that is not loaded is already stopped); Restart goes through
+// the service engine (ObserveService, BuildServicePlan, ApplyService), so it
+// takes the same refusals, restart kind and wait for the new server as
+// wt-model restart, and asks no question.
 func Control(ctx context.Context, env Env, a ControlAction) error {
 	switch a {
 	case ControlStart:
@@ -482,7 +484,12 @@ func Control(ctx context.Context, env Env, a ControlAction) error {
 		_, err := bootout(ctx, env, AgentLabel)
 		return err
 	case ControlRestart:
-		return env.Launchd.Kickstart(ctx, AgentLabel, true)
+		st := ObserveService(ctx, env, ServiceObserve{})
+		plan, err := BuildServicePlan(st, ServiceWant{Op: OpRestart})
+		if err != nil {
+			return err
+		}
+		return ApplyService(ctx, env, plan, nil).Err
 	}
 	return fmt.Errorf("%s is not a LaunchAgent action", a)
 }
