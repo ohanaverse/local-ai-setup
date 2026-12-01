@@ -758,29 +758,30 @@ func blankLines(view string) (n int) {
 func TestModelsTabKeepsStatusAndRunning(t *testing.T) {
 	tm := newTabMachine(t, tabRegistry)
 	wide := modelsEditor(t, tm, 120, 24).View()
-	if !strings.Contains(wide, "FAMILY   MODEL                                             LOC    STATUS   RUNNING  SIZE") {
+	if !strings.Contains(wide, "FAMILY   MODEL                                             CONTEXT  LOC    STATUS   RUNNING  SIZE") {
 		t.Errorf("at 120 columns every column should show:\n%s", wide)
 	}
-	// FAMILY, a 48-column MODEL, STATUS and RUNNING are 75 columns with their
-	// gaps; LOC would make it 82.
+	// FAMILY, a 48-column MODEL, CONTEXT, STATUS and RUNNING are 84 columns
+	// with their gaps, so FAMILY goes too at 80.
 	at80 := modelsEditor(t, tm, 80, 24).View()
-	if !strings.Contains(at80, "sonnet   openrouter/anthropic--claude-sonnet-4.5-thinking  ok") || strings.Contains(at80, "SIZE") || strings.Contains(at80, "LOC") {
-		t.Errorf("at 80 columns SIZE and LOC go and the longest id stays whole:\n%s", at80)
+	if !strings.Contains(at80, "openrouter/anthropic--claude-sonnet-4.5-thinking  262k*    ok") || strings.Contains(at80, "SIZE") || strings.Contains(at80, "LOC") {
+		t.Errorf("at 80 columns SIZE, LOC and FAMILY go and the longest id stays whole:\n%s", at80)
 	}
 	narrow := modelsEditor(t, tm, 40, 24).View()
-	for _, want := range []string{"MODEL                STATUS   RUNNING", "omlx/Qwen3.8…X-6bit  ok       run", "omlx/Gone-4bit       missing"} {
+	for _, want := range []string{"MODEL         CONTEXT  STATUS   RUNNIN…", "omlx/Qwe…bit  262k*    ok       run", "omlx/Gon…bit  262k*    missing"} {
 		if !strings.Contains(narrow, want) {
 			t.Errorf("at 40 columns want %q — FAMILY and LOC gone, a long id cut in the middle, a short one whole:\n%s", want, narrow)
 		}
 	}
 
 	// A 72-column id at 80 columns: FAMILY goes too, and the id gives up its
-	// middle so that STATUS and RUNNING stay.
+	// middle so that CONTEXT, STATUS and RUNNING stay. At 40 columns even a
+	// 12-column MODEL leaves RUNNING's header one character short.
 	long := modelsEditor(t, newTabMachine(t, tabLongRegistry), 80, 24).View()
 	for _, want := range []string{
-		"MODEL                                                        STATUS   RUNNING",
-		"omlx/Qwen3.8-35B-A3B-Instruct-abliterat…-dynamic-quant-6bit  missing",
-		"omlx/Qwen3.8-27B-Instruct-MLX-6bit                           ok       run",
+		"MODEL                                               CONTEXT  STATUS   RUNNING",
+		"omlx/Qwen3.8-35B-A3B-Instruct-abl…namic-quant-6bit  262k*    missing",
+		"omlx/Qwen3.8-27B-Instruct-MLX-6bit                  262k*    ok       run",
 	} {
 		if !strings.Contains(long, want) {
 			t.Errorf("with a 72-column id at 80 columns want %q:\n%s", want, long)
