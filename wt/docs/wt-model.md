@@ -71,8 +71,8 @@ stays the listing or the document.
 The command also says what it read of the scores file
 ([wt-scores.md](wt-scores.md)), on stderr and with `--json` too: when the file
 is missing, unreadable or unusable, or its `catalog_version` does not match the
-catalog, one line `scores: <problem> (read <path>)`, then one `scores: ...` line
-per note (an entry dropped, a `[scoring]` value ignored). A usable file with
+catalog, one line `wt-model: note: scores: <problem> (read <path>)`, then one
+`wt-model: note: scores: ...` line per note (an entry dropped, a `[scoring]` value ignored). A usable file with
 nothing to say prints nothing. This is the only place the path is shown: the
 model server's wire never carries it. The path is `WT_SCORES_FILE`, else the
 `[scoring] file` key of the wt-model home's `config.toml`, else `scores.toml` in

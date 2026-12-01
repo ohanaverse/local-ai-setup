@@ -46,8 +46,9 @@ func modelListCmd(h *host) *cobra.Command {
 			"the text listing says how many rows have none. A problem found while\n" +
 			"reading the catalog is one line on stderr, with --json too.\n\n" +
 			"The scores file the command read, and why it is empty when it is, are lines\n" +
-			"on stderr as well, with --json too: `scores: <problem> (read <path>)`, then one\n" +
-			"line per note (an entry dropped, a warning about the [scoring] table). A usable\n" +
+			"on stderr as well, with --json too: `wt-model: note: scores: <problem> (read\n" +
+			"<path>)`, then one `wt-model: note: scores: ...` line per note (an entry\n" +
+			"dropped, a warning about the [scoring] table). A usable\n" +
 			"file with nothing to say prints nothing. The path is WT_SCORES_FILE, else\n" +
 			"[scoring] file in the wt-model home's config.toml, else scores.toml in the\n" +
 			"local-ai config directory.\n\n" +
@@ -110,23 +111,24 @@ func realScoresLoad(cat *identity.Catalog) scores.Result {
 }
 
 // printScoresNotes writes what the scores read has to say to errOut: one
-// "scores: <problem> (read <path>)" line when the file is unusable or the
-// scorer's catalog_version disagrees (the path, which only this host command
-// shows, is dropped with its parenthesis when empty; a "scores: " already in
-// the problem is not doubled), then each note. Every string goes through
-// cli.VisibleID, so a control sequence in a file path or a scorer's text never
+// "wt-model: note: scores: <problem> (read <path>)" line when the file is
+// unusable or the scorer's catalog_version disagrees (the path, which only
+// this host command shows, is dropped with its parenthesis when empty; a
+// "scores: " already in the problem is not doubled), then each note, behind
+// the same "wt-model: note: " (style guide N1 and M4; a note already starts
+// "scores: "). Every string goes through cli.VisibleID, so a control sequence in a file path or a scorer's text never
 // reaches the terminal. A clean result prints nothing. Result.Notes is
 // already bounded by the parser and is not bounded again.
 func printScoresNotes(errOut io.Writer, res scores.Result) {
 	if p := res.Info.Problem; p != "" {
-		line := "scores: " + strings.TrimPrefix(cli.VisibleID(p), "scores: ")
+		line := "wt-model: note: scores: " + strings.TrimPrefix(cli.VisibleID(p), "scores: ")
 		if res.Path != "" {
 			line += " (read " + cli.VisibleID(res.Path) + ")"
 		}
 		fmt.Fprintln(errOut, line)
 	}
 	for _, n := range res.Notes {
-		fmt.Fprintln(errOut, cli.VisibleID(n))
+		fmt.Fprintln(errOut, "wt-model: note: "+cli.VisibleID(n))
 	}
 }
 
@@ -253,7 +255,7 @@ func runModelListWith(out, errOut io.Writer, probe func(*config.Config) localmod
 		}
 	}
 	if dropped != "" {
-		fmt.Fprintf(errOut, "(%s not shown at this width; `wt-model model list --json` has every column)\n", dropped)
+		fmt.Fprintf(errOut, "wt-model: note: %s not shown at this width; `wt-model model list --json` has every column\n", dropped)
 	}
 	noteMalformed(errOut, cfg)
 	noteNoIdentity(errOut, rows, ids)

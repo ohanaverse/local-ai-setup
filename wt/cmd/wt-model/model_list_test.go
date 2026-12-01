@@ -91,7 +91,7 @@ func TestModelListFitsEightyColumns(t *testing.T) {
 			t.Errorf("model id %s is missing or cut", m.ID)
 		}
 	}
-	if got := errOut.String(); got != "(PATH not shown at this width; `wt-model model list --json` has every column)\n" {
+	if got := errOut.String(); got != "wt-model: note: PATH not shown at this width; `wt-model model list --json` has every column\n" {
 		t.Errorf("stderr = %q, want the note naming the dropped column", got)
 	}
 }
@@ -284,7 +284,7 @@ func TestModelListKeepsSizeWhenEveryIdIsShort(t *testing.T) {
 	if !strings.Contains(out.String(), "SIZE") || !strings.Contains(out.String(), "5.8 GB") {
 		t.Errorf("at %d columns, exactly what six columns need:\n%s\nwant SIZE kept", need, out.String())
 	}
-	if got := errOut.String(); got != "(PATH not shown at this width; `wt-model model list --json` has every column)\n" {
+	if got := errOut.String(); got != "wt-model: note: PATH not shown at this width; `wt-model model list --json` has every column\n" {
 		t.Errorf("stderr = %q, want only PATH named as dropped", got)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {

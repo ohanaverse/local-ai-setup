@@ -470,6 +470,9 @@ func TestIdentityStderrLinesCarryTheBinaryPrefix(t *testing.T) {
 	sawNote := 0
 	for _, args := range cases {
 		_, errOut, _ := execWTModel(t, h, args...)
+		if strings.Contains(errOut, "identity: ") && !strings.Contains(errOut, "wt-model: note: identity: ") {
+			t.Errorf("%v: an identity note on stderr lacks the prefix: %q", args, errOut)
+		}
 		for _, line := range strings.Split(strings.TrimRight(errOut, "\n"), "\n") {
 			if line == "" {
 				continue

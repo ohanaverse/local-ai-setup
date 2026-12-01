@@ -103,7 +103,9 @@ func identityCmd(h *host) *cobra.Command {
 // `wt-model: note: identity: overlay PATH: entry "x": ...`.
 func printIdentityNotes(errOut io.Writer, notes []string) {
 	for _, n := range notes {
-		fmt.Fprintf(errOut, "wt-model: note: %s\n", n)
+		// Overlay text (a path, an entry name) is untrusted: a newline would
+		// leave a line without the prefix, an escape would reach the terminal.
+		fmt.Fprintf(errOut, "wt-model: note: %s\n", cli.VisibleID(n))
 	}
 }
 
