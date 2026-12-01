@@ -97,10 +97,13 @@ func identityCmd(h *host) *cobra.Command {
 	return c
 }
 
-// printIdentityNotes writes the catalog's notes to errOut, one per line.
+// printIdentityNotes writes the catalog's notes to errOut, one per line, as
+// `wt-model: note: <note>` (style guide N1 and M4). A note already carries its
+// own "identity:" package label (M3), so a line reads
+// `wt-model: note: identity: overlay PATH: entry "x": ...`.
 func printIdentityNotes(errOut io.Writer, notes []string) {
 	for _, n := range notes {
-		fmt.Fprintln(errOut, n)
+		fmt.Fprintf(errOut, "wt-model: note: %s\n", n)
 	}
 }
 
