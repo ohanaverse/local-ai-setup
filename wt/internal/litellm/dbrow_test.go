@@ -178,3 +178,77 @@ func TestPlanDBUpdatesARowWhoseOnlyChangeIsItsPrice(t *testing.T) {
 		t.Fatalf("plan = %+v, want the repriced row updated", p)
 	}
 }
+
+// TestDBModelFromRowLeavesSubscriptionListPriced pins that a Claude
+// subscription row (keyless anthropic/, no registry price, so BuildEntry's
+// explicit 0) does not carry that 0 in litellm_params: it would override
+// LiteLLM's own list price and log $0.00 for a model the usage report prices
+// at list. A priced anthropic/ row keeps its price.
+func TestDBModelFromRowLeavesSubscriptionListPriced(t *testing.T) {
+	parse := func(src string) DBModel {
+		var row yaml.Node
+		if err := yaml.Unmarshal([]byte(src), &row); err != nil {
+			t.Fatal(err)
+		}
+		db, err := DBModelFromRow(row.Content[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	free := parse(`
+model_name: claude-opus-5-5
+litellm_params:
+  model: anthropic/claude-opus-5-5
+model_info:
+  input_cost_per_token: 0
+  output_cost_per_token: 0
+`)
+	for _, k := range []string{"input_cost_per_token", "output_cost_per_token"} {
+		if _, has := free.Params[k]; has {
+			t.Errorf("params carry %s = %v; LiteLLM's list price must apply", k, free.Params[k])
+		}
+	}
+	priced := parse(`
+model_name: claude-opus-5-5
+litellm_params:
+  model: anthropic/claude-opus-5-5
+model_info:
+  input_cost_per_token: 0.000005
+`)
+	if priced.Params["input_cost_per_token"] != 0.000005 {
+		t.Errorf("params = %v, want the explicit price kept", priced.Params)
+	}
+}
+
+// TestDBModelFromRowKeepsPriceAlreadyInParams pins that a row carrying a
+// price in both litellm_params and model_info keeps the litellm_params value:
+// the move from model_info never replaces what the row already has there.
+func TestDBModelFromRowKeepsPriceAlreadyInParams(t *testing.T) {
+	var row yaml.Node
+	src := `
+model_name: openrouter/x/y
+litellm_params:
+  model: openrouter/x/y
+  input_cost_per_token: 0.000002
+model_info:
+  input_cost_per_token: 0.000009
+  output_cost_per_token: 0.000003
+`
+	if err := yaml.Unmarshal([]byte(src), &row); err != nil {
+		t.Fatal(err)
+	}
+	db, err := DBModelFromRow(row.Content[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.Params["input_cost_per_token"] != 0.000002 {
+		t.Errorf("params = %v, want the litellm_params input price kept", db.Params)
+	}
+	if db.Params["output_cost_per_token"] != 0.000003 {
+		t.Errorf("params = %v, want the model_info output price moved", db.Params)
+	}
+	if _, has := db.Info["input_cost_per_token"]; has {
+		t.Errorf("info = %v, must not keep a price", db.Info)
+	}
+}
