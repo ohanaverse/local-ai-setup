@@ -207,3 +207,46 @@ func TestPlanAliasesUsesEdit(t *testing.T) {
 		t.Error("the plan wrote the registry")
 	}
 }
+
+// TestSetAliasNoOpEditWritesNothing pins that an Edit returning what the
+// alias already holds changes nothing: alias/pair is stored with an omitted
+// order on its first target, the edit hands back the filled list, and the
+// write must report no change and leave the file's bytes alone (the tab says
+// "no change" and skips the LiteLLM sync only if this is false).
+func TestSetAliasNoOpEditWritesNothing(t *testing.T) {
+	path := scratchRegistry(t, editRegistry)
+	before := read(t, path)
+	noop := func(_ *config.Config, _ string, cur []config.AliasTarget) ([]config.AliasTarget, error) {
+		return cur, nil
+	}
+	changed, err := SetAlias(AliasRequest{ID: "alias/pair", Edit: noop})
+	if err != nil || changed {
+		t.Fatalf("SetAlias = %v, %v; want no change", changed, err)
+	}
+	if read(t, path) != before {
+		t.Errorf("the file changed:\n%s", read(t, path))
+	}
+}
+
+// TestSetAliasEditKeepsTheSpellingOfUntouchedTargets pins that a real edit
+// adds an order key only where the effective order needs one: big is stored
+// without an order and stays so when small is dropped and unknown appended
+// after it, while the new target gets its explicit order. The file otherwise
+// gains an order key on every row an edit never touched.
+func TestSetAliasEditKeepsTheSpellingOfUntouchedTargets(t *testing.T) {
+	path := scratchRegistry(t, editRegistry)
+	edit := func(_ *config.Config, _ string, cur []config.AliasTarget) ([]config.AliasTarget, error) {
+		return []config.AliasTarget{cur[0], {Model: "openrouter/unknown", Order: 2}}, nil
+	}
+	if changed, err := SetAlias(AliasRequest{ID: "alias/pair", Edit: edit}); err != nil || !changed {
+		t.Fatalf("SetAlias = %v, %v", changed, err)
+	}
+	want := "id = \"alias/pair\"\ntargets = [\n    { model = \"openrouter/big\" },\n    { model = \"openrouter/unknown\", order = 2 },\n]\n"
+	if !strings.Contains(read(t, path), want) {
+		t.Fatalf("registry lacks\n%s\nfile:\n%s", want, read(t, path))
+	}
+	a, _ := loadCfg(t).AliasByID("alias/pair")
+	if !slices.Equal(effectiveTargets(a.Targets), targets("openrouter/big", 1, "openrouter/unknown", 2)) {
+		t.Errorf("stored targets = %v", a.Targets)
+	}
+}

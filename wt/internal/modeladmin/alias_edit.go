@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/tomlw"
 )
 
 // AliasEdit changes an alias's targets from what the registry holds when the
@@ -60,4 +61,51 @@ func ResolveRequest(cfg *config.Config, r AliasRequest) (AliasRequest, error) {
 	}
 	r.Targets = targets
 	return r, nil
+}
+
+// writeRows is the target rows to write for r over d, the document the writer
+// holds. A plain request writes its targets as given (targetRows). An Edit
+// request's targets come from the stored list with every omitted order filled
+// in (the reader gives an omitted order its position, so cfg cannot tell the
+// file's spelling: d's own rows are read), and writing them as given would
+// add an order key to each row the edit never touched. A row keeps its stored
+// spelling (no order key) when the file stores that model without one and its
+// order is its position in the new list, which is what an omitted order reads
+// as.
+func (r AliasRequest) writeRows(d *config.RegistryDoc) []map[string]any {
+	rows := r.targetRows()
+	if r.Edit == nil {
+		return rows
+	}
+	bare := map[string]bool{}
+	for _, a := range d.Aliases() {
+		if id, _ := a.Get("id"); id != r.ID {
+			continue
+		}
+		v, _ := a.Get("targets")
+		list, _ := v.([]any)
+		for _, e := range list {
+			row, ok := e.(*tomlw.Table)
+			if !ok {
+				continue
+			}
+			model, _ := row.Get("model")
+			if m, ok := model.(string); ok && !row.Has("order") {
+				bare[m] = true
+			}
+		}
+	}
+	for i, t := range r.Targets {
+		if t.Order == i+1 && bare[t.Model] {
+			delete(rows[i], "order")
+		}
+	}
+	return rows
+}
+
+// editIsNoOp reports whether r is an Edit request whose result the alias in
+// cfg already holds (by model and effective order), so the targets are left
+// as the file spells them, as a window-only request leaves them.
+func (r AliasRequest) editIsNoOp(cfg *config.Config) bool {
+	return r.Edit != nil && AliasTargetsEqual(cfg, r.ID, r.Targets)
 }

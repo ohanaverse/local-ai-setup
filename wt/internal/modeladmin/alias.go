@@ -210,8 +210,8 @@ func SetAlias(r AliasRequest) (changed bool, err error) {
 		// them (an omitted order read as the position), so writing them back
 		// would only add `order` keys the file never had: they stay as the
 		// file spells them.
-		if !r.KeepTargets {
-			if err := d.SetAliasTargets(r.ID, r.targetRows()); err != nil {
+		if !r.KeepTargets && !r.editIsNoOp(d.RefConfig()) {
+			if err := d.SetAliasTargets(r.ID, r.writeRows(d)); err != nil {
 				return err
 			}
 		}
@@ -407,7 +407,7 @@ func applyAliasRequests(d *config.RegistryDoc, reqs []AliasRequest, verb string)
 		// A window-only request keeps the stored targets as the file spells
 		// them, as SetAlias does.
 		if !r.KeepTargets {
-			if err := d.SetAliasTargets(r.ID, r.targetRows()); err != nil {
+			if err := d.SetAliasTargets(r.ID, r.writeRows(d)); err != nil {
 				return nil, err
 			}
 		}
