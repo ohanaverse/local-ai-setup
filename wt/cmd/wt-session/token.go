@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
@@ -63,8 +64,8 @@ func tokenImportCmd(a *app) *cobra.Command {
 			"at most 4 KiB, printable ASCII with no spaces. A token the server refuses\n" +
 			"or a server that does not answer is a refusal that leaves the existing\n" +
 			"token file untouched; --no-check saves a token whose server cannot answer\n" +
-			"and says it is unverified. A terminal on stdin is refused (a typed token\n" +
-			"would echo), including --from-file -: redirect a file or pass a real PATH.\n\n" +
+			"and says it is unverified. A terminal is refused on any input (a typed\n" +
+			"token would echo), including --from-file - or a terminal PATH: use a file.\n\n" +
 			"Flags:\n" +
 			"  --url URL         The model server's url; defaults to the stored one\n" +
 			"  --from-file PATH  Read the token from PATH (\"-\" is stdin)\n" +
@@ -125,8 +126,9 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 		fmt.Fprintln(stdout, modelmode.ImportHandshakeLine)
 	}
 
-	// 2. Input: one framed line. A terminal on stdin is refused before anything
-	// is read, whether no --from-file or its explicit "-" alias selected stdin.
+	// 2. Input: one framed line. Refuse a terminal before its contents are
+	// read, whether it is stdin, the "-" alias, or an opened --from-file path.
+	// The opened-handle ioctl also catches /dev/stdin, /dev/fd/0 and /dev/tty.
 	var in io.Reader
 	switch {
 	case o.fromFile == "-" || o.fromFile == "":
@@ -143,6 +145,10 @@ func runTokenImport(cmd *cobra.Command, o importOpts) error {
 			return exitcode.New(1, fmt.Errorf("cannot read the --from-file path: %s; nothing was changed", pathErrorReason(err)), false)
 		}
 		defer f.Close()
+		if term.IsTerminal(f.Fd()) {
+			return exitcode.New(1, errors.New(
+				"the --from-file path is a terminal, where a typed token would echo — redirect a file into stdin (wt token import < FILE) or pass --from-file FILE that is not a terminal; nothing was changed"), false)
+		}
 		in = f
 	}
 	tok, err := modelmode.ReadImportToken(in)

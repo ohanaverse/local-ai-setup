@@ -446,10 +446,13 @@ would still never be used (its value is neither shown nor deleted).
 1. **The input is framed before anything is read into a plan**: exactly one
    newline-terminated line (an EOF without the newline is a truncation), at
    most 4 KiB read, printable ASCII with no spaces. Every refusal names the
-   rule and never an input byte. A terminal on stdin is refused (a typed
-   token would echo), whether stdin came from no flag or `--from-file -`:
-   redirect a file (`wt token import < FILE`) or pass a real `--from-file PATH`.
-   A positional argument is refused without quoting it.
+   rule and never an input byte. A terminal is refused before its contents are
+   read on every input form: bare stdin, `--from-file -`, or a `--from-file PATH`
+   whose opened handle is a terminal (including `/dev/stdin`, `/dev/fd/0` and
+   `/dev/tty`). The opened-handle check is an ioctl, so `/dev/null` and pipes
+   still pass. Redirect a file (`wt token import < FILE`) or pass a
+   non-terminal `--from-file PATH`. A positional argument is refused without
+   quoting it.
 2. **This machine's mode**: a stored `local` mode is refused even when
    `WT_MODEL_MODE` or the endpoint environment overrides it, because there the
    token file is the server's own and an import over it would break the server
