@@ -110,8 +110,6 @@ Field provenance (from `wt/internal/litellm/policy.go` — the provider policy t
 
 A route stored in LiteLLM's database (the usual case: `wt-model litellm list` shows `STORE db`) carries the same per-token prices in `litellm_params`, not `model_info`, because LiteLLM drops them from `model_info` on that path; the file example above is the file shape.
 
-A route stored in LiteLLM's database (the usual case: `wt-model litellm list` shows `STORE db`) carries the same per-token prices in `litellm_params`, not `model_info`, because LiteLLM drops them from `model_info` on that path; the file example above is the file shape.
-
 `general_settings` (block above) is the Postgres/Redis wiring: `database_url` points at the `litellm` database (trust auth, no password on the local socket — the plist additionally carries `DATABASE_URL` + `LITELLM_SALT_KEY` for the proxy process). There is **no** `master_key` in config.yaml on this machine — auth comes from the plist env `LITELLM_MASTER_KEY`.
 
 What wt manages vs preserves (enforced in code, `wt/internal/litellm`):
