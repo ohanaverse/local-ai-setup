@@ -289,7 +289,8 @@ wt-model model add claude-subscription claude-haiku-5-5 --family claude --contex
   of your own works.
 - The provider row (`Claude subscription`, `auth.type = "client-login"`, no
   `base_url`, no key) is added in the same write. It is left out of the
-  Models tab's form, which has no context-window field.
+  Models tab's form: its Context field means no window when empty, and this
+  model needs one.
 - No price and no `source` key are written, and `wt-model cloud-sync` never
   touches the provider. LiteLLM books its own list price for such a row
   (the route's zero cost is not honoured by LiteLLM 1.109.1; seen on a live
@@ -1000,9 +1001,13 @@ Run `wt-model litellm sync` after a hand edit: no tool saw it.
 the screen's tabs (Models, Aliases, Setup); it needs a terminal (without one it exits 1 and names `wt-model model
 list`, `add`, `edit` and `rm`). Bare `model` under wt only points here.
 
-The same rows as `wt-model model list`, as a table: FAMILY, MODEL, LOC, STATUS,
-RUNNING, SIZE. On a narrow terminal it gives up SIZE, then LOC, then FAMILY —
-never MODEL, STATUS or RUNNING. When an id is still too long for the MODEL
+The same rows as `wt-model model list`, as a table: FAMILY, MODEL, CONTEXT, LOC,
+STATUS, RUNNING, SIZE. CONTEXT is the window a session gets, abbreviated:
+`262k` for a stated `context_window`, `262k*` for the default 262144 that a
+model with none stated reads, and `-` for a native model, whose window is its
+agent's own. On a narrow terminal it gives up SIZE, then LOC, then FAMILY —
+never MODEL, CONTEXT, STATUS or RUNNING (at 40 columns the RUNNING header is one
+character short, the one case a header is cut). When an id is still too long for the MODEL
 column it loses its middle to an ellipsis
 (`omlx/Qwen3.8-35B-A3B-Instruct-abliterat…-dynamic-quant-6bit`): the start
 says which provider, the end which variant.
@@ -1039,8 +1044,18 @@ first probe is still out.
 ### The form
 
 `n`, and `enter`, open a form with the fields `wt-model model add` and `wt-model model
-edit` take: Provider, Model name, Family, Tags, Location, the three
+edit` take: Provider, Model name, Family, Tags, Location, Context, the three
 per-token prices, and the subscription price and period.
+
+Context is the model's own `context_window` in tokens, the same key as
+`--context-window`. It is empty when the model states none (the list shows the
+default as `262k*`, and the empty field's hint says `tokens (default 262k)`).
+A whole number from 1 sets it; `0`, or emptying a field that had a value,
+removes the key; an untouched field is never rewritten. Anything else (`262k`,
+`262,144`, a fraction, a negative number, above 2147483647) is refused on the
+form with `context window must be a whole number of tokens from 1; 0 clears
+it` and the cursor on the field. A native model's Context reads `(its agent's
+own)` and the cursor skips it.
 
 | Key | Does |
 |---|---|
@@ -1131,13 +1146,13 @@ It writes `registry.toml` only; the one route sync is what runs when the
 screen closes, as for the Models tab, and the tab shows `LiteLLM routes
 pending (sync on quit)` once it has written.
 
-The table: ALIAS, TARGETS (`1:model,2:model`, lowest order tried first), CONTEXT
-(the window the alias declares: its own `context_window`, else the smallest over its targets, a target with none stated counting at 262144 and marked `*`; `-` only when none can be worked out, such as a target the registry cannot use), ROUTED (`yes`
+The table: ALIAS, CONTEXT
+(the window the alias declares, abbreviated like the Models tab's: its own `context_window`, else the smallest over its targets, a target with none stated counting at 262144 and marked `*` (`262k*`); `-` only when none can be worked out, such as a target the registry cannot use), TARGETS (`1:model,2:model`, lowest order tried first; CONTEXT comes first so it shows before a long targets text), ROUTED (`yes`
 when LiteLLM's database has a row for it, `no`, `?` when the database was not
 read; a footer line says why) and SESSIONS (client sessions of the running
 model server using it; `-` with no server, `?` when a running server's
 sessions could not be read). A narrow terminal gives up SESSIONS, then ROUTED,
-never ALIAS, TARGETS or CONTEXT; a TARGETS column still too wide loses the end
+never ALIAS, CONTEXT or TARGETS; a TARGETS column still too wide loses the end
 of long rows to an ellipsis. Under the table is the selected alias's detail: its
 id, a redirect (`redirects to alias/new`), its targets whole, and, for an alias
 the registry cannot use, `unusable:` with the reason (`config.AliasFault`'s
@@ -1160,7 +1175,9 @@ read whole, and a Window field, the alias's own `context_window` in tokens
 (the same override as `wt-model alias set <alias> --context-window`). `Ctrl+S` saves; `Enter` on Targets or
 Window does too; `Tab` and `Shift+Tab`
 move; `Esc` cancels. The Window field is pre-filled with the override the alias
-holds (empty when it has none). A whole number from 1 sets it; `0` clears it;
+holds (empty when it has none, with the hint `derived 131k (tokens to override)`
+naming the window its targets give it, `262k*` when that is the default). A
+whole number from 1 sets it; `0` clears it;
 an empty field keeps the key as it is, except that a pre-filled field you empty
 clears it (the hint under the fields says which applies). Anything else (a
 word, a negative number, above 2147483647) is refused on the form in the
