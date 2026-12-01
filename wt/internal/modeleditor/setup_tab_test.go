@@ -91,6 +91,18 @@ type setupMachine struct {
 	gateways     []bool
 	gatewayWrite config.GatewayWrite
 	gatewayErr   error
+	// rotatePlans counts every RotatePlan call before it answers (so a test
+	// can tell a call from a refusal); rotatePlan and rotateErr are what it
+	// returns (a refusal carries no plan). rotateApplies counts RotateApply
+	// calls, rotateApplied are the plans it ran, rotateProgress the lines it
+	// reports and rotateResult what it returns.
+	rotatePlans    int
+	rotateApplies  int
+	rotatePlan     modelsetup.ServicePlan
+	rotateErr      error
+	rotateResult   modelsetup.ServiceResult
+	rotateProgress []string
+	rotateApplied  []modelsetup.ServicePlan
 }
 
 func (sm *setupMachine) deps() SetupDeps {
@@ -141,6 +153,54 @@ func (sm *setupMachine) deps() SetupDeps {
 			sm.seq = append(sm.seq, "gateway")
 			sm.gateways = append(sm.gateways, on)
 			return sm.gatewayWrite, sm.gatewayErr
+		},
+		RotatePlan: func(context.Context) (modelsetup.ServicePlan, error) {
+			sm.rotatePlans++
+			sm.seq = append(sm.seq, "rotate-plan")
+			if sm.rotateErr != nil {
+				return modelsetup.ServicePlan{}, sm.rotateErr
+			}
+			return sm.rotatePlan, nil
+		},
+		RotateApply: func(_ context.Context, p modelsetup.ServicePlan, progress func(string)) modelsetup.ServiceResult {
+			sm.rotateApplies++
+			sm.seq = append(sm.seq, "rotate-apply")
+			sm.rotateApplied = append(sm.rotateApplied, p)
+			for _, line := range sm.rotateProgress {
+				progress(line)
+			}
+			return sm.rotateResult
+		},
+	}
+}
+
+// rotatePlanFixture is the plan BuildServicePlan(OpRotate) makes for a
+// managed, loaded agent: write the token, restart onto it, wait for it.
+func rotatePlanFixture() modelsetup.ServicePlan {
+	return modelsetup.ServicePlan{
+		Op: modelsetup.OpRotate,
+		Steps: []modelsetup.Step{
+			{Kind: modelsetup.StepRotateToken, Path: "/Users/dev/.config/wt-model/server.token"},
+			{Kind: modelsetup.StepKickstart, Detail: "restart wt-model (launchctl kickstart -k)"},
+			{Kind: modelsetup.StepWait, Action: modelsetup.ActionWaitNewServer},
+		},
+		Advice:    []modelsetup.Advice{{Warning: true, Text: "run this from a plain terminal"}},
+		Question:  "2 client session(s) use wt-model and requests in flight are cut; replace the token and restart anyway?",
+		Restart:   modelsetup.RestartKickstart,
+		TokenFile: "/Users/dev/.config/wt-model/server.token",
+	}
+}
+
+// rotateResultFixture is what ApplyService returns after a rotation that
+// worked: a new fingerprint and a stale-copy report (names only).
+func rotateResultFixture() modelsetup.ServiceResult {
+	return modelsetup.ServiceResult{
+		Done: rotatePlanFixture().Steps, Changed: true, PID: 4242, Listen: "127.0.0.1:8787",
+		NewFingerprint: "3fa91c07",
+		Stale: modelsetup.StaleReport{
+			Holding:   []string{"~/.pi/agent/models.json"},
+			Reminders: []string{"running agent sessions hold the old token: relaunch them"},
+			Orphan:    "~/.config/agent-wt/model-server.token",
 		},
 	}
 }
@@ -438,12 +498,33 @@ func TestSetupTabQuitKeysUseTheExistingQuit(t *testing.T) {
 func TestSetupDepsWithDefaultsFillsOnlyNilFuncs(t *testing.T) {
 	sm := &setupMachine{}
 	d := SetupDeps{Observe: sm.deps().Observe}.withDefaults()
-	if d.Plan == nil || d.Apply == nil || d.Control == nil || d.SetGateway == nil {
+	if d.Plan == nil || d.Apply == nil || d.Control == nil || d.SetGateway == nil || d.RotatePlan == nil || d.RotateApply == nil {
 		t.Fatalf("withDefaults left a nil func: %+v", d)
 	}
 	d.Observe(context.Background(), modelsetup.ObserveOptions{})
 	if sm.observes != 1 {
 		t.Errorf("the injected Observe was replaced")
+	}
+}
+
+// TestSetupDepsFromEnvRotatePlanRefusesWithoutLaunchd pins that the
+// production RotatePlan is ObserveService plus BuildServicePlan(OpRotate)
+// over the Env it was built from: on a host with no launchd the plan is a
+// refusal in the engine's own type, no step is planned, and nothing is
+// written to the home (a refused rotation leaves the machine untouched).
+func TestSetupDepsFromEnvRotatePlanRefusesWithoutLaunchd(t *testing.T) {
+	dir := t.TempDir()
+	scratchConfigHome(t)
+	var pings, gets []string
+	env := modelsetup.DefaultEnv()
+	env.Net, env.Host, env.Launchd, env.LiteLLM = recNet{&pings, &gets}, tmpHost{home: dir}, noLaunchd{}, noLiteLLM{dir: dir}
+	plan, err := SetupDepsFromEnv(env).RotatePlan(context.Background())
+	var ref *modelsetup.RefusalError
+	if !errors.As(err, &ref) || len(plan.Steps) != 0 {
+		t.Fatalf("RotatePlan = %+v, %v; want a *RefusalError and no steps", plan, err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 || len(pings) != 0 {
+		t.Errorf("a refused rotation touched the machine: %d files, pings %v", len(left), pings)
 	}
 }
 
