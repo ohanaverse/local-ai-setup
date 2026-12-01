@@ -47,8 +47,8 @@ func tokenStatusCmd(h *host, rec servestate.Store) *cobra.Command {
 			"The scan reads a fixed list of files (the [model-server] token file when\n" +
 			"it is another path, the remote client file, pi's models.json, slot\n" +
 			"profiles, config.toml). --scan-transcripts adds the agents' session\n" +
-			"transcripts (~/.claude/projects, pi sessions), bounded in files and\n" +
-			"time; it is off by default because those directories can be large.\n\n" +
+			"transcripts (~/.claude/projects, pi sessions), bounded in time; it is\n" +
+			"off by default because those directories can be large.\n\n" +
 			"Exit codes:\n" +
 			"  0  printed, whatever the state (a loose file included)\n" +
 			"  1  could not: no readable token file, or config.toml cannot be read\n" +

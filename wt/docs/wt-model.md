@@ -1019,16 +1019,20 @@ client copies on this machine
 The fixed scan list is: the `[model-server]` token file (when it is another
 path), the remote client file, pi's `~/.pi/agent/models.json`, the slot
 profiles `~/.config/agent-wt/slot-profiles.toml` and
-`~/.config/agent-wt/config.toml`. Each file is read up to 4 MiB; a larger or
-unreadable one is named as not fully scanned. Names only, never a line of any
-file.
+`~/.config/agent-wt/config.toml`. Each file is read up to 4 MiB at each end
+(first and last); a larger or unreadable one is named as not fully scanned.
+Names only, never a line of any file.
 
 `--scan-transcripts` adds the agents' session transcripts
 (`~/.claude/projects`, pi's sessions). It is off by default because those
-directories can be large, and it is bounded: at most 2000 files and 20
-seconds for all roots together. A root that hit a bound is printed as
-`not fully scanned: ROOT: stopped after ...`, so a clean result is never
-mistaken for a complete one.
+directories can be large, and it is bounded by 20 seconds for all roots
+together, with no file-count cap: a large transcript directory is read to the
+end unless the time runs out. A root that hit the bound is printed as
+`not fully scanned: ROOT: stopped after the 20s time bound`, and a root with
+transcripts over 4 MiB (read at both ends, so a token appended late in a long
+session is still found; their middle is not read) adds one
+`not fully scanned: ROOT: N transcripts over 4 MiB were only partly read`
+line, so a clean result is never mistaken for a complete one.
 
 Exit codes: `0` printed, whatever the state (a loose file included); `1` no
 readable token file (missing, a directory, a dangling link) or a

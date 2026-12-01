@@ -109,9 +109,12 @@ func TestScanStaleOversizeIsPartialAndSkipped(t *testing.T) {
 }
 
 // TestScanStaleTranscriptsOnlyWhenAsked checks the transcript roots are
-// looked at only with Transcripts, that the files there are read, and that
-// more than ScanMaxTranscriptFiles stops the walk with one line naming the
-// root and the cap. It matters because transcripts can be huge.
+// looked at only with Transcripts, that the files there are read, and that a
+// directory with thousands of them is read to the end: only the time bound
+// stops the walk, never a file count. It matters because transcripts can be
+// huge, and a lexical walk capped at a few thousand files would silently
+// leave most of a real ~/.claude/projects — the place a leaked token sits —
+// unread behind a "no known file holds it" line.
 func TestScanStaleTranscriptsOnlyWhenAsked(t *testing.T) {
 	f := newFakeEnv(t)
 	f.putScan(scanClaude+"/p/a.jsonl", "x "+scanOld, ScanRead)
@@ -131,21 +134,22 @@ func TestScanStaleTranscriptsOnlyWhenAsked(t *testing.T) {
 	}
 
 	g := newFakeEnv(t)
-	for i := 0; i < ScanMaxTranscriptFiles+5; i++ {
+	const many = 2500 // beyond the file cap earlier builds stopped at
+	for i := 0; i < many; i++ {
 		g.putScan(fmt.Sprintf("%s/s/%05d.jsonl", scanClaude, i), "clean", ScanRead)
 	}
+	g.putScan(scanClaude+"/z/last.jsonl", "the token is "+scanOld, ScanRead)
 	r = ScanStale(context.Background(), g.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
-	if n := len(scanCalls(g, "Scan.ReadCapped "+scanClaude)); n != ScanMaxTranscriptFiles {
-		t.Errorf("read %d transcript files, want %d", n, ScanMaxTranscriptFiles)
+	if n := len(scanCalls(g, "Scan.ReadCapped "+scanClaude)); n != many+1 {
+		t.Errorf("read %d transcript files, want all %d", n, many+1)
 	}
-	var lines []string
+	if !contains(r.Holding, scanClaude+"/z/last.jsonl") {
+		t.Errorf("Holding = %v, want the file that sorts last too", r.Holding)
+	}
 	for _, s := range r.Skipped {
 		if strings.HasPrefix(s, scanClaude+":") {
-			lines = append(lines, s)
+			t.Errorf("Skipped = %v, want no bound line for a fully read root", r.Skipped)
 		}
-	}
-	if len(lines) != 1 || !strings.Contains(lines[0], fmt.Sprint(ScanMaxTranscriptFiles)) {
-		t.Errorf("Skipped lines for the root = %v", lines)
 	}
 }
 
@@ -289,8 +293,9 @@ func TestScanStaleSlotProfilesPathMatchesTheProfilesPackage(t *testing.T) {
 
 // TestOsScanRefusesFifoDeviceAndSymlinkToOne runs the real osScan on a temp
 // directory: a FIFO and a link to it fail without blocking, an oversize file
-// returns exactly max bytes as skipped, a missing path is absent and a
-// directory fails. It matters because a user's config home may hold a FIFO.
+// returns exactly max bytes as skipped (and its last max bytes from
+// ReadTail), a missing path is absent and a directory fails. It matters
+// because a user's config home may hold a FIFO.
 func TestOsScanRefusesFifoDeviceAndSymlinkToOne(t *testing.T) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "fifo")
@@ -325,6 +330,17 @@ func TestOsScanRefusesFifoDeviceAndSymlinkToOne(t *testing.T) {
 		}
 		if d, st, _ := s.ReadCapped(big, 4); st != ScanSkipped || string(d) != "0123" {
 			t.Errorf("oversize = %q, %v", d, st)
+		}
+		if d, err := s.ReadTail(big, 4); err != nil || string(d) != "6789" {
+			t.Errorf("ReadTail(big) = %q, %v, want the last 4 bytes", d, err)
+		}
+		if d, err := s.ReadTail(reg, 100); err != nil || string(d) != "abc" {
+			t.Errorf("ReadTail(short) = %q, %v, want the whole file", d, err)
+		}
+		for _, p := range []string{fifo, link, dir, filepath.Join(dir, "missing")} {
+			if _, err := s.ReadTail(p, 4); err == nil {
+				t.Errorf("ReadTail(%s) did not fail", filepath.Base(p))
+			}
 		}
 		if d, st, _ := s.ReadCapped(reg, 100); st != ScanRead || string(d) != "abc" {
 			t.Errorf("regular = %q, %v", d, st)
@@ -364,6 +380,9 @@ func TestRealScanRefusesUnderTest(t *testing.T) {
 	if _, _, err := (realScan{}).ReadCapped("/etc/hosts", 10); err == nil {
 		t.Error("ReadCapped did not refuse")
 	}
+	if _, err := (realScan{}).ReadTail("/etc/hosts", 10); err == nil {
+		t.Error("ReadTail did not refuse")
+	}
 	if err := (realScan{}).Walk(t.TempDir(), func(string) error { return nil }); err == nil {
 		t.Error("Walk did not refuse")
 	}
@@ -400,11 +419,42 @@ type errWalkScan struct {
 
 func (x errWalkScan) Walk(root string, visit func(string) error) error { return x.walk(root, visit) }
 
+// TestScanStaleOversizeTranscriptIsReadAtBothEnds pins that a transcript over
+// the per-file cap is matched on its last bytes as well as its first, that a
+// token only in the unread middle still leaves the file reported as partly
+// read, and that oversize transcripts collapse into one summary line per root
+// instead of a line each. It matters because a token pasted at the end of a
+// long append-only session is exactly the copy a rotation must find.
+func TestScanStaleOversizeTranscriptIsReadAtBothEnds(t *testing.T) {
+	f := newFakeEnv(t)
+	f.putScanEnds(scanClaude+"/p/a.jsonl", "head without it", "and at the end: "+scanOld)
+	f.putScanEnds(scanClaude+"/p/b.jsonl", "clean head", "clean tail")
+	f.putScan(scanClaude+"/p/c.jsonl", "clean", ScanRead)
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+	if !reflect.DeepEqual(r.Holding, []string{scanClaude + "/p/a.jsonl"}) {
+		t.Errorf("Holding = %v, want the transcript whose tail holds the token", r.Holding)
+	}
+	if !contains(scanCalls(f, "Scan.ReadTail "), scanClaude+"/p/b.jsonl") {
+		t.Errorf("the second end was never read: %q", f.calls)
+	}
+	want := fmt.Sprintf("%s: %d transcripts over %d MiB were only partly read", scanClaude, 2, ScanMaxFileBytes>>20)
+	if !contains(r.Skipped, want) {
+		t.Errorf("Skipped = %v, want %q", r.Skipped, want)
+	}
+	for _, s := range r.Skipped {
+		if s == scanClaude+"/p/a.jsonl" || s == scanClaude+"/p/b.jsonl" {
+			t.Errorf("Skipped = %v, want one summary line, not one per oversize file", r.Skipped)
+		}
+	}
+	if out := fmt.Sprintf("%+v", r); strings.Contains(out, scanOld) {
+		t.Errorf("the report holds the token: %s", out)
+	}
+}
+
 // TestScanStaleSkippedLineWording pins the Skipped lines the plan text
-// formats around: the cap, the time bound, a cancel before and during the
-// walk, a root that could not be walked and a missing scan seam. It matters
-// because those lines are printed, and a script or the plan text may match
-// them.
+// formats around: the time bound, a cancel before and during the walk, a root
+// that could not be walked and a missing scan seam. It matters because those
+// lines are printed, and a script or the plan text may match them.
 func TestScanStaleSkippedLineWording(t *testing.T) {
 	has := func(t *testing.T, r StaleReport, want string) {
 		t.Helper()
@@ -412,15 +462,6 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 			t.Errorf("Skipped = %q, want it to hold %q", r.Skipped, want)
 		}
 	}
-
-	t.Run("cap", func(t *testing.T) {
-		f := newFakeEnv(t)
-		for i := 0; i < ScanMaxTranscriptFiles+1; i++ {
-			f.putScan(fmt.Sprintf("%s/s/%05d.jsonl", scanClaude, i), "clean", ScanRead)
-		}
-		r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
-		has(t, r, fmt.Sprintf("%s: stopped after %d files (the cap)", scanClaude, ScanMaxTranscriptFiles))
-	})
 
 	t.Run("time bound", func(t *testing.T) {
 		old := ScanTranscriptBudget

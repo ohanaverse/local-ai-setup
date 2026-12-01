@@ -36,7 +36,10 @@ const (
 // ScanFS is the read-only file access the stale-copy scan has. It is its own
 // seam, apart from FS, because it reads files that are not the setup's own
 // (a user's agent configs and session transcripts) and so refuses in a test
-// binary unless a test hands it a fake.
+// binary unless a test hands it a fake. A seam may also offer the other end
+// of an oversize file — ReadTail(path, max int64) ([]byte, error), osScan's
+// signature — which the scan uses when the head did not match; a seam
+// without it leaves an oversize file head-only.
 type ScanFS interface {
 	// ReadCapped reads at most max bytes of the regular file at path.
 	// ScanSkipped returns the first max bytes of a larger file.
@@ -49,11 +52,11 @@ type ScanFS interface {
 }
 
 const (
-	// ScanMaxFileBytes is how much of one file the scan reads.
+	// ScanMaxFileBytes is how much of one file the scan reads at each end:
+	// the first bytes of every file, and the last bytes of a file over the
+	// cap when the seam can read them (a token pasted late in a long
+	// append-only transcript is otherwise outside the window).
 	ScanMaxFileBytes = 4 << 20
-	// ScanMaxTranscriptFiles is how many transcript files one scan reads
-	// before it stops and says so.
-	ScanMaxTranscriptFiles = 2000
 )
 
 // ScanTranscriptBudget is the time the transcript walk may take, all roots
@@ -76,9 +79,11 @@ type StaleReport struct {
 	// Holding: files whose content contains the token, in list order.
 	Holding []string
 	// Skipped: locations not (fully) read. A file over the cap or unreadable
-	// is its plain path; a transcript root that hit the file cap, the time
-	// bound or a cancelled context is a line naming the root and the bound;
-	// with no scan seam every location is "path: scan not available".
+	// in the fixed list is its plain path; a transcript root that hit the
+	// time bound or a cancelled context is a line naming the root and the
+	// bound, unreadable transcript files are named one by one, and oversize
+	// transcripts are one summary line per root; with no scan seam every
+	// location is "path: scan not available".
 	Skipped []string
 	// Reminders: the holders no scan can look at.
 	Reminders []string
@@ -100,10 +105,13 @@ const (
 
 // ScanStale looks for copies of token in the places a wt-model token is
 // known to be copied to, and reports their names. It never returns or logs a
-// byte of any file, and token == "" matches nothing. The server's own token
-// file (st.Token.Path) is never scanned. The fixed list is cheap and bounded
-// (each file capped at ScanMaxFileBytes); the transcript walk is bounded in
-// files and time and stops at a cancelled ctx.
+// byte of any file, and token == "" matches nothing (NoToken is then set and
+// nothing is read). The server's own token file (st.Token.Path) is never
+// scanned. The fixed list is cheap and bounded (each file capped at
+// ScanMaxFileBytes per end); the transcript walk is bounded in time and stops
+// at a cancelled ctx, with no file-count cap: a lexical walk that stopped at
+// a few thousand files would leave most of a real transcript directory
+// unread while reporting a clean result.
 func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o ScanOptions) StaleReport {
 	r := StaleReport{Reminders: []string{reminderSessions, reminderRemote}}
 	scan := env.Scan
@@ -134,6 +142,19 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	matches := func(data []byte) bool {
 		return token != "" && bytes.Contains(data, []byte(token))
 	}
+	// tailHolds looks at the end of an oversize file whose head did not
+	// match, when the seam can read it: a leak in an append-only JSONL
+	// session is as likely to sit at the end as at the start.
+	tailHolds := func(p string) bool {
+		ts, ok := scan.(interface {
+			ReadTail(string, int64) ([]byte, error)
+		})
+		if !ok || token == "" {
+			return false
+		}
+		data, err := ts.ReadTail(p, ScanMaxFileBytes)
+		return err == nil && matches(data)
+	}
 
 	for _, p := range fixedScanList(env, st) {
 		if r.NoToken {
@@ -154,7 +175,7 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 		default: // ScanAbsent: nothing there, nothing to report
 			continue
 		}
-		if status != ScanFailed && matches(data) {
+		if status != ScanFailed && (matches(data) || (status == ScanSkipped && tailHolds(p))) {
 			r.Holding = append(r.Holding, p)
 		}
 	}
@@ -180,8 +201,6 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	}
 	walkCtx, cancel := context.WithTimeout(ctx, ScanTranscriptBudget)
 	defer cancel()
-	files := 0
-	errCap := errors.New("transcript file cap reached")
 	for _, root := range roots {
 		if !want(root) {
 			continue
@@ -194,33 +213,37 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 			r.Skipped = append(r.Skipped, root+": not scanned, the run was cancelled")
 			continue
 		}
+		oversize := 0
 		err := scan.Walk(root, func(p string) error {
 			if err := walkCtx.Err(); err != nil {
 				return err
 			}
-			if files >= ScanMaxTranscriptFiles {
-				return errCap
-			}
-			files++
 			data, status, _ := scan.ReadCapped(p, ScanMaxFileBytes)
-			if status == ScanSkipped || status == ScanFailed {
+			switch status {
+			case ScanSkipped:
+				// One summary line per root, not a line per file: a large
+				// transcript directory would otherwise bury the holders.
+				oversize++
+			case ScanFailed:
 				r.Skipped = append(r.Skipped, p)
 			}
-			if (status == ScanRead || status == ScanSkipped) && matches(data) {
+			if (status == ScanRead || status == ScanSkipped) && (matches(data) || (status == ScanSkipped && tailHolds(p))) {
 				r.Holding = append(r.Holding, p)
 			}
 			return nil
 		})
 		switch {
 		case err == nil:
-		case errors.Is(err, errCap):
-			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: stopped after %d files (the cap)", root, ScanMaxTranscriptFiles))
 		case ctx.Err() != nil:
 			r.Skipped = append(r.Skipped, root+": stopped, the run was cancelled")
 		case errors.Is(err, context.DeadlineExceeded):
 			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: stopped after the %s time bound", root, ScanTranscriptBudget))
 		default:
 			r.Skipped = append(r.Skipped, root+": could not be walked")
+		}
+		if oversize > 0 {
+			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: %d transcripts over %d MiB were only partly read",
+				root, oversize, ScanMaxFileBytes>>20))
 		}
 	}
 	return r
@@ -271,41 +294,60 @@ func (realScan) Walk(root string, visit func(string) error) error {
 	return osScan{}.Walk(root, visit)
 }
 
+func (realScan) ReadTail(p string, max int64) ([]byte, error) {
+	if testing.Testing() {
+		return nil, errUnderTest
+	}
+	return osScan{}.ReadTail(p, max)
+}
+
 // osScan is the unguarded implementation, tested directly in a temp
 // directory.
 type osScan struct{}
 
-// ReadCapped reads a regular file, or the regular file a symlink names
-// (followed once). It never blocks on a FIFO or device: those are refused
-// from the file's type, and the open is non-blocking in case the path
-// changes between the look and the open.
-func (osScan) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
+// openRegular opens a regular file, or the regular file a symlink names
+// (followed once), for a bounded read. It never blocks on a FIFO or device:
+// those are refused from the file's type, and the open is non-blocking in
+// case the path changes between the look and the open.
+func openRegular(p string) (*os.File, int64, ScanStatus, error) {
 	li, err := os.Lstat(p)
 	if err != nil {
-		return nil, absentOrFailed(err), err
+		return nil, 0, absentOrFailed(err), err
 	}
 	if li.Mode()&fs.ModeSymlink != 0 {
 		si, err := os.Stat(p)
 		if err != nil {
-			return nil, absentOrFailed(err), err
+			return nil, 0, absentOrFailed(err), err
 		}
 		li = si
 	}
 	if !li.Mode().IsRegular() {
-		return nil, ScanFailed, fmt.Errorf("%s is not a regular file", p)
+		return nil, 0, ScanFailed, fmt.Errorf("%s is not a regular file", p)
 	}
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, absentOrFailed(err), err
+		return nil, 0, absentOrFailed(err), err
 	}
-	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, ScanFailed, err
+		f.Close()
+		return nil, 0, ScanFailed, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, ScanFailed, fmt.Errorf("%s is not a regular file", p)
+		f.Close()
+		return nil, 0, ScanFailed, fmt.Errorf("%s is not a regular file", p)
 	}
+	return f, fi.Size(), ScanRead, nil
+}
+
+// ReadCapped reads the first max bytes of a regular file (ScanSkipped with
+// exactly max bytes for a larger one).
+func (osScan) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
+	f, _, st, err := openRegular(p)
+	if err != nil {
+		return nil, st, err
+	}
+	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, ScanFailed, err
@@ -314,6 +356,25 @@ func (osScan) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
 		return data[:max], ScanSkipped, nil
 	}
 	return data, ScanRead, nil
+}
+
+// ReadTail reads the last max bytes of a regular file (the whole file when
+// shorter). It is the second end of an oversize file: ReadCapped alone would
+// never see a token appended late in a long session transcript.
+func (osScan) ReadTail(p string, max int64) ([]byte, error) {
+	f, size, _, err := openRegular(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	start := int64(0)
+	if size > max {
+		start = size - max
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.LimitReader(f, max))
 }
 
 func absentOrFailed(err error) ScanStatus {

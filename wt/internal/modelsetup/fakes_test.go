@@ -160,9 +160,12 @@ type fakeEnv struct {
 }
 
 // scanFile is one file of the fake Scan seam: its content (the first bytes
-// only, for ScanSkipped) and the status ReadCapped answers.
+// only, for ScanSkipped) and the status ReadCapped answers. tail, when set,
+// is what ReadTail answers, so a test can script the two ends of an oversize
+// file without allocating 4 MiB.
 type scanFile struct {
 	data []byte
+	tail []byte
 	st   ScanStatus
 }
 
@@ -185,6 +188,33 @@ func (x fakeScan) ReadCapped(p string, _ int64) ([]byte, ScanStatus, error) {
 		return nil, ScanAbsent, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
 	}
 	return append([]byte(nil), sf.data...), sf.st, nil
+}
+
+// putScanEnds places an oversize file whose head and tail the fake answers
+// separately, so a token at the end of a long transcript can be tested.
+func (f *fakeEnv) putScanEnds(path, head, tail string) {
+	if f.scanFiles == nil {
+		f.scanFiles = map[string]scanFile{}
+	}
+	f.scanFiles[path] = scanFile{data: []byte(head), tail: []byte(tail), st: ScanSkipped}
+}
+
+// ReadTail answers the file's scripted tail, else its last max bytes. It
+// records "Scan.ReadTail path", never data.
+func (x fakeScan) ReadTail(p string, max int64) ([]byte, error) {
+	x.f.rec("Scan.ReadTail %s", p)
+	sf, ok := x.f.scanFiles[p]
+	if !ok {
+		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
+	}
+	if sf.tail != nil {
+		return append([]byte(nil), sf.tail...), nil
+	}
+	data := sf.data
+	if int64(len(data)) > max {
+		data = data[int64(len(data))-max:]
+	}
+	return append([]byte(nil), data...), nil
 }
 
 // Walk visits the files under root in sorted order and stops at the first
