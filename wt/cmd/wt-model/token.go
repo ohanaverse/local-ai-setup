@@ -119,8 +119,9 @@ func tokenRotateCmd(h *host, rec servestate.Store) *cobra.Command {
 			"Exit codes:\n" +
 			"  0  rotated and the new server answers (or --dry-run, or --no-restart\n" +
 			"     wrote the file)\n" +
-			"  1  could not start, nothing changed (a refused token file, no agent to\n" +
-			"     restart, a bad flag, a failed write)\n" +
+			"  1  could not start, no restart issued (a refused token file, no agent\n" +
+			"     to restart, a bad flag, a failed write; after a failed write the\n" +
+			"     file's content is unconfirmed: 'wt-model token status' shows it)\n" +
 			"  2  the token was written or the restart issued but the new server did\n" +
 			"     not answer in time; the stale-copy report is still printed; run\n" +
 			"     'wt-model restart', then 'wt-model token status'\n" +

@@ -209,8 +209,10 @@ func TestApplyServiceRotateRefusalLeavesOldFileByteForByte(t *testing.T) {
 
 // TestApplyServiceRotateWriteFailureIsNotChanged pins that a failed write is
 // not a change: Changed stays false (exit 1, not 2), nothing restarts and the
-// old bytes stay. It matters because exit 2 tells a script the state is
-// uncertain, and here it is certain.
+// old bytes stay. It matters because exit 2 tells a script a restart may have
+// been issued, and none was. The recovery must not claim the file is
+// certainly untouched, though: WriteFileDurable renames before it fsyncs the
+// directory, so a late failure can already have replaced it.
 func TestApplyServiceRotateWriteFailureIsNotChanged(t *testing.T) {
 	f := rotateFixture(t)
 	p := rotatePlan(t, f, rotateWant())
@@ -231,6 +233,9 @@ func TestApplyServiceRotateWriteFailureIsNotChanged(t *testing.T) {
 	}
 	if res.NewFingerprint != "" {
 		t.Errorf("NewFingerprint = %q on a failed write", res.NewFingerprint)
+	}
+	if strings.Contains(res.Recovery, "the token file is as it was") || !strings.Contains(res.Recovery, "wt-model token status") {
+		t.Errorf("Recovery = %q, want the unconfirmed-content check, not a claim the file is untouched", res.Recovery)
 	}
 }
 

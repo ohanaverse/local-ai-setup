@@ -388,7 +388,12 @@ func applyRotate(ctx context.Context, env Env, p ServicePlan, progress func(stri
 		return s
 	}
 	if err := env.FS.WriteAtomic(step.Path, []byte(tok+"\n"), 0o600); err != nil {
-		r.Failed, r.Recovery = &step, untouched
+		// No restart was issued, so Changed stays false. But WriteFileDurable
+		// renames before it fsyncs the directory, so a late failure can
+		// already have replaced the file: "nothing was changed" would claim
+		// more than is known.
+		r.Failed = &step
+		r.Recovery = "no restart was issued, but the write may already have replaced " + step.Path + " (a durable write renames before its last fsync): check with wt-model token status"
 		r.Err = fmt.Errorf("%s: %s", stepLabel(step), scrub(modelping.Clean(fsReason(err))))
 		return r
 	}

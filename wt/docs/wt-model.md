@@ -1087,7 +1087,7 @@ the restart cuts that session's own model; it never refuses for that.
 | Exit | Meaning |
 |---|---|
 | 0 | Rotated and the new server answers; or `--dry-run`; or `--no-restart` wrote the file |
-| 1 | Could not start, nothing changed: a refused token file, no agent to restart, a bad flag, a failed write |
+| 1 | Could not start, no restart issued: a refused token file, no agent to restart, a bad flag, a failed write. After a failed write the file's content is unconfirmed (a durable write renames before its last fsync): `wt-model token status` shows which token is on disk |
 | 2 | The token was written or the restart issued but the new server did not answer in time: the stale-copy report is still printed, then run `wt-model restart`, then `wt-model token status` |
 | 3 | Approval missing (no terminal and no `--yes`) or declined |
 
