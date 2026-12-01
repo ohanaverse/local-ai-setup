@@ -17,24 +17,23 @@ Example (illustrative, 2026-11-28 — your aliases, models and numbers will diff
 
 ```text
 alias/claude-sonnet  since 1h
-  #1 claude-sonnet-5-5                       cloud  21 req  100.0%  2 err  180.4k in  21.4k out  $3.70*   8m ago
-  #2 openrouter/glm-5.3-flash                cloud   0 req    0.0%                                         never
+  #1 claude-sonnet-5-5                       cloud  21 req  100.0%  2 err  180.4k in  21.4k out  $3.70   8m ago
+  #2 openrouter/glm-5.3-flash                cloud   0 req    0.0%                                        never
 alias/open-flash     since 1h
-  #1 openrouter/glm-5.3-flash                cloud   9 req   81.8%  1 err   40.2k in   9.9k out   $0.04   1m ago
-  #2 openrouter/mimo-v2.6-flash              cloud   0 req    0.0%                                         never
-  ? openrouter/other/extra-1 (not in chain)          2 req   18.2%  1 err    5.4k in    310 out   $0.00  29m ago
+  #1 openrouter/glm-5.3-flash                cloud   9 req   81.8%  1 err   40.2k in   9.9k out  $0.04   1m ago
+  #2 openrouter/mimo-v2.6-flash              cloud   0 req    0.0%                                        never
+  ? openrouter/other/extra-1 (not in chain)          2 req   18.2%  1 err    5.4k in    310 out  $0.00  29m ago
 alias/fast           since 1h
-  #1 omlx/mini (ambiguous)                   local   0 req    0.0%                                         never
-  #2 mtplx/mini (ambiguous)                  local   0 req    0.0%                                         never
-  ? openai/mini (ambiguous)                          5 req  100.0%  0 err    2.2k in    640 out   $0.00  18m ago
+  #1 omlx/mini (ambiguous)                   local   0 req    0.0%                                        never
+  #2 mtplx/mini (ambiguous)                  local   0 req    0.0%                                        never
+  ? openai/mini (ambiguous)                          5 req  100.0%  0 err    2.2k in    640 out  $0.00  18m ago
 
-MODEL                     VIA                  REQ  ERR      IN    OUT   SPEND     LAST
-claude-sonnet-5-5         alias/claude-sonnet   21    2  180.4k  21.4k  $3.70*   8m ago
-openrouter/glm-5.3-flash  alias/open-flash       9    1   40.2k   9.9k   $0.04   1m ago
-openai/mini               alias/fast             5    0    2.2k    640   $0.00  18m ago
-openrouter/other/extra-1  alias/open-flash       2    1    5.4k    310   $0.00  29m ago
-(no model group)                                 1    1       0      0   $0.00  45m ago
-* list-price estimate for a subscription model, not a bill
+MODEL                     VIA                  REQ  ERR      IN    OUT  SPEND     LAST
+claude-sonnet-5-5         alias/claude-sonnet   21    2  180.4k  21.4k  $3.70   8m ago
+openrouter/glm-5.3-flash  alias/open-flash       9    1   40.2k   9.9k  $0.04   1m ago
+openai/mini               alias/fast             5    0    2.2k    640  $0.00  18m ago
+openrouter/other/extra-1  alias/open-flash       2    1    5.4k    310  $0.00  29m ago
+(no model group)                                 1    1       0      0  $0.00  45m ago
 (no model group) is mostly /v1/models listing and auth failures
 ```
 
@@ -64,7 +63,7 @@ wt usage --since 2d --json   # one JSON document, for a script or a history file
 - **Slot aliases first.** `alias/claude-fable`, `alias/claude-opus`, `alias/claude-sonnet` and `alias/claude-haiku` (the four aliases Claude Code's model slots name) lead; every other alias follows in registry order. An alias with no traffic still prints its chain, with `0 req` and `never`.
 - **`#N` is the chain, in priority order.** Each row is one target of the alias with the share of the alias's requests it served (`100.0%` on `#1` and `0.0%` on `#2` means the fallback was never used in the window). The `ERR` count is requests whose logged status was not `success`.
 - **`?` is traffic the chain does not explain.** `(not in chain)` is a route string none of the alias's targets has: a target replaced since that traffic, or a request served by something else. `(ambiguous)` is a route string that two or more targets share (here `omlx/mini` and `mtplx/mini` both route as `openai/mini`): wt never guesses which one served it, so each stays at `0 req` and one `?` row carries the count. `(none)` stands in for a row whose served model is empty.
-- **`*` on a spend is a list-price estimate**, shown for a subscription model (`claude-subscription`): it is what the tokens would have cost at the list price, not a charge, and the footnote prints when a `*` does.
+- **Every dollar amount is an estimate** — LiteLLM's list price for the tokens logged, not a bill; a subscription model's spend (`claude-subscription`) is the list price of the tokens it served, and nothing is marked, so the column stays clean and aligned.
 - **`(no model group)`** is every request LiteLLM logged without a model group, mostly `/v1/models` listings and auth failures. It is always the last row and has no `VIA`.
 - **`MODEL`** in the model table is the registry id when exactly one registry model has the logged route string (the name the alias blocks print), else the route string LiteLLM logged; `--json` carries both.
 - **`VIA`** is the model groups that sent the model traffic: an alias, a model id a client asked for directly, or any other logged group (a deleted alias, a typo) as its raw string. A model several groups share is one row. A `VIA` too long for the terminal keeps its first entries whole and ends `,+N` for the `N` left out; `--json` lists them all.
