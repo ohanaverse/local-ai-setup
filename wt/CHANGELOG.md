@@ -177,8 +177,10 @@
   in `litellm_params`, which LiteLLM keeps and prices from, and the route
   hash covers them, so the next sync (`wt-model litellm sync`, a
   `wt-model cloud-sync`, or `wt-model serve`'s start) replaces each priced
-  route once, with no proxy restart, and a later price refresh reaches the
-  proxy the same way. Requests already logged keep their `$0.00`: LiteLLM
+  route once, with no proxy restart (each route is briefly missing between its
+  delete and its add, so a request in that moment gets model-not-found; a
+  failed add leaves it missing until the next sync), and a later price refresh
+  reaches the proxy the same way. Requests already logged keep their `$0.00`: LiteLLM
   prices a request when it is served. Every amount stays an estimate at list
   price, and an ollama total reads high: LiteLLM records no cached tokens for
   an `ollama_chat` request (0 of 3,440 deepseek rows in a 24 hour sample, where

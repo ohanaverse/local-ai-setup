@@ -3,6 +3,7 @@ package litellm
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -26,6 +27,28 @@ var paramPricingKeys = map[string]bool{
 }
 
 func isParamPricingKey(k string) bool { return paramPricingKeys[k] }
+
+// isZeroPrice reports whether v is the explicit 0 pricingInfo writes for a
+// price the registry does not give.
+func isZeroPrice(v any) bool {
+	switch n := v.(type) {
+	case int:
+		return n == 0
+	case int64:
+		return n == 0
+	case float64:
+		return n == 0
+	}
+	return false
+}
+
+// listPriced reports whether the row's model is one LiteLLM prices from its
+// own cost map and wt must not price free: the keyless anthropic/ route of a
+// Claude subscription model (the only provider with that prefix).
+func listPriced(params map[string]any) bool {
+	m, _ := params["model"].(string)
+	return strings.HasPrefix(m, "anthropic/")
+}
 
 // DBModelFromRow converts a model_list row (as BuildEntry builds it) into a
 // database payload: litellm_params are copied whole (os.environ/X references
@@ -58,6 +81,13 @@ func DBModelFromRow(row *yaml.Node) (DBModel, error) {
 			// would log $0.00 for any model its cost map does not know. In
 			// litellm_params they are kept and used; a value the row already
 			// has there is not replaced.
+			if isZeroPrice(v) && listPriced(r.Params) {
+				// A Claude subscription row has no registry price, so BuildEntry
+				// wrote an explicit 0; in litellm_params that 0 would override
+				// LiteLLM's list price for the model and log $0.00 where the
+				// usage report promises the tokens' list price. Leave it out.
+				continue
+			}
 			if _, set := r.Params[k]; !set {
 				r.Params[k] = v
 			}
