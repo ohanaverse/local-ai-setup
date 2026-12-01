@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelmode"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/servestate"
 )
 
 // TestDefaultEnvRefusesLaunchdAndListenerLookupsUnderTest proves the real
@@ -340,5 +341,59 @@ func TestParseLaunchdArguments(t *testing.T) {
 		if got := parseLaunchdPrint(out); got.Arguments != nil || !got.Loaded {
 			t.Errorf("%s: job = %+v, want loaded with nil Arguments", name, got)
 		}
+	}
+}
+
+// TestEnvNilServeSeamsTakeTheirDefaults pins the stated defaults of the
+// optional serve seams: a nil PidAlive is servestate.PidAlive, a nil Sessions
+// is servestate.Sessions (a record whose pid is not running is a StaleError
+// before any token read or dial), a nil Shield is a no-op and a Shield that
+// returns a nil release is safe to release. It matters because the engine
+// resolves these through Env's methods only; a nil field called directly
+// would panic on the real machine's DefaultEnv, which leaves all three nil.
+func TestEnvNilServeSeamsTakeTheirDefaults(t *testing.T) {
+	var env Env
+	if !env.pidAlive(os.Getpid()) || env.pidAlive(0) {
+		t.Error("nil PidAlive: want this process alive and pid 0 dead")
+	}
+	_, err := env.sessions(context.Background(), servestate.Record{PID: 0})
+	var stale *servestate.StaleError
+	if !errors.As(err, &stale) {
+		t.Errorf("nil Sessions: err = %v, want *servestate.StaleError", err)
+	}
+	env.shield()() // no-op, must not panic
+
+	calls := 0
+	env.Shield = func() func() { calls++; return nil }
+	env.shield()()
+	if calls != 1 {
+		t.Errorf("Shield called %d times, want 1", calls)
+	}
+
+	released := 0
+	env.Shield = func() func() { return func() { released++ } }
+	env.shield()()
+	env.PidAlive = func(int) bool { return false }
+	env.Sessions = func(context.Context, servestate.Record) (map[string]int, error) {
+		return map[string]int{"m": 1}, nil
+	}
+	got, _ := env.sessions(context.Background(), servestate.Record{})
+	if released != 1 || env.pidAlive(os.Getpid()) || got["m"] != 1 {
+		t.Errorf("set seams not used: released=%d got=%v", released, got)
+	}
+}
+
+// TestParseLaunchdArgumentsLiveCapture runs the parser over the lines of a
+// real launchctl print for a scratch job (captured on macOS 2026-12-01 from a
+// throwaway label running /bin/sleep 300: tab indentation, the job's state,
+// program and arguments lines, the pid line, and the nested state lines
+// launchctl prints further down). It matters because the other parser test
+// uses a hand-written fragment: this one pins that the real format is what
+// the parser reads.
+func TestParseLaunchdArgumentsLiveCapture(t *testing.T) {
+	out := "gui/501/local.wt-model.scratch = {\n\tactive count = 1\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = /bin/sleep\n\targuments = {\n\t\t/bin/sleep\n\t\t300\n\t}\n\n\tpid = 58500\n\tendpoints = {\n\t}\n\tproperties = {\n\t\tstate = active\n\t}\n}\n"
+	job := parseLaunchdPrint(out)
+	if strings.Join(job.Arguments, "|") != "/bin/sleep|300" || job.PID != 58500 || !job.Running || !job.Loaded {
+		t.Errorf("job = %+v, want args /bin/sleep|300, pid 58500, running", job)
 	}
 }

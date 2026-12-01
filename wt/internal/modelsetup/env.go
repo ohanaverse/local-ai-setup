@@ -181,6 +181,34 @@ func (e Env) Mode() modelmode.Env {
 	return modelmode.Env{FS: e.FS, Config: e.Config, Net: e.Net, Host: e.Host}
 }
 
+// sessions is the Sessions seam with its nil default applied: the engine
+// calls this, never the field, so a nil seam reads the live server.
+func (e Env) sessions(ctx context.Context, r servestate.Record) (map[string]int, error) {
+	if e.Sessions == nil {
+		return servestate.Sessions(ctx, r)
+	}
+	return e.Sessions(ctx, r)
+}
+
+// pidAlive is the PidAlive seam with its nil default applied.
+func (e Env) pidAlive(pid int) bool {
+	if e.PidAlive == nil {
+		return servestate.PidAlive(pid)
+	}
+	return e.PidAlive(pid)
+}
+
+// shield is the Shield seam with its nil default applied: a nil seam gives a
+// no-op shield, and a seam that returns a nil release is made safe to call.
+func (e Env) shield() (release func()) {
+	if e.Shield != nil {
+		if release = e.Shield(); release != nil {
+			return release
+		}
+	}
+	return func() {}
+}
+
 // errUnderTest is what the real launchctl, lsof and ps seams return in a test
 // binary, so no test loads, unloads or inspects the developer's services.
 var errUnderTest = errors.New("the machine's services and process table are not touched from a test binary")
