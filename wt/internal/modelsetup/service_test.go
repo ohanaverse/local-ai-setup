@@ -414,6 +414,27 @@ func TestReadTokenFileReportsSymlinkDirDanglingAndOwner(t *testing.T) {
 			t.Errorf("Perm = %v, want the followed file's 0600", ts.Perm)
 		}
 	})
+	t.Run("relative symlink", func(t *testing.T) {
+		// A stow-style link: its text is relative to the link's directory.
+		// The refusal's way out names this target as the token file to set,
+		// so it must be the resolved absolute path, never the raw link text.
+		f := newFakeEnv(t)
+		f.putFile(target, "tok-for-the-test-xxxxxxxxxxxxxxxxxxxxxxxxx\n", 0o600)
+		f.links[svcToken] = "../../dotfiles/server.token"
+		ts := readTokenFile(f.Env(), svcToken)
+		if !ts.Symlink || ts.LinkTarget != target || ts.Problem != "" {
+			t.Errorf("state = %+v, want the resolved target %s", ts, target)
+		}
+	})
+	t.Run("relative dangling symlink", func(t *testing.T) {
+		f := newFakeEnv(t)
+		f.links[svcToken] = "../../dotfiles/server.token"
+		f.dangling[svcToken] = true
+		ts := readTokenFile(f.Env(), svcToken)
+		if !ts.Dangling || !strings.Contains(ts.Problem, target) {
+			t.Errorf("state = %+v, want the dangling problem to name %s", ts, target)
+		}
+	})
 	t.Run("dangling symlink", func(t *testing.T) {
 		f := newFakeEnv(t)
 		f.dangling[svcToken] = true

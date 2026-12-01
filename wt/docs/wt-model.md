@@ -1044,7 +1044,10 @@ server accepts it and prints the new fingerprint. The old token is kept
 nowhere: no backup.
 
 Every refusal comes before anything is written: a token file that is a
-symlink, a directory or another user's; a server that is not the agent's own
+symlink (the refusal names the resolved target, an absolute path even for a
+relative dotfiles link, and the way out is to set the token file to it or
+replace the link with a file), a directory or another user's; a server that
+is not the agent's own
 (a live runtime record that names another server than the plist's); an agent that cannot be restarted (an unmanaged plist that is
 not loaded or lacks `--listen` or `--token-file`, a bad `[gateway]` TLS pair).
 `wt-model restart`'s refusals apply, as rotate restarts through the same

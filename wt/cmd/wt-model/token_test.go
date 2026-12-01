@@ -290,6 +290,44 @@ func TestTokenRotateWithoutAnOldTokenSaysNoScanWasMade(t *testing.T) {
 	}
 }
 
+// TestTokenRotateRefusalNamesTheResolvedTargetOfARelativeLink pins that a
+// stow-style relative symlink is refused with the resolved absolute target in
+// both the fact and the way out. It matters because the way out is "set the
+// token file to <target>", and a relative path there would be resolved by
+// launchd against its own working directory, not the link's.
+func TestTokenRotateRefusalNamesTheResolvedTargetOfARelativeLink(t *testing.T) {
+	f, h := tokenRig(t)
+	target := filepath.Join(f.home, "dotfiles", "server.token")
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(f.tokenFile, target); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(filepath.Dir(f.tokenFile), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.IsAbs(rel) {
+		t.Fatalf("the test link is not relative: %q", rel)
+	}
+	if err := os.Symlink(rel, f.tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = f.exec(t, h, "token", "rotate", "--yes")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v (exit %d), want exit 1", err, exitcode.Of(err))
+	}
+	for _, want := range []string{"is a symlink to " + target, "set the token file to " + target} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "set the token file to "+rel) {
+		t.Errorf("err = %q, want no relative path in the way out", err)
+	}
+}
+
 // TestTokenRotateNoRestartPrintsTheServeCommandAndRestartsNothing pins
 // --no-restart: the file is replaced, launchd is not touched, the outcome line
 // says the server was not restarted and the plan carries the by-hand serve

@@ -394,9 +394,13 @@ func (f *fakeEnv) info(p, src string) fakeInfo {
 }
 
 // follow resolves a symlink at p one level (the fake's links are never
-// chained): the target path, or p itself when p is no link.
+// chained): the target path, or p itself when p is no link. A relative link
+// is resolved against the link's own directory, as the OS does.
 func (f *fakeEnv) follow(p string) string {
 	if t, ok := f.links[p]; ok {
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(p), t)
+		}
 		return t
 	}
 	return p

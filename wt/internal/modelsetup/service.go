@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -99,8 +100,9 @@ type TokenFileState struct {
 	HasKind bool
 	Perm    os.FileMode
 	ModTime time.Time
-	// Symlink is whether Path is a symlink; LinkTarget is its target as
-	// Readlink gives it, cleaned with modelping.Clean.
+	// Symlink is whether Path is a symlink; LinkTarget is its target,
+	// resolved against the link's directory when the link is relative (so it
+	// is always absolute) and cleaned with modelping.Clean.
 	Symlink    bool
 	LinkTarget string
 	// IsDir is whether Path (followed) is a directory.
@@ -258,6 +260,13 @@ func readTokenFile(env Env, path string) TokenFileState {
 	if li.Mode()&fs.ModeSymlink != 0 {
 		ts.Symlink = true
 		if target, err := env.FS.Readlink(path); err == nil {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(path), target)
+			}
+			// A dotfiles link (stow and friends) is relative to the link's
+			// own directory. Name the resolved absolute path: the refusal's
+			// way out is "set the token file to <target>", and a relative one
+			// would be resolved by launchd against its own working directory.
 			ts.LinkTarget = modelping.Clean(target)
 		}
 	}
