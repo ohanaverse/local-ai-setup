@@ -1066,7 +1066,8 @@ then the stale-copy report: the known files that still hold the old token
 token`), any location not fully scanned, and two reminders for the holders
 no scan can see: running agent sessions hold the old token in their
 environment (relaunch them), and remote clients hold their own copy (copy the
-new token with `wt token import` on the client). The scan reads the same fixed
+new token to `remote-model-server.token` in each client's agent-wt config
+home, `~/.config/agent-wt` by default, mode 0600). The scan reads the same fixed
 list as `status`; `--scan-transcripts` adds the transcripts, with the same
 bounds. The report is printed whenever the new token was written, including on
 the exit-2 path where the restart could not be confirmed: the old token is

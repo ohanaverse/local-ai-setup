@@ -100,7 +100,11 @@ type StaleReport struct {
 
 const (
 	reminderSessions = "running agent sessions hold the old token in their environment: relaunch them"
-	reminderRemote   = "remote clients hold their own copy: copy the new token with wt token import on the client"
+	// The by-hand step, not `wt token import`: that command lands with the
+	// client-side PR, and a reminder naming it here would send the person
+	// running this rollout to a command their wt does not have (an older wt
+	// reads "token import" as launch arguments).
+	reminderRemote = "remote clients hold their own copy: copy the new token to remote-model-server.token in each client's agent-wt config home (~/.config/agent-wt by default), mode 0600"
 )
 
 // ScanStale looks for copies of token in the places a wt-model token is

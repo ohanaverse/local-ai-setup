@@ -166,7 +166,9 @@ LiteLLM key, so neither is ever open.
   server accepts it and prints the new fingerprint. It then names the files
   that still hold the old token, and reminds you of the holders no scan can
   see: running agent sessions (relaunch them) and remote clients (they need the
-  new token: `wt token import` on the client). The old token stops working when
+  new token: copy it to `remote-model-server.token` in each client's agent-wt
+  config home, `~/.config/agent-wt` by default, mode 0600). The old token stops
+  working when
   the old process ends. By hand the same steps are: write a new file with the
   command above, `wt-model restart`, and give every client the new token.
   `wt-model token status` says whether the running server holds the file's
