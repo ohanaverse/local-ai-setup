@@ -374,13 +374,27 @@ func Observe(ctx context.Context, env Env, opts ObserveOptions) State {
 // observeTokenCheck derives the Setup tab's token check from the ping Observe
 // already made. The ping used the token file only when no WT_MODEL_TOKEN
 // literal beat it and no WT_MODEL_URL pointed it elsewhere, so under either
-// override nothing is claimed about the file.
+// override nothing is claimed about the file. Nothing is claimed either when
+// the file the ping used is not the file the server loads: `token status`
+// judges the served file, and a 401 for a *copy* must not read as "restart
+// needed" — a restart cannot change what a copy holds.
 func observeTokenCheck(env Env, opts ObserveOptions, st State) TokenCheck {
 	getenv := env.Host.Getenv
 	if st.Resolution.Mode != modelmode.ModeLocal || st.Token.Path == "" || !st.Server.Checked ||
 		getenv("WT_MODEL_TOKEN") != "" || getenv("WT_MODEL_URL") != "" ||
 		strings.TrimSpace(opts.CheckURL) != "" {
 		return TokenCheck{}
+	}
+	// The session's token choice (WT_MODEL_TOKEN_FILE, then the stored
+	// [model-server] token_file) may name another path than the LaunchAgent's
+	// --token-file — after a rotate that copy is exactly the stale one. The
+	// comparison happens only when the plist names the served file: without
+	// it the served path is not known here, and the ping is all there is.
+	if served := st.Agent.TokenFile; served != "" {
+		home, _ := env.Host.Home()
+		if filepath.Clean(modelmode.ExpandIn(served, home)) != filepath.Clean(modelmode.ExpandIn(st.Token.Path, home)) {
+			return TokenCheck{}
+		}
 	}
 	// A url stored under [model-server] is what the ping used instead of the
 	// derived local one; it counts as the local server only when it is that

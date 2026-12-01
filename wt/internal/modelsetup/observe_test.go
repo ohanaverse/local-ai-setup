@@ -214,6 +214,52 @@ func TestObserveLeavesTokenCheckUncheckedWhenAnEnvOverrideChangedThePing(t *test
 	}
 }
 
+// TestObserveLeavesTokenCheckUncheckedWhenTheCheckedFileIsNotTheServedOne pins
+// that the Setup tab's token check claims nothing when the file the ping used
+// (a stored [model-server] token_file, or WT_MODEL_TOKEN_FILE) is another path
+// than the LaunchAgent's --token-file, while the same file named through the
+// environment still checks. It matters because a stale *copy* gets a 401 too:
+// reporting "restart needed (press R)" there would have the user restart the
+// server — cutting every client session — without changing what the copy
+// holds, and `token status` judges the served file, not the copy.
+func TestObserveLeavesTokenCheckUncheckedWhenTheCheckedFileIsNotTheServedOne(t *testing.T) {
+	const copyPath = "/Users/user_name/.config/agent-wt/copy.token"
+	setup := func(t *testing.T) *fakeEnv {
+		f := obsConfigured(t)
+		f.files[obsAgentPath] = RenderAgentPlist(AgentSpec{Binary: "/b/wt-model", Listen: DefaultListen, TokenFile: obsTokenPath, Path: "/bin", Home: "/h"})
+		f.ping = modelapi.Ping{APIMajor: 1, Schema: 1, Server: "wt-model"}
+		f.files[copyPath] = []byte(obsFakeToken + "\n")
+		f.modes[copyPath] = 0o600
+		return f
+	}
+
+	f := setup(t)
+	f.configFile.Table.TokenFile = copyPath
+	st := Observe(context.Background(), f.Env(), ObserveOptions{})
+	if st.Token.Path != copyPath || !st.Server.Checked {
+		t.Fatalf("the case did not ping with the copy: Token = %+v, Server = %+v", st.Token, st.Server)
+	}
+	if st.TokenCheck != (TokenCheck{}) {
+		t.Errorf("a stored token_file naming a copy: TokenCheck = %+v, want unchecked", st.TokenCheck)
+	}
+
+	f = setup(t)
+	f.env["WT_MODEL_TOKEN_FILE"] = copyPath
+	st = Observe(context.Background(), f.Env(), ObserveOptions{})
+	if st.Token.Path != copyPath || st.TokenCheck != (TokenCheck{}) {
+		t.Errorf("WT_MODEL_TOKEN_FILE naming a copy: Token = %+v, TokenCheck = %+v, want unchecked", st.Token, st.TokenCheck)
+	}
+
+	// The same served file named through the environment is still a real
+	// check: only a *different* file silences the row.
+	f = setup(t)
+	f.env["WT_MODEL_TOKEN_FILE"] = obsTokenPath
+	st = Observe(context.Background(), f.Env(), ObserveOptions{})
+	if want := (TokenCheck{Checked: true, Fingerprint: tokenfile.Fingerprint(obsFakeToken), Holds: HoldsYes}); st.TokenCheck != want {
+		t.Errorf("the served file itself through WT_MODEL_TOKEN_FILE: TokenCheck = %+v, want %+v", st.TokenCheck, want)
+	}
+}
+
 // TestObserveLeavesTokenCheckUncheckedWhenThePingWentToAnotherServer pins that
 // a local mode whose stored url is not the local server's (a different host),
 // or whose caller asked for a check url (CheckURL), leaves the token check

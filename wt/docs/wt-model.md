@@ -1009,12 +1009,12 @@ client copies on this machine
   started, or the server holds a different token: run `wt-model restart`); or
   `not reachable` with the reason (no record and no listen address, a refused
   connection, TLS settings that cannot be used).
-- Client copies on this machine: the `[model-server]` token file when it is a
-  different path, and the remote client file
-  `~/.config/agent-wt/remote-model-server.token`, each `same`, `differs` or
+- Client copies on this machine: the remote client file
+  `~/.config/agent-wt/remote-model-server.token`, `same`, `differs` or
   `absent` against the server's token. Then the files that hold the current
-  value, by name only, and an `orphan` line when an earlier setup left
-  `~/.config/agent-wt/model-server.token`, which nothing reads.
+  value, by name only (a `[model-server]` token file on another path shows up
+  there, not as a `same`/`differs` row), and an `orphan` line when an earlier
+  setup left `~/.config/agent-wt/model-server.token`, which nothing reads.
 
 The fixed scan list is: the `[model-server]` token file (when it is another
 path), the remote client file, pi's `~/.pi/agent/models.json`, the slot
@@ -1089,8 +1089,14 @@ the restart cuts that session's own model; it never refuses for that.
 The Setup tab (`wt-model setup`) shows the same check in its token group:
 `ok (FINGERPRINT); server holds it`, or, when the server does not, `ok
 (FINGERPRINT); restart needed (press R)` (`server does not hold it` when R
-cannot act at that moment). Setting up and rotating are separate: the tab never
-rotates.
+cannot act at that moment). No such line is shown when the check was not made
+or the server did not answer (the server-check row says why): in remote or
+native mode, under `WT_MODEL_TOKEN` or `WT_MODEL_URL`, for a loose or missing
+token file, and when the session's token file (`WT_MODEL_TOKEN_FILE` or
+`[model-server] token_file`) names another path than the LaunchAgent's
+`--token-file`. That last case is a stale *copy*: its 401 is a reason to
+update the copy, not to restart the server. Setting up and rotating are
+separate: the tab never rotates.
 
 ## What stays a hand edit of `registry.toml`
 
