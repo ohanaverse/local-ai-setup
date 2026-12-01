@@ -39,7 +39,7 @@ The same command in every layout (a fresh 32-byte token, nobody else can read th
 mkdir -p ~/.config/wt-model; umask 077; head -c 32 /dev/urandom | base64 > ~/.config/wt-model/server.token
 ```
 
-`wt-model serve` takes the server's file as `--token-file PATH`; on the same machine a session names that file as `token_file` under `[model-server]` (or `WT_MODEL_TOKEN_FILE`). On a machine that only runs sessions (use cases 2 and 3), put a copy of the server's token at `~/.config/agent-wt/remote-model-server.token` and name that file as the session's `token_file`. A file a group or other can read is refused by both sides (`chmod 600 PATH` is the fix). To rotate on the serving machine: run `wt-model token rotate --dry-run`, then `wt-model token rotate`. It writes a new generated token to the server's file (the command above, in effect; the by-hand recipe stays the fallback), restarts the server onto it, checks that the new server accepts it, prints the new fingerprint (never the token), and names the files that still hold the old token. It exits 0 when the new server answers, 1 when it refused or the write failed before any restart (after a failed write `wt-model token status` shows which token is on disk), 2 when a change was issued but the new server did not answer in time (the stale-copy report still prints; run `wt-model restart`, then `wt-model token status`), 3 when approval is missing (pass `--yes`). `wt-model token status` shows whether the running server holds the file's token. Then give every session machine the new token (copy it to `~/.config/agent-wt/remote-model-server.token` on the client, mode 0600) and relaunch running agent sessions, which hold the old one. [wt-model token](../../wt/docs/wt-model.md#wt-model-token) has the details.
+`wt-model serve` takes the server's file as `--token-file PATH`; on the same machine a session names that file as `token_file` under `[model-server]` (or `WT_MODEL_TOKEN_FILE`). On a machine that only runs sessions (use cases 2 and 3), put a copy of the server's token at `~/.config/agent-wt/remote-model-server.token` and name that file as the session's `token_file`. A file a group or other can read is refused by both sides (`chmod 600 PATH` is the fix). To rotate on the serving machine: run `wt-model token rotate --dry-run`, then `wt-model token rotate`. It writes a new generated token to the server's file (the command above, in effect; the by-hand recipe stays the fallback), restarts the server onto it, checks that the new server accepts it, prints the new fingerprint (never the token), and names the files that still hold the old token. It exits 0 when the new server answers, 1 when it refused or the write failed before any restart (after a failed write `wt-model token status` shows which token is on disk), 2 when a change was issued but the new server did not answer in time (the stale-copy report still prints; run `wt-model restart`, then `wt-model token status`), 3 when approval is missing (pass `--yes`). `wt-model token status` shows whether the running server holds the file's token. Then give every session machine the new token (copy it to `~/.config/agent-wt/remote-model-server.token` on the client, mode 0600, or send it with `wt-model token copy-to HOST`, which runs `wt token import` there) and relaunch running agent sessions, which hold the old one. [wt-model token](../../wt/docs/wt-model.md#wt-model-token) has the details.
 
 ### 2. Use case 1 — both on one machine
 
@@ -67,8 +67,9 @@ The agent runs in the VM; the models run on the host. The VM needs exactly one o
 umask 077; head -c 32 /dev/urandom | base64 > ~/.config/wt-model/server.token
 wt-model serve --listen 0.0.0.0:8787 --token-file ~/.config/wt-model/server.token
 
-# give the VM the same token file (mode 0600 on both sides):
-scp ~/.config/wt-model/server.token <vm>:~/.config/agent-wt/remote-model-server.token
+# send the VM the same token (it needs `wt` on the non-login PATH an ssh
+# command gets, or --remote-wt PATH):
+wt-model token copy-to --url http://<host>:8787 <vm>
 ```
 
 ```toml
@@ -137,12 +138,11 @@ A tunnel that arrives on the model machine's loopback works too. With `ssh -L` (
 
 ```bash
 wt-model --version                       # wt-model <version>
-curl -s -H "Authorization: Bearer $(cat ~/.config/wt-model/server.token)" \
-  http://127.0.0.1:8787/control/v1/ping   # {"api_major":1,"schema":N,"server":"…"} — wt refuses a server whose schema differs: restart wt-model after updating wt
+wt-model token status                   # the token file, its fingerprint, and whether the running server holds it
 wt model list --server                   # from a session machine: the server's catalog
 ```
 
-A session with no `[model-server]` that asks for a model (`-M`, `-T`, `-F`, `wt start`, …) refuses before anything starts, naming `wt config` and `WT_MODEL_MODE` (a local or remote mode missing a setting names the missing setting) ([wt-session.md](../../wt/docs/wt-session.md) quotes the refusal).
+A session with no `[model-server]` that asks for a model (`-M`, `-T`, `-F`, `wt start`, …) refuses before anything starts, naming `wt config` and `WT_MODEL_MODE` (a local or remote mode missing a setting names the missing setting) ([wt-session.md](../../wt/docs/wt-session.md) quotes the refusal). A server whose schema differs from this wt's is refused: restart wt-model after updating wt.
 
 ## Gotchas
 

@@ -190,6 +190,9 @@ although the token, the server and `api_key_cmd` are all fine (found 2026-11-30;
   `HOME`, a fake `server.token`, `url` at a local listener that prints request
   headers) at it: the request carries both `Authorization` and
   `X-Wt-Model-Token`. Never print the real token's value.
+- **Is the token stale?** No: the 401 above carries a valid token. To tell a
+  stale token file from a good one without printing either, run
+  `wt-model token status` on the server host (it compares fingerprints).
 
 The gateway is `wt-model serve`, kept up by the LaunchAgent
 `local.wt-model.serve`; `cat ~/.config/wt-model/serve.json` shows its pid and
