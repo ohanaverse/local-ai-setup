@@ -713,8 +713,11 @@ func (m model) handlePrepared(msg remotePreparedMsg) (model, tea.Cmd) {
 	launchModel := m.launchModel
 	// A decline takes the prep's model out of the client session: nothing
 	// will use it.
+	// A gateway model whose window nobody stated: the one note a plain launch
+	// prints too (#780), said once the gate is past.
+	windowNote := launchWindowNote(agent, launchModel, msg.cmd)
 	return m.commitAsk(launchModel, func(mm model) (model, tea.Cmd) {
-		return mm.commitLaunch(runRecordAndWaitWith(msg.cmd, agent, launchModel, record, mm.gateFor(), func() { h.end(os.Stderr) }, mm.profileCarry, msg.headerMode))
+		return mm.commitLaunch(runRecordAndWaitWith(msg.cmd, agent, launchModel, record, noteAfterGate(mm.gateFor(), windowNote), func() { h.end(os.Stderr) }, mm.profileCarry, msg.headerMode))
 	}, dropAllCmd(h, []string{id}))
 }
 
