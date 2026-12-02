@@ -205,11 +205,11 @@ func TestTargetsScreenShowsTheReviewColumns(t *testing.T) {
 	m = press(t, m, "esc")
 	m = openTargets(t, m, "alias/sub")
 	view = ansi.Strip(m.View())
-	if got := targetCells(t, view)["claude-opus-5-5"]["IN/OUT"]; got != "sub 20.00" {
-		t.Errorf("subscription IN/OUT = %q, want %q:\n%s", got, "sub 20.00", view)
+	if got := targetCells(t, view)["claude-opus-5-5"]["IN/OUT"]; got != "sub 20.00/mo" {
+		t.Errorf("subscription IN/OUT = %q, want %q:\n%s", got, "sub 20.00/mo", view)
 	}
-	if v := flatView(m.View()); !strings.Contains(v, "subscription 20.00") {
-		t.Errorf("the detail should carry the subscription price:\n%s", m.View())
+	if v := flatView(m.View()); !strings.Contains(v, "subscription 20.00 per month") {
+		t.Errorf("the detail should carry the subscription price and its period:\n%s", m.View())
 	}
 }
 
@@ -228,6 +228,8 @@ func TestTargetCells(t *testing.T) {
 		"input only":       {modeladmin.TargetReview{Input: f(1)}, "1.00/-"},
 		"time priced":      {modeladmin.TargetReview{Input: f(0.1), Output: f(0.4), TimePriced: true}, "0.10/0.40*"},
 		"subscription":     {modeladmin.TargetReview{Subscription: f(20), Input: f(1), Output: f(2)}, "sub 20.00"},
+		"monthly":          {modeladmin.TargetReview{Subscription: f(20), SubscriptionPeriod: "month"}, "sub 20.00/mo"},
+		"yearly":           {modeladmin.TargetReview{Subscription: f(200), SubscriptionPeriod: "year"}, "sub 200.00/yr"},
 		"time priced only": {modeladmin.TargetReview{TimePriced: true}, "-/-*"},
 	} {
 		if got := priceCell(c.r); got != c.want {
@@ -246,6 +248,18 @@ func TestTargetCells(t *testing.T) {
 	} {
 		if got := pricedCell(c.r, now); got != c.want {
 			t.Errorf("pricedCell %s = %q, want %q", name, got, c.want)
+		}
+	}
+	for name, c := range map[string]struct {
+		r    modeladmin.TargetReview
+		want string
+	}{
+		"monthly":   {modeladmin.TargetReview{Subscription: f(20), SubscriptionPeriod: "month"}, "subscription 20.00 per month"},
+		"yearly":    {modeladmin.TargetReview{Subscription: f(200), SubscriptionPeriod: "year"}, "subscription 200.00 per year"},
+		"no period": {modeladmin.TargetReview{Subscription: f(20)}, "subscription 20.00"},
+	} {
+		if got := strings.Join(priceDetail(c.r), " "); got != c.want {
+			t.Errorf("priceDetail %s = %q, want %q", name, got, c.want)
 		}
 	}
 	if got := targetWindowCell(modeladmin.TargetReview{Known: true, Window: windows.Window{Tokens: 262144, Source: windows.SourceDefault}}); got != "262144*" {

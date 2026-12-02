@@ -183,8 +183,30 @@ func TestTargetReviewsFillsScoresPricesAndWindows(t *testing.T) {
 	}
 
 	monthly := by["openrouter/monthly"]
-	if monthly.Subscription == nil || *monthly.Subscription != 20 || monthly.Order != 5 {
+	if monthly.Subscription == nil || *monthly.Subscription != 20 || monthly.SubscriptionPeriod != "month" || monthly.Order != 5 {
 		t.Errorf("monthly = %+v", monthly)
+	}
+	if flat.SubscriptionPeriod != "" {
+		t.Errorf("a flat-priced model carries a subscription period: %+v", flat)
+	}
+}
+
+// TestTargetReviewsGivesNoAssessmentToAListedOnlyEntry pins that a scores
+// entry that is only listed (display "-") shows no label and no confidence:
+// the TIER cell reads "-", and the scorer's "unrated"/"none" assessment
+// parses with such an entry, so copying it would put a confidence next to a
+// tier that says the model is not scored (the catalog's wireScore withholds it
+// the same way).
+func TestTargetReviewsGivesNoAssessmentToAListedOnlyEntry(t *testing.T) {
+	scratchRegistry(t, reviewRegistry)
+	cfg := loadCfg(t)
+	listed := func(providerID, modelName string) scores.Joined {
+		return scores.Joined{Matched: true, Scored: true, Entry: scores.Entry{Display: "-", Label: "unrated", Confidence: "none"}}
+	}
+	for _, r := range TargetReviews(cfg, "alias/main", listed) {
+		if r.Score != "-" || r.Label != "" || r.Confidence != "" {
+			t.Errorf("%s: score %q label %q confidence %q, want a bare \"-\"", r.Model, r.Score, r.Label, r.Confidence)
+		}
 	}
 }
 

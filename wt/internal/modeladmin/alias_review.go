@@ -35,7 +35,8 @@ type TargetReview struct {
 	// field but Score ("-") is then zero.
 	Known bool
 	// Score is ScoreCell; Label and Confidence are set only when the row
-	// matched and scored.
+	// matched and its entry is scored (not a listed-only "-" entry, which
+	// parses with an "unrated"/"none" assessment the TIER cell contradicts).
 	Score, Label, Confidence string
 	// Input, Cache, Output and Subscription are the model's own flat prices
 	// (per million tokens; the subscription price per its period), nil when
@@ -43,6 +44,9 @@ type TargetReview struct {
 	// applies at some hours.
 	Input, Cache, Output, Subscription *float64
 	TimePriced                         bool
+	// SubscriptionPeriod is the registry's subscription_period ("month" or
+	// "year"), "" when the model states none.
+	SubscriptionPeriod string
 	// PricedAt is the registry's pricing_updated_at, when HasPricedAt.
 	PricedAt    time.Time
 	HasPricedAt bool
@@ -83,13 +87,14 @@ func TargetReviews(cfg *config.Config, aliasID string, j scores.Joiner) []Target
 		if j != nil {
 			joined := j(m.ProviderID, m.ModelName)
 			r.Score = ScoreCell(joined)
-			if joined.Matched && joined.Scored {
+			if joined.Matched && joined.Scored && joined.Entry.Scored() {
 				r.Label, r.Confidence = joined.Entry.Label, joined.Entry.Confidence
 			}
 		}
 		flat := m.Cost.Flat()
 		r.Input, r.Cache, r.Output = flat.Input, flat.Cache, flat.Output
 		r.Subscription = m.Cost.SubscriptionPrice
+		r.SubscriptionPeriod = m.Cost.SubscriptionPeriod
 		r.TimePriced = m.Cost.TimePriced()
 		r.PricedAt, r.HasPricedAt = m.PricingUpdated()
 		r.Window = windows.Effective(m)

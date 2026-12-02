@@ -88,13 +88,36 @@ func moneyOr(p *float64) string {
 	return money(*p)
 }
 
+// periodSuffix is the cell's short form of a subscription period: "/mo" or
+// "/yr", nothing for a period the registry does not state (or one this build
+// does not know), so the price alone still shows.
+func periodSuffix(period string) string {
+	switch period {
+	case "month":
+		return "/mo"
+	case "year":
+		return "/yr"
+	}
+	return ""
+}
+
+// periodWords is the detail's form of a subscription period: " per month" or
+// " per year", nothing for an unstated or unknown one.
+func periodWords(period string) string {
+	switch period {
+	case "month", "year":
+		return " per " + period
+	}
+	return ""
+}
+
 // priceCell is the IN/OUT cell: the input and output prices per million to
 // two decimals ("-" for an absent one), "*" after them when a time_prices row
 // also applies at some hours; a subscription model's subscription price
 // instead.
 func priceCell(r modeladmin.TargetReview) string {
 	if r.Subscription != nil {
-		return "sub " + money(*r.Subscription)
+		return "sub " + money(*r.Subscription) + periodSuffix(r.SubscriptionPeriod)
 	}
 	s := moneyOr(r.Input) + "/" + moneyOr(r.Output)
 	if r.TimePriced {
@@ -375,7 +398,7 @@ func (m *model) targetsDetail(now time.Time) []targetsPart {
 // whether a time_prices row also applies.
 func priceDetail(r modeladmin.TargetReview) []string {
 	if r.Subscription != nil {
-		return []string{"subscription " + money(*r.Subscription)}
+		return []string{"subscription " + money(*r.Subscription) + periodWords(r.SubscriptionPeriod)}
 	}
 	var units []string
 	if r.Input == nil && r.Cache == nil && r.Output == nil {
