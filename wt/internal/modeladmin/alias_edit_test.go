@@ -382,6 +382,23 @@ func TestRemoveTarget(t *testing.T) {
 	}
 }
 
+// TestRemoveTargetReturnsOrderOrder pins that RemoveTarget returns its list in
+// (order, position) order, as AddTarget and MoveTarget do (byOrder): the
+// stored list it is handed need not be sorted (KeepStoredTargets keeps the
+// file's row order), and the three per-target edits must agree on the order
+// they hand the writer.
+func TestRemoveTargetReturnsOrderOrder(t *testing.T) {
+	cur := targets("openrouter/small", 2, "openrouter/big", 1, "openrouter/spare", 3, "openrouter/unknown", 1)
+	got, err := RemoveTarget("openrouter/spare")(nil, "alias/x", cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := targets("openrouter/big", 1, "openrouter/unknown", 1, "openrouter/small", 2)
+	if !slices.Equal(got, want) {
+		t.Errorf("Targets = %v, want %v", got, want)
+	}
+}
+
 // TestMoveTargetAllowsGapsAndMerges pins that a move changes one target's
 // order and nothing else: a gap (small to 3) and a merge into an existing
 // group (small to 1) are both sound, an order below 1 is refused in words the

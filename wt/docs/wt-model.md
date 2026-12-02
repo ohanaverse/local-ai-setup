@@ -592,9 +592,10 @@ note. An override **above** the smallest target window is written
 limits it: `wt-model: note: alias/x: 1,000,000 is above target openrouter/big
 at 262,144; a session may compact too late on it`, exit 0. When that target
 states no window (its 262,144 is the default), the note says so instead:
-`alias/x: 500,000 is above the default 262,144 that target m rests on (it states
-no window); if it holds more, set it with `wt-model model edit m
---context-window N``. When the database half cannot
+``alias/x: 500,000 is above the default 262,144 that target m rests on (it
+states no window); if it holds more, set that model's context window in the
+Models tab form or with `wt-model model edit` ``. The Aliases tab shows the same
+note (in its shrink question and after a save). When the database half cannot
 run (the proxy does not answer, `store_model_in_db` is off) the preview says
 so instead of rows, in the write's own words.
 
