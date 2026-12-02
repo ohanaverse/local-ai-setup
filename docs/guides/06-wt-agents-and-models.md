@@ -353,6 +353,6 @@ Model pin dry explanation (no agent launch required): suppose `ollama/qwen3.8:27
 
 - `~/github/ohanaverse/local-ai-setup/wt/README.md` — agents, install, guard, copilot passthrough env vars
 - `~/github/ohanaverse/local-ai-setup/wt/docs/configuration.md` and `~/github/ohanaverse/local-ai-setup/wt/docs/wt-config.md` — config.toml and themes.toml reference
-- Specs (all verified present): `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-28-wt-registry-consumer-design.md`, `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-14-model-registry-data-model-design.md`, `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-28-native-unification-design.md`
+- Registry and config internals (how `wt` loads and joins the registry): `~/github/ohanaverse/local-ai-setup/wt/docs/internals/config-and-registry.md`
 - [00-config-map](00-config-map.md) — who owns which `~/.config` file; [02-providers-and-models](02-providers-and-models.md) — registry content; [03-model-families](03-model-families.md) — families/tags that feed the picker
 - Usage by alias and served model (`wt usage`): [07-usage-and-spend](07-usage-and-spend.md)
