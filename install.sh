@@ -35,14 +35,22 @@ agent found on PATH. Never wt-model, LiteLLM, llmbench or modeltiers. Never prom
 
 A flag overrides its variable, a variable overrides the default. Pin LOCAL_AI_REF to a commit for
 unattended use. LOCAL_AI_TARBALL_URL replaces the download URL (tests; file:// works).
+
+Go: wt/go.mod names the Go version it needs. A go on PATH that is new enough is used. Otherwise the
+official toolchain is downloaded (LOCAL_AI_GO_BASE, default https://dl.google.com/go), its published
+sha256 is checked, and it is kept in <src>-toolchain and used for this run only.
 EOF
 }
 
-# cleanup -> removes the temp directory; runs on every exit.
+# cleanup -> removes the temp directories; runs on every exit.
 cleanup() {
-    # LOCAL_AI_TMP is set empty first thing in main and then only to a directory this script made.
+    # LOCAL_AI_TMP and LOCAL_AI_GOTMP are set empty first thing in main and then only to a directory
+    # this script made.
     if [ -n "${LOCAL_AI_TMP:-}" ]; then
         rm -rf "$LOCAL_AI_TMP"
+    fi
+    if [ -n "${LOCAL_AI_GOTMP:-}" ]; then
+        rm -rf "$LOCAL_AI_GOTMP"
     fi
 }
 
@@ -148,17 +156,96 @@ go_version_ge() {
     return 0
 }
 
-# ensure_go -> go on PATH at least the version wt/go.mod requires. Else dies (a later change fetches one).
+# go_version_of GO -> prints the version GO reports ("1.26.7"), or nothing when it is not runnable.
+go_version_of() {
+    local v
+    v=$(GOTOOLCHAIN=local "$1" version < /dev/null 2> /dev/null | awk '{print $3}' | sed 's/^go//') || v=""
+    printf '%s\n' "$v"
+}
+
+# sha256_of FILE -> prints the hex sha256 of FILE, with sha256sum or shasum -a 256, whichever exists.
+sha256_of() {
+    local d
+    if command -v sha256sum > /dev/null 2>&1; then
+        d=$(sha256sum "$1" < /dev/null) || return 1
+    elif command -v shasum > /dev/null 2>&1; then
+        d=$(shasum -a 256 "$1" < /dev/null) || return 1
+    else
+        printf 'install.sh: neither sha256sum nor shasum is installed, so the Go download cannot be verified\n' >&2
+        return 1
+    fi
+    printf '%s\n' "${d%% *}"
+}
+
+# fetch_go NEED TC -> downloads Go NEED for this OS/ARCH, checks its published sha256, and only then
+# puts it at TC (so TC/go/bin/go exists). The download is untrusted until the digest matches: it is
+# extracted into a temp directory beside TC and moved into place after the check, so a failure leaves
+# no TC behind.
+fetch_go() {
+    local need=$1 tc=$2 base file parent want got
+    base=${LOCAL_AI_GO_BASE:-https://dl.google.com/go}
+    file="go$need.$OS-$ARCH.tar.gz"
+    parent=$(dirname "$tc")
+    mkdir -p "$parent" || die "cannot create $parent"
+    LOCAL_AI_GOTMP=$(mktemp -d "$parent/.local-ai-go.XXXXXX") || die "cannot create a temp directory in $parent"
+
+    printf 'Downloading Go %s for %s/%s from %s\n' "$need" "$OS" "$ARCH" "$base"
+    curl -fsSL --retry 3 -o "$LOCAL_AI_GOTMP/$file" "$base/$file" < /dev/null || die "Go download failed: $base/$file"
+    curl -fsSL --retry 3 -o "$LOCAL_AI_GOTMP/$file.sha256" "$base/$file.sha256" < /dev/null || die "Go checksum download failed: $base/$file.sha256"
+    # The .sha256 file is the bare hex digest (a "digest  name" line is accepted too).
+    want=$(awk '{print tolower($1); exit}' "$LOCAL_AI_GOTMP/$file.sha256") || want=""
+    case "$want" in
+        (*[!0-9a-f]*|"") die "the Go checksum file $base/$file.sha256 does not hold a sha256 digest" ;;
+    esac
+    if [ "${#want}" -ne 64 ]; then
+        die "the Go checksum file $base/$file.sha256 does not hold a sha256 digest"
+    fi
+    got=$(sha256_of "$LOCAL_AI_GOTMP/$file") || die "cannot compute the sha256 of the Go download"
+    if [ "$got" != "$want" ]; then
+        die "Go download checksum mismatch for $file (published $want, downloaded $got); not installed"
+    fi
+
+    mkdir "$LOCAL_AI_GOTMP/extract" || die "cannot create $LOCAL_AI_GOTMP/extract"
+    tar -xzf "$LOCAL_AI_GOTMP/$file" -C "$LOCAL_AI_GOTMP/extract" < /dev/null || die "cannot extract the Go download $file"
+    if [ ! -x "$LOCAL_AI_GOTMP/extract/go/bin/go" ]; then
+        die "the Go download $file has no go/bin/go"
+    fi
+    got=$(go_version_of "$LOCAL_AI_GOTMP/extract/go/bin/go")
+    if ! go_version_ge "$got" "$need"; then
+        die "the Go download $file reports version ${got:-none}, not $need"
+    fi
+    # Replace only a toolchain this function made: one with a go/bin/go, never a stranger's directory.
+    if [ -e "$tc" ] || [ -L "$tc" ]; then
+        if [ -L "$tc" ] || [ ! -x "$tc/go/bin/go" ]; then
+            die "$tc exists and is not a Go toolchain made by this installer; remove it or choose another --src"
+        fi
+        rm -rf "$tc" || die "cannot remove the old $tc"
+    fi
+    mv "$LOCAL_AI_GOTMP/extract" "$tc" || die "cannot move the Go toolchain to $tc"
+}
+
+# ensure_go -> go on PATH at least the version wt/go.mod requires. A go on PATH that is new enough
+# is used; otherwise the official toolchain lives beside the source tree (SRC-toolchain) and is put
+# first on PATH for this run only. Nothing is written to a profile or exported to the user's shell.
 ensure_go() {
-    local need have=""
+    local need have="" tc
     need=$(required_go_version) || die "cannot read the required Go version"
     if command -v go > /dev/null 2>&1; then
-        have=$(go version < /dev/null 2>/dev/null | awk '{print $3}' | sed 's/^go//') || have=""
+        have=$(go_version_of go)
     fi
     if [ -n "$have" ] && go_version_ge "$have" "$need"; then
         return 0
     fi
-    die "Go $need or newer is required to build wt; this machine has ${have:-no go on PATH}"
+    tc="${LOCAL_AI_SRC}-toolchain"
+    have=""
+    if [ -x "$tc/go/bin/go" ] && [ ! -L "$tc" ]; then
+        have=$(go_version_of "$tc/go/bin/go")
+    fi
+    if [ -z "$have" ] || ! go_version_ge "$have" "$need"; then
+        fetch_go "$need" "$tc"
+    fi
+    PATH="$tc/go/bin:$PATH"
+    export PATH
 }
 
 # run_make -> make install-client in the source tree: GOTOOLCHAIN=local so go never downloads one.
@@ -206,6 +293,7 @@ main() {
     set -eu
     # Set before the trap: cleanup removes this directory, so an inherited value must never reach it.
     LOCAL_AI_TMP=""
+    LOCAL_AI_GOTMP=""
     MARKER=.local-ai-install
     trap cleanup EXIT
     trap 'exit 1' INT TERM HUP
