@@ -65,8 +65,8 @@ const (
 )
 
 // ScanTranscriptBudget is the time the transcript walk may take, all roots
-// together. A var so a test can shrink it.
-var ScanTranscriptBudget = 20 * time.Second
+// together, when ScanOptions.Budget is zero.
+const ScanTranscriptBudget = 20 * time.Second
 
 // ScanOptions says what a scan covers beyond its fixed list.
 type ScanOptions struct {
@@ -75,6 +75,13 @@ type ScanOptions struct {
 	// Skip lists paths left out of the scan because the caller reports them
 	// itself (token status lists the files that hold the token).
 	Skip []string
+	// Budget is the time the transcript walk may take, all roots together;
+	// zero means ScanTranscriptBudget.
+	Budget time.Duration
+	// Now is the clock the walk's deadline is counted from (Now() plus the
+	// budget); nil means time.Now. A test passes a clock in the past to start
+	// the walk with its deadline already gone, without sleeping.
+	Now func() time.Time
 }
 
 // StaleReport is where a token may still be held after it changed. Every
@@ -208,7 +215,14 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 		filepath.Join(st.Home, ".claude", "projects"),
 		filepath.Join(st.Home, ".pi", "agent", "sessions"),
 	}
-	walkCtx, cancel := context.WithTimeout(ctx, ScanTranscriptBudget)
+	budget, now := o.Budget, o.Now
+	if budget <= 0 {
+		budget = ScanTranscriptBudget
+	}
+	if now == nil {
+		now = time.Now
+	}
+	walkCtx, cancel := context.WithDeadline(ctx, now().Add(budget))
 	defer cancel()
 	for _, root := range roots {
 		if !want(root) {
@@ -248,7 +262,7 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 		case ctx.Err() != nil:
 			r.Skipped = append(r.Skipped, root+": stopped, the run was cancelled")
 		case errors.Is(err, context.DeadlineExceeded):
-			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: stopped after the %s time bound", root, ScanTranscriptBudget))
+			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: stopped after the %s time bound", root, budget))
 		default:
 			r.Skipped = append(r.Skipped, root+": could not be walked")
 		}

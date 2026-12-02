@@ -54,6 +54,51 @@ func contains(l []string, s string) bool {
 	return false
 }
 
+// scanPastClock is a clock fixed well in the past: a walk deadline counted
+// from it has passed before the walk starts.
+func scanPastClock() time.Time { return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+// scanPastBudget is the options of a transcript scan that starts out of time:
+// a nanosecond budget counted from scanPastClock.
+func scanPastBudget() ScanOptions {
+	return ScanOptions{Transcripts: true, Budget: time.Nanosecond, Now: scanPastClock}
+}
+
+// TestScanStaleTranscriptDeadlineComesFromTheOptions pins how the walk's
+// deadline is made: the options' clock plus their budget, and with no budget
+// given, ScanTranscriptBudget from that clock. It matters because the budget
+// and the clock are the scan's per-call seams (#821): a test sets a deadline
+// already past through them instead of shrinking a package variable and
+// sleeping, which raced the deadline's timer under load.
+func TestScanStaleTranscriptDeadlineComesFromTheOptions(t *testing.T) {
+	at := time.Date(2030, 5, 6, 7, 8, 9, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		budget time.Duration
+		want   time.Time
+	}{
+		{"default budget", 0, at.Add(ScanTranscriptBudget)},
+		{"given budget", 3 * time.Second, at.Add(3 * time.Second)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeEnv(t)
+			env := f.Env()
+			var got []time.Time
+			env.Scan = deadlineScan{fakeScan{f}, &got}
+			ScanStale(context.Background(), env, scanState(), scanOld,
+				ScanOptions{Transcripts: true, Budget: tc.budget, Now: func() time.Time { return at }})
+			if len(got) == 0 {
+				t.Fatal("no transcript root was walked")
+			}
+			for _, d := range got {
+				if !d.Equal(tc.want) {
+					t.Errorf("walk deadline = %s, want %s", d, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // TestScanStaleNamesOnlyAndSkipsTheTokenFile plants the old token in two of
 // the fixed files and checks that the report names exactly those paths in
 // list order, never lists the server's own token file, and holds no byte of
@@ -183,21 +228,18 @@ func TestScanStaleCancelledContextStopsTheTranscriptWalk(t *testing.T) {
 	}
 }
 
-// TestScanStaleTranscriptBudgetStopsTheWalk shrinks the time budget to a
-// nanosecond and checks the walk stops at the first file with one line
-// naming the root and the time bound. It matters because a slow disk must
-// not hold the command up.
+// TestScanStaleTranscriptBudgetStopsTheWalk passes a nanosecond budget
+// counted from a clock already in the past, so the walk starts out of time,
+// and checks it reads no transcript and reports one line naming the root and
+// the time bound. It matters because a slow disk must not hold the command up;
+// the budget and the clock are per-call ScanOptions values, so the deadline is
+// past before the walk starts, with no sleep and no shared package variable.
 func TestScanStaleTranscriptBudgetStopsTheWalk(t *testing.T) {
-	old := ScanTranscriptBudget
-	ScanTranscriptBudget = time.Nanosecond
-	t.Cleanup(func() { ScanTranscriptBudget = old })
-
 	f := newFakeEnv(t)
 	for i := 0; i < 50; i++ {
 		f.putScan(fmt.Sprintf("%s/s/%03d.jsonl", scanClaude, i), scanOld, ScanRead)
 	}
-	time.Sleep(2 * time.Millisecond)
-	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, scanPastBudget())
 	if n := len(scanCalls(f, "Scan.ReadCapped "+scanClaude)); n != 0 {
 		t.Errorf("read %d transcript files after the budget ran out", n)
 	}
@@ -436,9 +478,10 @@ func TestOsScanWalkObservesTheDeadlineForDirectoryEntries(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Walk with a cancelled ctx = %v, want context.Canceled", err)
 	}
-	expired, stop := context.WithTimeout(context.Background(), time.Nanosecond)
+	// A deadline already past expires the context when it is made, so no
+	// sleep has to wait for a timer to fire.
+	expired, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer stop()
-	time.Sleep(2 * time.Millisecond)
 	err = (osScan{}).Walk(expired, root, func(string) error { return nil })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Walk with an expired deadline = %v, want context.DeadlineExceeded", err)
@@ -458,11 +501,6 @@ func TestScanStaleDirectoryOnlyTranscriptsHitTheTimeBound(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects", "p", "q"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	old := ScanTranscriptBudget
-	ScanTranscriptBudget = time.Nanosecond
-	t.Cleanup(func() { ScanTranscriptBudget = old })
-	time.Sleep(2 * time.Millisecond)
-
 	f := newFakeEnv(t)
 	models := filepath.Join(home, ".pi", "agent", "models.json")
 	f.putScan(models, scanOld, ScanRead)
@@ -474,7 +512,7 @@ func TestScanStaleDirectoryOnlyTranscriptsHitTheTimeBound(t *testing.T) {
 	st.Home = home
 	root := filepath.Join(home, ".claude", "projects")
 	start := time.Now()
-	r := ScanStale(context.Background(), env, st, scanOld, ScanOptions{Transcripts: true})
+	r := ScanStale(context.Background(), env, st, scanOld, scanPastBudget())
 	if !contains(r.Holding, models) {
 		t.Errorf("Holding = %v, want the fixed-list holder still named", r.Holding)
 	}
@@ -497,6 +535,19 @@ func (x fixedThenRealWalk) ReadCapped(p string, max int64) ([]byte, ScanStatus, 
 func (x fixedThenRealWalk) Walk(ctx context.Context, root string, visit func(string) error) error {
 	x.f.rec("Scan.Walk %s", root)
 	return osScan{}.Walk(ctx, root, visit)
+}
+
+// deadlineScan is the fake scan seam that records the deadline of every
+// walk's context.
+type deadlineScan struct {
+	fakeScan
+	got *[]time.Time
+}
+
+func (x deadlineScan) Walk(ctx context.Context, root string, visit func(string) error) error {
+	d, _ := ctx.Deadline()
+	*x.got = append(*x.got, d)
+	return nil
 }
 
 // errWalkScan is a ScanFS whose Walk runs one fixed function.
@@ -554,13 +605,9 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 	}
 
 	t.Run("time bound", func(t *testing.T) {
-		old := ScanTranscriptBudget
-		ScanTranscriptBudget = time.Nanosecond
-		t.Cleanup(func() { ScanTranscriptBudget = old })
 		f := newFakeEnv(t)
 		f.putScan(scanClaude+"/a.jsonl", "clean", ScanRead)
-		time.Sleep(2 * time.Millisecond)
-		r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+		r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, scanPastBudget())
 		has(t, r, scanClaude+": stopped after the 1ns time bound")
 	})
 
