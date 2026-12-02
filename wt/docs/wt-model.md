@@ -1152,10 +1152,16 @@ files that hold the token are printed in that same order, newest first (the
 path breaks a tie), not in path order, so the list can change between runs as
 sessions are written. Before it reads any file the scan lists each root and
 takes each file's modification time. The listing may use half of the 20
-seconds, shared between the roots in turn (`~/.claude/projects` until 5
-seconds, pi's sessions until 10), and lists the most recently changed
+seconds, shared between the roots in turn, pi's sessions first (until 5
+seconds, then `~/.claude/projects` until 10, so the Claude tree also gets
+whatever pi's sessions did not use), and lists the most recently changed
 directories first, so a very large tree still leaves time to read what was
-listed. A root left partly unread is printed as one line:
+listed. The half is a floor for the reads, not a cap on the scan: when the
+files listed have all been read and time is left, a root whose listing was
+cut is listed again under the rest of the 20 seconds and the files that
+listing adds are read, newest first. That listing starts over, so it reaches
+further only when the time left outlasts the first one. A root left partly
+unread is printed as one line:
 `not fully scanned: ROOT: stopped after the 20s time bound` when it was listed
 and the reading ran out of time,
 `not fully scanned: ROOT: listing stopped at its share of the 20s time bound: N of the M files listed were read, files it did not list were not`

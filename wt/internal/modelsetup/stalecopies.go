@@ -132,10 +132,12 @@ const (
 // ScanMaxFileBytes per end); the transcript walk is bounded in time and stops
 // at a cancelled ctx, with no file-count cap: a walk that stopped at a few
 // thousand files would leave most of a real transcript directory unread while
-// reporting a clean result. The roots are listed first, each within its share
-// of half the budget, then their files are read as one list, newest first
-// across all roots, so a budget that runs out leaves the oldest sessions
-// unread, whichever root they are in.
+// reporting a clean result. The roots are listed first, pi's sessions first,
+// each within its share of half the budget, then their files are read as one
+// list, newest first across all roots, so a budget that runs out leaves the
+// oldest sessions unread, whichever root they are in. Time those reads leave
+// goes to a root whose listing was cut: it is listed again under the rest of
+// the budget and the files it adds are read, newest first.
 func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o ScanOptions) StaleReport {
 	r := StaleReport{Reminders: []string{reminderSessions, reminderRemote}}
 	scan := env.Scan
@@ -219,10 +221,8 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	if !o.Transcripts || st.Home == "" || r.NoToken {
 		return r
 	}
-	roots := []string{
-		filepath.Join(st.Home, ".claude", "projects"),
-		filepath.Join(st.Home, ".pi", "agent", "sessions"),
-	}
+	piSessions := filepath.Join(st.Home, ".pi", "agent", "sessions")
+	roots := []string{filepath.Join(st.Home, ".claude", "projects"), piSessions}
 	budget, now := o.Budget, o.Now
 	if budget <= 0 {
 		budget = ScanTranscriptBudget
@@ -238,15 +238,16 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	// listing ended.
 	type rootScan struct {
 		root           string
-		listed, read   int
-		oversize       int
-		cut, cancelled bool // the listing stopped at its deadline / at a cancel
+		known          map[string]bool // every path a listing of the root found
+		read, oversize int
+		cut, cancelled bool // the last listing stopped at its deadline / at a cancel
+		walked         bool // a listing ran (not skipped at a cancel, not unwalkable)
 	}
 	type listed struct {
 		ScanFile
 		rs *rootScan
 	}
-	var walked []string
+	var scans []*rootScan // in report order, the roots' order
 	for _, root := range roots {
 		if !want(root) {
 			continue
@@ -255,73 +256,125 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 			r.Skipped = append(r.Skipped, root+": scan not available")
 			continue
 		}
-		walked = append(walked, root)
+		scans = append(scans, &rootScan{root: root, known: map[string]bool{}})
 	}
-	var scans []*rootScan
-	var files []listed
-	for i, root := range walked {
-		if ctx.Err() != nil {
-			r.Skipped = append(r.Skipped, root+": not scanned, the run was cancelled")
-			continue
-		}
-		// Listing may take half the budget, shared among the roots in turn:
-		// root i lists until (i+1)/n of that half, so a pathologically large
-		// tree cannot spend the whole budget listing and leave nothing to
-		// read, and a root it delayed still gets its own share.
-		share := budget / 2 * time.Duration(i+1) / time.Duration(len(walked))
-		listCtx, stop := context.WithDeadline(walkCtx, start.Add(share))
-		got, err := scan.List(listCtx, root)
-		stop()
-		rs := &rootScan{root: root}
+	// list lists one root until deadline and returns the files no earlier
+	// listing of it found; false means the root could not be walked.
+	list := func(rs *rootScan, deadline context.Context) ([]listed, bool) {
+		got, err := scan.List(deadline, rs.root)
 		switch {
 		case err == nil:
+			rs.cut = false
 		case ctx.Err() != nil:
 			rs.cancelled = true
 		case errors.Is(err, context.DeadlineExceeded):
 			rs.cut = true
 		default:
-			r.Skipped = append(r.Skipped, root+": could not be walked")
-			continue
+			return nil, false
 		}
-		scans = append(scans, rs)
-		rs.listed = len(got)
+		rs.walked = true
+		var added []listed
 		for _, f := range got {
-			files = append(files, listed{f, rs})
+			if !rs.known[f.Path] {
+				rs.known[f.Path] = true
+				added = append(added, listed{f, rs})
+			}
+		}
+		return added, true
+	}
+	// readAll reads files newest first across the roots until walkCtx's
+	// deadline, observed before every read; each read is separately bounded
+	// by ScanMaxFileBytes per end.
+	readAll := func(files []listed) {
+		sort.SliceStable(files, func(i, j int) bool { return newerFirst(files[i].ScanFile, files[j].ScanFile) })
+		for _, f := range files {
+			if walkCtx.Err() != nil {
+				return
+			}
+			f.rs.read++
+			data, status, _ := scan.ReadCapped(f.Path, ScanMaxFileBytes)
+			switch status {
+			case ScanSkipped:
+				// One summary line per root, not a line per file: a large
+				// transcript directory would otherwise bury the holders.
+				f.rs.oversize++
+			case ScanFailed:
+				r.Skipped = append(r.Skipped, f.Path)
+			}
+			if (status == ScanRead || status == ScanSkipped) && (matches(data) || (status == ScanSkipped && tailHolds(f.Path))) {
+				r.Holding = append(r.Holding, f.Path)
+			}
 		}
 	}
-	sort.SliceStable(files, func(i, j int) bool { return newerFirst(files[i].ScanFile, files[j].ScanFile) })
 
-	// walkCtx's deadline is observed before every read; each read is
-	// separately bounded by ScanMaxFileBytes per end.
-	for _, f := range files {
-		if walkCtx.Err() != nil {
-			break
-		}
-		f.rs.read++
-		data, status, _ := scan.ReadCapped(f.Path, ScanMaxFileBytes)
-		switch status {
-		case ScanSkipped:
-			// One summary line per root, not a line per file: a large
-			// transcript directory would otherwise bury the holders.
-			f.rs.oversize++
-		case ScanFailed:
-			r.Skipped = append(r.Skipped, f.Path)
-		}
-		if (status == ScanRead || status == ScanSkipped) && (matches(data) || (status == ScanSkipped && tailHolds(f.Path))) {
-			r.Holding = append(r.Holding, f.Path)
+	// The roots are listed in turn, pi's sessions first, and may take half
+	// the budget between them: the root listed i-th may list until (i+1)/n
+	// of that half, so a pathologically large tree cannot spend the whole
+	// budget listing and leave nothing to read, and a root it delayed still
+	// gets its own share. A deadline is a point in time, not a length, so the
+	// root listed second keeps whatever the first left of its share: pi's
+	// root is normally the small one, which leaves the large Claude tree most
+	// of the half.
+	var order []*rootScan
+	for _, rs := range scans {
+		if rs.root == piSessions {
+			order = append(order, rs)
 		}
 	}
 	for _, rs := range scans {
-		unread := rs.read < rs.listed
+		if rs.root != piSessions {
+			order = append(order, rs)
+		}
+	}
+	var files []listed
+	for i, rs := range order {
+		if ctx.Err() != nil {
+			r.Skipped = append(r.Skipped, rs.root+": not scanned, the run was cancelled")
+			continue
+		}
+		share := budget / 2 * time.Duration(i+1) / time.Duration(len(order))
+		listCtx, stop := context.WithDeadline(walkCtx, start.Add(share))
+		added, ok := list(rs, listCtx)
+		stop()
+		if !ok {
+			r.Skipped = append(r.Skipped, rs.root+": could not be walked")
+			continue
+		}
+		files = append(files, added...)
+	}
+	readAll(files)
+
+	// The share is a floor for the reads, not a cap on the scan: when the
+	// reads of what was listed are done inside the budget, a root whose
+	// listing was cut is listed again under the rest of the budget, and the
+	// files that listing adds are read, newest first. The new listing starts
+	// over (it enters the newest directories first again), so it reaches
+	// further only when the time left outlasts what was listed before.
+	// A root that cannot be walked this time keeps its first, cut listing.
+	files = nil
+	for _, rs := range order {
+		if rs.walked && rs.cut && walkCtx.Err() == nil {
+			added, _ := list(rs, walkCtx)
+			files = append(files, added...)
+		}
+	}
+	readAll(files)
+
+	for _, rs := range scans {
+		if !rs.walked {
+			continue
+		}
+		listedN := len(rs.known)
+		unread := rs.read < listedN
 		switch {
 		case rs.cancelled || (unread && ctx.Err() != nil):
 			r.Skipped = append(r.Skipped, rs.root+": stopped, the run was cancelled")
-		case rs.cut && rs.listed == 0:
+		case rs.cut && listedN == 0:
 			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: listing stopped at its share of the %s time bound before any file was listed: none was read",
 				rs.root, budget))
 		case rs.cut:
 			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: listing stopped at its share of the %s time bound: %d of the %d files listed were read, files it did not list were not",
-				rs.root, budget, rs.read, rs.listed))
+				rs.root, budget, rs.read, listedN))
 		case unread:
 			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: stopped after the %s time bound", rs.root, budget))
 		}

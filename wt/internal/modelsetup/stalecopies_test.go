@@ -67,11 +67,14 @@ func scanPastBudget() ScanOptions {
 // TestScanStaleTranscriptDeadlineComesFromTheOptions pins how the listing
 // deadlines are made: the options' clock plus a share of their budget (with no
 // budget given, ScanTranscriptBudget), half the budget for the listing of all
-// roots, given out in turn, so the first root may list until a quarter of the
-// budget and the second until half. It matters because the budget and the
-// clock are the scan's per-call seams (#821), set by a test instead of a
-// shrunk package variable and a sleep, and because a listing that could take
-// the whole budget would leave nothing to read (#819).
+// roots, given out in turn, pi's sessions first, so pi's root may list until a
+// quarter of the budget and ~/.claude/projects until half. It matters because
+// the budget and the clock are the scan's per-call seams (#821), set by a test
+// instead of a shrunk package variable and a sleep, because a listing that
+// could take the whole budget would leave nothing to read (#819), and because
+// the root listed second keeps whatever the first left of its share: pi's
+// root is normally the small one, so the large Claude tree gets most of the
+// half instead of a fixed quarter.
 func TestScanStaleTranscriptDeadlineComesFromTheOptions(t *testing.T) {
 	at := time.Date(2030, 5, 6, 7, 8, 9, 0, time.UTC)
 	for _, tc := range []struct {
@@ -86,22 +89,132 @@ func TestScanStaleTranscriptDeadlineComesFromTheOptions(t *testing.T) {
 			if b == 0 {
 				b = ScanTranscriptBudget
 			}
-			want := []time.Time{at.Add(b / 4), at.Add(b / 2)}
+			want := []string{
+				fmt.Sprintf("%s until %s", scanPiSess, at.Add(b/4)),
+				fmt.Sprintf("%s until %s", scanClaude, at.Add(b/2)),
+			}
 			f := newFakeEnv(t)
 			env := f.Env()
-			var got []time.Time
-			env.Scan = listScan{fakeScan{f}, func(ctx context.Context, _ string) ([]ScanFile, error) {
+			var got []string
+			env.Scan = listScan{fakeScan{f}, func(ctx context.Context, root string) ([]ScanFile, error) {
 				d, _ := ctx.Deadline()
-				got = append(got, d)
+				got = append(got, fmt.Sprintf("%s until %s", root, d))
 				return nil, nil
 			}}
 			ScanStale(context.Background(), env, scanState(), scanOld,
 				ScanOptions{Transcripts: true, Budget: tc.budget, Now: func() time.Time { return at }})
-			if !slices.EqualFunc(got, want, time.Time.Equal) {
-				t.Errorf("listing deadlines = %v, want %v", got, want)
+			if !slices.Equal(got, want) {
+				t.Errorf("listings = %v, want %v", got, want)
 			}
 		})
 	}
+}
+
+// TestScanStaleCutListingIsResumedWhenTimeIsLeft pins that a root whose
+// listing was cut at its share is listed again once the reads of what was
+// listed are done, under the rest of the whole budget, and that the files the
+// second listing adds are read, newest first, with no file read twice; when
+// the second listing is cut too, the root's line counts every file either
+// listing found. It matters because the listing's share is a floor for the
+// reads, not a cap on the scan: a mid-sized Claude tree whose listing outran
+// its share used to have the rest of it never read while the scan returned
+// well inside the 20s bound, so it scanned less than the build before the
+// share existed (#819).
+func TestScanStaleCutListingIsResumedWhenTimeIsLeft(t *testing.T) {
+	at := time.Date(2030, 5, 6, 7, 8, 9, 0, time.UTC)
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T) *fakeEnv {
+		f := newFakeEnv(t)
+		f.putScanAt(scanClaude+"/p/new.jsonl", "clean", base)
+		f.putScanAt(scanClaude+"/p/mid.jsonl", "has "+scanOld, base.Add(-time.Hour))
+		f.putScanAt(scanClaude+"/q/old.jsonl", "has "+scanOld, base.Add(-3*time.Hour))
+		f.putScanAt(scanPiSess+"/s/pi.jsonl", "clean", base.Add(-2*time.Hour))
+		return f
+	}
+	// list answers Claude's first listing with its newest file and the
+	// deadline, and every later listing with what second answers.
+	list := func(f *fakeEnv, deadlines *[]string, second func([]ScanFile) ([]ScanFile, error)) func(context.Context, string) ([]ScanFile, error) {
+		calls := 0
+		return func(ctx context.Context, root string) ([]ScanFile, error) {
+			d, _ := ctx.Deadline()
+			*deadlines = append(*deadlines, fmt.Sprintf("%s until %s", root, d))
+			files, err := fakeScan{f}.List(ctx, root)
+			if root != scanClaude {
+				return files, err
+			}
+			calls++
+			if calls == 1 {
+				return []ScanFile{{Path: scanClaude + "/p/new.jsonl", Mod: base}}, context.DeadlineExceeded
+			}
+			return second(files)
+		}
+	}
+	transcriptReads := func(f *fakeEnv) []string {
+		var read []string
+		for _, p := range scanCalls(f, "Scan.ReadCapped ") {
+			if strings.HasPrefix(p, scanClaude) || strings.HasPrefix(p, scanPiSess) {
+				read = append(read, p)
+			}
+		}
+		return read
+	}
+
+	t.Run("second listing completes", func(t *testing.T) {
+		f := setup(t)
+		env := f.Env()
+		var deadlines []string
+		env.Scan = listScan{fakeScan{f}, list(f, &deadlines, func(all []ScanFile) ([]ScanFile, error) { return all, nil })}
+		r := ScanStale(context.Background(), env, scanState(), scanOld,
+			ScanOptions{Transcripts: true, Now: func() time.Time { return at }})
+		wantRead := []string{
+			scanClaude + "/p/new.jsonl", scanPiSess + "/s/pi.jsonl", // the first pass, newest first
+			scanClaude + "/p/mid.jsonl", scanClaude + "/q/old.jsonl", // what the second listing added
+		}
+		if got := transcriptReads(f); !slices.Equal(got, wantRead) {
+			t.Errorf("transcripts read in order %v, want %v", got, wantRead)
+		}
+		wantDeadlines := []string{
+			fmt.Sprintf("%s until %s", scanPiSess, at.Add(ScanTranscriptBudget/4)),
+			fmt.Sprintf("%s until %s", scanClaude, at.Add(ScanTranscriptBudget/2)),
+			fmt.Sprintf("%s until %s", scanClaude, at.Add(ScanTranscriptBudget)),
+		}
+		if !slices.Equal(deadlines, wantDeadlines) {
+			t.Errorf("listings = %v, want %v", deadlines, wantDeadlines)
+		}
+		if want := []string{scanClaude + "/p/mid.jsonl", scanClaude + "/q/old.jsonl"}; !slices.Equal(r.Holding, want) {
+			t.Errorf("Holding = %v, want %v", r.Holding, want)
+		}
+		if len(r.Skipped) != 0 {
+			t.Errorf("Skipped = %v, want none once the resumed listing read the root to its end", r.Skipped)
+		}
+	})
+
+	t.Run("second listing cut too", func(t *testing.T) {
+		f := setup(t)
+		env := f.Env()
+		var deadlines []string
+		env.Scan = listScan{fakeScan{f}, list(f, &deadlines, func(all []ScanFile) ([]ScanFile, error) {
+			var out []ScanFile // the newest directory only: p/, not q/
+			for _, sf := range all {
+				if strings.HasPrefix(sf.Path, scanClaude+"/p/") {
+					out = append(out, sf)
+				}
+			}
+			return out, context.DeadlineExceeded
+		})}
+		r := ScanStale(context.Background(), env, scanState(), scanOld,
+			ScanOptions{Transcripts: true, Now: func() time.Time { return at }})
+		if n := len(scanCalls(f, "Scan.ReadCapped "+scanClaude+"/p/new.jsonl")); n != 1 {
+			t.Errorf("the file both listings found was read %d times, want once", n)
+		}
+		if want := []string{scanClaude + "/p/mid.jsonl"}; !slices.Equal(r.Holding, want) {
+			t.Errorf("Holding = %v, want %v", r.Holding, want)
+		}
+		line := scanClaude + ": listing stopped at its share of the 20s time bound: 2 of the 2 files listed were read, files it did not list were not"
+		if !slices.Equal(r.Skipped, []string{line}) {
+			t.Errorf("Skipped = %v, want only %q", r.Skipped, line)
+		}
+	})
 }
 
 // TestScanStaleMergesBothTranscriptRootsNewestFirst pins that the two
@@ -768,7 +881,10 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 			return []ScanFile{{Path: root + "/a.jsonl"}}, nil
 		}}
 		r := ScanStale(ctx, env, scanState(), scanOld, ScanOptions{Transcripts: true})
-		has(t, r, scanClaude+": stopped, the run was cancelled")
+		// pi's root is listed first: its listing saw the cancel, and
+		// Claude's was never started.
+		has(t, r, scanPiSess+": stopped, the run was cancelled")
+		has(t, r, scanClaude+": not scanned, the run was cancelled")
 	})
 
 	t.Run("not walkable", func(t *testing.T) {
