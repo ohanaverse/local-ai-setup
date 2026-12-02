@@ -145,6 +145,9 @@ func (m *model) refreshSync() {
 var (
 	syncPickHints = []string{"↑/↓ move · enter sync from it · esc back · q quit", "enter · esc back · q quit", "enter · esc · q"}
 	syncDiffHints = []string{"y apply · any other key back · ctrl+c quit", "y apply · other key back", "y · other back"}
+	// syncDiffTooSmallHints are the diff's hints when y is held for a
+	// larger window.
+	syncDiffTooSmallHints = []string{"any key but y back · ctrl+c quit", "esc back · ctrl+c quit", "esc back"}
 )
 
 // hangLines lays text out at width with mark before its first line and as
@@ -267,28 +270,52 @@ func syncDiffLine(l modeladmin.SyncLine) (mark, text string) {
 	return "- ", text
 }
 
-// syncDiffView renders the diff screen: the title, the plan's lines, its
-// notes (dim), the window sentence when the sync shrinks the window, the
-// status (a busy note) and the question, with the screen to itself. A short
-// terminal gives up the blank lines; a diff still taller than the screen
-// loses lines from its middle behind one marker (tuilayout.MessageAlone), the
-// question kept last.
-func (m *model) syncDiffView() string {
+// syncDiffTooSmall is the line that stands in for the question when the
+// diff's changed lines, notes, shrink sentence and question cannot all be
+// drawn: rows is the terminal height that would show them.
+func syncDiffTooSmall(rows int) string {
+	return "This diff does not fit this window: enlarge it to review and approve (needs " + strconv.Itoa(rows) + " rows)."
+}
+
+// syncDiffLayout lays the diff screen's message out for the terminal, between
+// the tab bar and the hint line, and says whether y may write it. In order:
+//
+//   - everything, with blank lines between the parts;
+//   - everything, without them;
+//   - the "=" lines (same, then kept, from the last) and, if that is not
+//     enough, the title, cut behind one marker that counts the lines not
+//     shown and names the title (the marker stands where the first cut line
+//     was, or the title); whatever fits again after that is put back. The "+", "-" and "~"
+//     lines, the notes, the shrink sentence, the status and the question are
+//     never cut;
+//   - when even those cannot fit, the title and syncDiffTooSmall in place of
+//     the question, and approvable is false: y writes nothing, since the
+//     person would approve lines they could not see.
+func (m *model) syncDiffLayout() (msg string, approvable bool) {
 	al := &m.aliases
-	if m.width <= 0 || m.height <= 0 {
-		return tabBar(m.theme, TabAliases)
-	}
 	w := m.width
 	dim := lipgloss.NewStyle().Foreground(m.theme.Token(themes.TokenDim))
-	title := "Sync " + visible(al.targetsID) + " from " + visible(al.sync.src)
-	var lines []string
-	for _, l := range al.sync.diff.Lines {
+	wrap := func(s string) []string { return strings.Split(editorkit.WrapText(s, w), "\n") }
+	title := wrap("Sync " + visible(al.targetsID) + " from " + visible(al.sync.src))
+	// blocks are the diff's targets as drawn; unchanged marks a "=" line,
+	// one the cut may take.
+	type block struct {
+		lines     []string
+		unchanged bool
+		cut       bool
+	}
+	blocks := make([]block, len(al.sync.diff.Lines))
+	required := 0
+	for i, l := range al.sync.diff.Lines {
 		mark, text := syncDiffLine(l)
-		lines = append(lines, hangLines(mark, text, w)...)
+		blocks[i] = block{lines: hangLines(mark, text, w), unchanged: l.Kind == modeladmin.SyncSame || l.Kind == modeladmin.SyncKept}
+		if !blocks[i].unchanged {
+			required += len(blocks[i].lines)
+		}
 	}
 	var notes []string
 	for _, n := range al.sync.diff.Notes {
-		for _, line := range strings.Split(editorkit.WrapText(visible(n), w), "\n") {
+		for _, line := range wrap(visible(n)) {
 			notes = append(notes, dim.Render(line))
 		}
 	}
@@ -298,10 +325,10 @@ func (m *model) syncDiffView() string {
 		if al.sessErr == nil && al.sessions != nil {
 			count = al.sessions[al.targetsID]
 		}
-		tail = append(tail, strings.Split(editorkit.WrapText(al.sync.wc.ShrinkSentence(visible(al.targetsID), count)+".", w), "\n")...)
+		tail = append(tail, wrap(al.sync.wc.ShrinkSentence(visible(al.targetsID), count)+".")...)
 	}
 	if al.status != "" {
-		tail = append(tail, strings.Split(editorkit.WrapText(al.status, w), "\n")...)
+		tail = append(tail, wrap(al.status)...)
 	}
 	question := "Apply? [y/N]"
 	switch {
@@ -310,13 +337,31 @@ func (m *model) syncDiffView() string {
 	case al.writing:
 		question += "  (saving...)"
 	}
-	build := func(spaced bool) string {
+	asked := wrap(question)
+	required += len(notes) + len(tail) + len(asked)
+	// room is the lines between the tab bar and the hint line.
+	room := m.height - lipgloss.Height(tabBar(m.theme, TabAliases)) - 1
+	build := func(spaced, titleCut bool, marker string) []string {
 		var out []string
-		out = append(out, strings.Split(editorkit.WrapText(title, w), "\n")...)
+		if !titleCut {
+			out = append(out, title...)
+		}
 		if spaced {
 			out = append(out, "")
 		}
-		out = append(out, lines...)
+		if marker != "" && titleCut {
+			out = append(out, marker)
+		}
+		for _, b := range blocks {
+			switch {
+			case !b.cut:
+				out = append(out, b.lines...)
+			case marker != "" && !titleCut:
+				// The marker stands where the first cut line was.
+				out = append(out, marker)
+				marker = ""
+			}
+		}
 		out = append(out, notes...)
 		if spaced && len(tail) > 0 {
 			out = append(out, "")
@@ -325,16 +370,96 @@ func (m *model) syncDiffView() string {
 		if spaced {
 			out = append(out, "")
 		}
-		out = append(out, strings.Split(editorkit.WrapText(question, w), "\n")...)
-		return strings.Join(out, "\n")
+		return append(out, asked...)
 	}
-	hints := editorkit.FitHints(w, syncDiffHints)
-	msg := build(true)
-	// The tab bar and the hint line take the rest.
-	if lipgloss.Height(tabBar(m.theme, TabAliases))+lipgloss.Height(msg)+1 > m.height {
-		msg = build(false)
+	for _, spaced := range []bool{true, false} {
+		if out := build(spaced, false, ""); len(out) <= room {
+			return strings.Join(out, "\n"), true
+		}
 	}
-	return tuilayout.MessageAlone(tabBar(m.theme, TabAliases), msg, hints, w, m.height, dim)
+	// The cut. Each candidate is a "=" block (same before kept, the last
+	// first) or the title (-1), and a marker line takes the place of all.
+	var order []int
+	for _, kind := range []modeladmin.SyncKind{modeladmin.SyncSame, modeladmin.SyncKept} {
+		for i := len(blocks) - 1; i >= 0; i-- {
+			if al.sync.diff.Lines[i].Kind == kind {
+				order = append(order, i)
+			}
+		}
+	}
+	order = append(order, -1)
+	size := func(c int) int {
+		if c < 0 {
+			return len(title)
+		}
+		return len(blocks[c].lines)
+	}
+	shown := len(build(false, false, ""))
+	cutRows, titleCut, done := 0, false, 0
+	for ; done < len(order) && shown-cutRows+1 > room; done++ {
+		cutRows += size(order[done])
+		if order[done] < 0 {
+			titleCut = true
+		} else {
+			blocks[order[done]].cut = true
+		}
+	}
+	if shown-cutRows+1 > room {
+		rows := lipgloss.Height(tabBar(m.theme, TabAliases)) + 1 + required + 1
+		out := append(slices.Clone(title), wrap(syncDiffTooSmall(rows))...)
+		return strings.Join(out, "\n"), false
+	}
+	// Put back what fits again, the last cut first: the title, then the
+	// lines kept, then the others.
+	for i := done - 1; i >= 0; i-- {
+		c := order[i]
+		if cutRows-size(c) < 1 || shown-(cutRows-size(c))+1 > room {
+			continue
+		}
+		cutRows -= size(c)
+		if c < 0 {
+			titleCut = false
+		} else {
+			blocks[c].cut = false
+		}
+	}
+	// The marker counts the diff's lines; the title, when it went too, is
+	// named.
+	lineRows := cutRows
+	if titleCut {
+		lineRows -= len(title)
+	}
+	text := strconv.Itoa(lineRows) + " unchanged lines not shown"
+	switch {
+	case lineRows == 1:
+		text = "1 unchanged line not shown"
+	case lineRows == 0:
+		text = "title not shown"
+	}
+	if titleCut && lineRows > 0 {
+		text = "title + " + text
+	}
+	marker := lipgloss.NewStyle().Bold(true).Render(tuilayout.Clip("… "+text+" …", w))
+	return strings.Join(build(false, titleCut, marker), "\n"), true
+}
+
+// syncDiffView renders the diff screen: the title, the plan's lines, its
+// notes (dim), the window sentence when the sync shrinks the window, the
+// status (a busy note) and the question, with the screen to itself, laid out
+// by syncDiffLayout: a short terminal gives up the blank lines, then the
+// unchanged lines and the title, and a terminal too short for the rest says
+// to enlarge it in place of the question.
+func (m *model) syncDiffView() string {
+	if m.width <= 0 || m.height <= 0 {
+		return tabBar(m.theme, TabAliases)
+	}
+	dim := lipgloss.NewStyle().Foreground(m.theme.Token(themes.TokenDim))
+	msg, approvable := m.syncDiffLayout()
+	hints := syncDiffHints
+	if !approvable {
+		hints = syncDiffTooSmallHints
+	}
+	return tuilayout.MessageAlone(tabBar(m.theme, TabAliases), msg, editorkit.FitHints(m.width, hints), m.width, m.height, dim)
 }
 
 // updateSyncPick handles a message while the pick screen shows: up and down
@@ -373,7 +498,8 @@ func (m *model) updateSyncPick(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // updateSyncDiff handles a message while the diff shows: y writes the plan
-// (nothing while a read is out), ctrl+c quits, and every other key, q
+// (nothing while a read is out, and nothing while the screen says to enlarge
+// the window: syncDiffLayout, the same layout the view draws), ctrl+c quits, and every other key, q
 // included, goes back to the pick screen. While the write is out only ctrl+c
 // acts (the quit is held for the write).
 func (m *model) updateSyncDiff(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -392,6 +518,11 @@ func (m *model) updateSyncDiff(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "y", "Y":
 		if al.busy {
 			m.noteAliasesBusy()
+			return m, nil
+		}
+		if _, approvable := m.syncDiffLayout(); !approvable {
+			// The screen says to enlarge the window: nothing the person
+			// could not see is written.
 			return m, nil
 		}
 		return m, m.startAliasWrite(al.sync.req, al.sync.wc, aliasesSyncDiff)

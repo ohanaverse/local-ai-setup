@@ -1,9 +1,11 @@
 package modeleditor
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modeladmin"
 )
@@ -576,10 +578,34 @@ targets = [
 ]
 `
 
+// assertChangesShown fails when the diff screen asks its question while a
+// changed line ("+", "-" or "~") or the shrink sentence is not drawn whole: y
+// may only write what the person was shown.
+func assertChangesShown(t *testing.T, m *model, w, h int) {
+	t.Helper()
+	v := flat(ansi.Strip(m.View()))
+	if !strings.Contains(v, "Apply?[y/N]") {
+		return
+	}
+	for _, l := range m.aliases.sync.diff.Lines {
+		if l.Kind == modeladmin.SyncSame || l.Kind == modeladmin.SyncKept {
+			continue
+		}
+		mark, text := syncDiffLine(l)
+		if !strings.Contains(v, flat(mark+text)) {
+			t.Errorf("%dx%d: the question is asked but %q is not drawn whole:\n%s", w, h, mark+text, m.View())
+		}
+	}
+	if m.aliases.sync.wc.Shrinks && !strings.Contains(v, shrinkSentence(m)) {
+		t.Errorf("%dx%d: the question is asked but the shrink sentence is not whole:\n%s", w, h, m.View())
+	}
+}
+
 // TestSyncScreensFitTheTerminal checks the pick and the diff screens at every
 // size from 40x12 to 120x50: nothing taller or wider than the terminal, the
 // 90-character ids wrapped whole where they are drawn (never cut at the edge),
-// the question always on screen, and no escape from an id reaching the view.
+// the question always on screen with every changed line and the shrink
+// sentence whole, and no escape from an id reaching the view.
 func TestSyncScreensFitTheTerminal(t *testing.T) {
 	tm := newTabMachine(t, fitSyncRegistry)
 	for _, sz := range tabSizes {
@@ -615,9 +641,10 @@ func TestSyncScreensFitTheTerminal(t *testing.T) {
 		if h >= 24 && !strings.Contains(flat(ansi.Strip(v)), "+2:"+longTargetID) {
 			t.Errorf("%dx%d: the long target should be drawn whole:\n%s", w, h, v)
 		}
-		if h == 12 && w == 40 && !strings.Contains(ansi.Strip(v), "lines not shown") {
-			t.Errorf("40x12: a diff taller than the screen should lose its middle behind one marker:\n%s", v)
+		if h == 12 && w == 40 && !strings.Contains(ansi.Strip(v), "… title not shown …") {
+			t.Errorf("40x12: a diff taller than the screen should lose an unchanged part (here the title) behind one marker:\n%s", v)
 		}
+		assertChangesShown(t, m, w, h)
 		m = press(t, m, "n", "esc")
 		if m.aliases.phase != aliasesList {
 			t.Fatalf("%dx%d: n then esc should reach the list, phase = %d", w, h, m.aliases.phase)
@@ -628,6 +655,7 @@ func TestSyncScreensFitTheTerminal(t *testing.T) {
 		if !strings.Contains(flat(ansi.Strip(m.View())), "Apply?[y/N]") {
 			t.Errorf("%dx%d: the question must stay on screen:\n%s", w, h, m.View())
 		}
+		assertChangesShown(t, m, w, h)
 	}
 }
 
@@ -694,5 +722,186 @@ func TestSyncScreensFollowARead(t *testing.T) {
 		assertFits(t, "empty sync phase", m.View(), 40, 12)
 		m = press(t, m, "down", "up", "enter")
 		assertFits(t, "empty sync phase, after keys", m.View(), 40, 12)
+	}
+}
+
+// wideSyncRegistry is syncTabRegistry plus sixteen cloud models
+// openrouter/s01..s16 and two aliases: alias/claude-wide holds the Claude
+// subscription model, the sixteen at orders 2..17, then ollama/a and
+// openrouter/x; alias/src-wide holds the sixteen at 1..16 and
+// openrouter/small (131072). A sync of claude-wide from src-wide keeps sixteen
+// "=" lines, adds small, removes a and x, and shrinks the window: three changed
+// lines and a shrink sentence under a diff taller than a short terminal.
+var wideSyncRegistry = func() string {
+	var models, dest, src strings.Builder
+	for i := 1; i <= 16; i++ {
+		id := fmt.Sprintf("openrouter/s%02d", i)
+		fmt.Fprintf(&models, "\n[[models]]\nid = %q\nfamily = \"f\"\nprovider_id = \"openrouter\"\nmodel_name = \"org/s%02d\"\ntags = []\n", id, i)
+		fmt.Fprintf(&dest, "    { model = %q, order = %d },\n", id, i+1)
+		fmt.Fprintf(&src, "    { model = %q, order = %d },\n", id, i)
+	}
+	return syncTabRegistry + models.String() + `
+[[aliases]]
+id = "alias/claude-wide"
+targets = [
+    { model = "claude-opus-5-5", order = 1 },
+` + dest.String() + `    { model = "ollama/a", order = 18 },
+    { model = "openrouter/x", order = 19 },
+]
+
+[[aliases]]
+id = "alias/src-wide"
+targets = [
+` + src.String() + `    { model = "openrouter/small", order = 17 },
+]
+`
+}()
+
+// tallSyncAlias is a 45-character alias id: its title and its shrink sentence
+// take several lines of a 40-column terminal.
+var tallSyncAlias = "alias/claude-" + strings.Repeat("t", 32)
+
+// tallSyncRegistry is syncTabRegistry plus alias tallSyncAlias (the
+// subscription model, then ollama/a, openrouter/x and openrouter/big) and
+// alias/src-six (a group of ollama/b and ollama/c, then openrouter/small): a
+// sync of the first from the second changes six lines and shrinks the window,
+// more than a 12-row terminal can show with the question.
+var tallSyncRegistry = syncTabRegistry + `
+[[aliases]]
+id = "` + tallSyncAlias + `"
+targets = [
+    { model = "claude-opus-5-5", order = 1 },
+    { model = "ollama/a", order = 2 },
+    { model = "openrouter/x", order = 3 },
+    { model = "openrouter/big", order = 4 },
+]
+
+[[aliases]]
+id = "alias/src-six"
+targets = [
+    { model = "ollama/b", order = 1 },
+    { model = "ollama/c", order = 1 },
+    { model = "openrouter/small", order = 2 },
+]
+`
+
+// shrinkSentence is the diff screen's shrink sentence for its plan, as drawn
+// with the tab's session count, flattened for a search of a wrapped view.
+func shrinkSentence(m *model) string {
+	al := &m.aliases
+	count := -1
+	if al.sessErr == nil && al.sessions != nil {
+		count = al.sessions[al.targetsID]
+	}
+	return flat(al.sync.wc.ShrinkSentence(al.targetsID, count) + ".")
+}
+
+// TestSyncDiffCutsOnlyUnchangedLines pins the short-terminal rule for a diff
+// that fits once its unchanged lines go: at 40x12, 80x12 and 80x24 every "+",
+// "-" and "~" line, the whole shrink sentence and the question stay on screen,
+// the "=" lines give way behind one marker that counts them, and y writes. A
+// cut from the middle (the old layout) hid changed lines under a question that
+// still wrote them.
+func TestSyncDiffCutsOnlyUnchangedLines(t *testing.T) {
+	for _, sz := range [][2]int{{40, 12}, {80, 12}, {80, 24}} {
+		w, h := sz[0], sz[1]
+		tm := newTabMachine(t, wideSyncRegistry)
+		m := aliasEditor(t, tm, defaultAliasMachine(), w, h)
+		if m.aliases.loadErr != "" {
+			t.Fatalf("fixture: %s", m.aliases.loadErr)
+		}
+		m = openDiff(t, m, "alias/claude-wide", "alias/src-wide")
+		v := m.View()
+		assertFits(t, "wide diff", v, w, h)
+		plain := ansi.Strip(v)
+		for _, want := range []string{"+ 18:openrouter/small", "- 18:ollama/a", "- 19:openrouter/x", "Apply? [y/N]", "unchanged lines not shown"} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("%dx%d: the diff lacks %q:\n%s", w, h, want, plain)
+			}
+		}
+		if !m.aliases.sync.wc.Shrinks {
+			t.Fatalf("fixture: the sync should shrink the window")
+		}
+		if s := shrinkSentence(m); !strings.Contains(flat(plain), s) {
+			t.Errorf("%dx%d: the shrink sentence %q is not whole:\n%s", w, h, s, plain)
+		}
+		if strings.Contains(plain, "enlarge") {
+			t.Errorf("%dx%d: a diff that fits after the cut asks for a larger window:\n%s", w, h, plain)
+		}
+		m = press(t, m, "y")
+		if got := storedTargets(t, tm, "alias/claude-wide"); !strings.HasSuffix(got, "s16:17, small:18") || strings.Contains(got, "ollama/a") {
+			t.Errorf("%dx%d: y should write the sync: stored = %q (status %q)", w, h, got, m.aliases.status)
+		}
+	}
+}
+
+// TestSyncDiffTooSmallForItsChangesHoldsY pins the consent rule when even the
+// changed lines, the shrink sentence and the question cannot fit: the screen
+// says to enlarge the window and how many rows it needs (the height at which
+// it asks, and one row less does not), does not ask
+// "Apply? [y/N]", and y writes nothing and starts no write; any other key goes
+// back to the pick screen. The same diff in a larger window is asked as usual.
+// A person must never approve lines they could not see.
+func TestSyncDiffTooSmallForItsChangesHoldsY(t *testing.T) {
+	for _, sz := range [][2]int{{40, 12}, {80, 12}} {
+		w, h := sz[0], sz[1]
+		tm := newTabMachine(t, tallSyncRegistry)
+		m := aliasEditor(t, tm, defaultAliasMachine(), w, h)
+		if m.aliases.loadErr != "" {
+			t.Fatalf("fixture: %s", m.aliases.loadErr)
+		}
+		m = openDiff(t, m, tallSyncAlias, "alias/src-six")
+		v := m.View()
+		assertFits(t, "too-small diff", v, w, h)
+		plain := flat(ansi.Strip(v))
+		if strings.Contains(plain, "Apply?[y/N]") {
+			t.Errorf("%dx%d: the question is asked over a diff that does not fit:\n%s", w, h, v)
+		}
+		if !strings.Contains(plain, flat("This diff does not fit this window: enlarge it to review and approve (needs")) {
+			t.Errorf("%dx%d: the screen should say to enlarge the window:\n%s", w, h, v)
+		}
+		// The rows it names are the height at which the question is asked.
+		var rows int
+		if _, err := fmt.Sscanf(plain[strings.Index(plain, "(needs")+len("(needs"):], "%drows", &rows); err != nil {
+			t.Fatalf("%dx%d: no row count in:\n%s", w, h, v)
+		}
+		for _, r := range []int{rows - 1, rows} {
+			m = send(t, m, tea.WindowSizeMsg{Width: w, Height: r})
+			asked := strings.Contains(flat(ansi.Strip(m.View())), "Apply?[y/N]")
+			if asked != (r == rows) {
+				t.Errorf("%dx%d: at %d rows (needs %d) the question asked = %v:\n%s", w, h, r, rows, asked, m.View())
+			}
+			assertChangesShown(t, m, w, r)
+		}
+		m = send(t, m, tea.WindowSizeMsg{Width: w, Height: h})
+		next, cmd := m.Update(keyMsg("y"))
+		m = next.(*model)
+		if cmd != nil || m.aliases.writing || m.aliases.phase != aliasesSyncDiff {
+			t.Errorf("%dx%d: y on a diff that does not fit: cmd = %v, writing = %v, phase = %d", w, h, cmd != nil, m.aliases.writing, m.aliases.phase)
+		}
+		if tm.text(t) != tallSyncRegistry || m.registryChanged {
+			t.Errorf("%dx%d: y wrote a diff the person could not see", w, h)
+		}
+		m = press(t, m, "n")
+		if m.aliases.phase != aliasesSyncPick {
+			t.Errorf("%dx%d: another key should go back to the pick screen, phase = %d", w, h, m.aliases.phase)
+		}
+	}
+	// A larger window asks, with everything on screen.
+	tm := newTabMachine(t, tallSyncRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 80, 24)
+	m = openDiff(t, m, tallSyncAlias, "alias/src-six")
+	plain := ansi.Strip(m.View())
+	for _, want := range []string{"+ 2:ollama/b", "+ 2:ollama/c", "+ 3:openrouter/small", "- 2:ollama/a", "- 3:openrouter/x", "- 4:openrouter/big", "Apply? [y/N]"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("80x24: the diff lacks %q:\n%s", want, plain)
+		}
+	}
+	if s := shrinkSentence(m); !strings.Contains(flat(plain), s) {
+		t.Errorf("80x24: the shrink sentence %q is not whole:\n%s", s, plain)
+	}
+	m = press(t, m, "y")
+	if got, want := storedTargets(t, tm, tallSyncAlias), "claude-opus-5-5:1, ollama/b:2, ollama/c:2, small:3"; got != want {
+		t.Errorf("80x24: stored = %q, want %q (status %q)", got, want, m.aliases.status)
 	}
 }
