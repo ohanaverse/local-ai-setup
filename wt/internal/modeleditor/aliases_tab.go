@@ -744,9 +744,10 @@ func (m *model) startAliasWrite(req modeladmin.AliasRequest, wc modeladmin.Windo
 // the next try must be judged on what is there). Where it lands depends on
 // the screen the write started from (msg.from):
 //
-//   - a refusal, worded for the tab (formSaveError) after "not saved: ": the
-//     form keeps it on its error line, the prompt on its own, the targets
-//     screen in the status; the sync diff goes back to the list with it in
+//   - a refusal, worded for the tab (formSaveError) and made printable
+//     (visible) after "not saved: ": the form keeps it on its error line, the
+//     prompt on its own, the targets screen in the status; the sync diff goes
+//     back to the list with it in
 //     the status. A quit held for the write is called off: the refusal has to
 //     be read.
 //   - a success: the form and the sync diff go back to the list with the
@@ -756,7 +757,9 @@ func (m *model) applyAliasSaved(msg aliasSavedMsg) tea.Cmd {
 	al := &m.aliases
 	al.busy, al.writing = false, false
 	if msg.err != nil {
-		text := "not saved: " + formSaveError(msg.err)
+		// The refusal names registry text (ids another program wrote), so it
+		// is made printable here, once, for every screen that draws it.
+		text := "not saved: " + visible(formSaveError(msg.err))
 		switch {
 		case msg.from == aliasesForm && al.form != nil:
 			al.phase = aliasesForm
@@ -780,7 +783,7 @@ func (m *model) applyAliasSaved(msg aliasSavedMsg) tea.Cmd {
 	}
 	if msg.changed {
 		m.registryChanged = true
-		al.status = "set " + msg.id
+		al.status = "set " + visible(msg.id)
 		if msg.note != "" {
 			al.status += "\n" + visible(msg.note)
 		}
@@ -788,7 +791,7 @@ func (m *model) applyAliasSaved(msg aliasSavedMsg) tea.Cmd {
 		// next visit reads again.
 		m.models.asked = false
 	} else {
-		al.status = "no change: " + msg.id
+		al.status = "no change: " + visible(msg.id)
 	}
 	if m.quitPending {
 		m.quitPending = false

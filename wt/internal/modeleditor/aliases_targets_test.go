@@ -1,6 +1,7 @@
 package modeleditor
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -1038,6 +1039,90 @@ func TestTargetPromptFitsTheTerminal(t *testing.T) {
 		assertFits(t, "move prompt, refusal", m.View(), w, h)
 		if strings.Contains(m.View(), "\x1b[31m") {
 			t.Errorf("%dx%d: an escape in an id reached the view: %q", w, h, m.View())
+		}
+	}
+}
+
+// evilTarget is fitReviewRegistry's model whose id carries a terminal escape.
+const evilTarget = "openrouter/evil\x1b[31m"
+
+// TestLockTimeRefusalsNeverDrawAnEscape pins that a refusal the writer gives
+// under the lock is made printable before any screen draws it: another
+// program removes the target whose id carries an escape, and x (the targets
+// screen's status) or m (the prompt's error line) is refused in words that
+// name it. Every screen a write can start from is checked too, with the
+// refusal delivered directly. Registry text reaching the terminal raw could
+// recolour or rewrite the operator's screen.
+func TestLockTimeRefusalsNeverDrawAnEscape(t *testing.T) {
+	evilRow := "    { model = \"openrouter/evil\\u001b[31m\", order = 3 },\n"
+	gone := strings.Replace(fitReviewRegistry, evilRow, "", 1)
+	if gone == fitReviewRegistry {
+		t.Fatal("fixture: alias/long's evil target not found")
+	}
+	for _, sz := range [][2]int{{80, 24}, {40, 12}, {120, 50}} {
+		w, h := sz[0], sz[1]
+		for _, key := range []string{"x", "m"} {
+			tm := newTabMachine(t, fitReviewRegistry)
+			m := aliasEditor(t, tm, reviewMachine(), w, h)
+			m = openTargets(t, m, "alias/long")
+			m = selectTarget(t, m, evilTarget)
+			if key == "m" {
+				m = press(t, m, "m")
+				m = typeAlias(t, m, "1")
+			}
+			writeFileT(t, tm.registry, gone)
+			if key == "m" {
+				m = press(t, m, "enter")
+			} else {
+				m = press(t, m, "x")
+			}
+			refusal := m.aliases.status
+			if key == "m" {
+				refusal = m.aliases.promptErr
+			}
+			if !strings.Contains(refusal, "not saved: ") || !strings.Contains(refusal, "is not in alias/long") {
+				t.Errorf("%s at %dx%d: want the writer's refusal, got %q", key, w, h, refusal)
+			}
+			if strings.Contains(refusal, "\x1b") || strings.Contains(m.View(), "\x1b[31m") {
+				t.Errorf("%s at %dx%d: an escape reached the screen: %q", key, w, h, refusal)
+			}
+			assertFits(t, key+" refused", m.View(), w, h)
+		}
+	}
+	// Every screen a write starts from, the form and the sync diff included.
+	for _, from := range []aliasesPhase{aliasesForm, aliasesPrompt, aliasesTargets, aliasesSyncDiff} {
+		tm := newTabMachine(t, aliasTabRegistry)
+		m := aliasEditor(t, tm, defaultAliasMachine(), 80, 24)
+		m = selectAlias(t, m, "alias/pair")
+		al := &m.aliases
+		switch from {
+		case aliasesForm:
+			v, _ := m.selectedAlias()
+			m.openAliasForm(&v)
+		case aliasesPrompt, aliasesTargets:
+			m = press(t, m, "t")
+			if from == aliasesPrompt {
+				m = press(t, m, "a")
+			}
+		}
+		al.phase, al.busy, al.writing = from, true, true
+		m = send(t, m, aliasSavedMsg{id: "alias/pair", from: from, err: errors.New("target " + evilTarget + " is not in alias/pair")})
+		shown := m.aliases.status + m.aliases.promptErr
+		if m.aliases.form != nil {
+			shown += m.aliases.form.err
+		}
+		if !strings.Contains(shown, "not saved: ") || strings.Contains(shown, "\x1b") || strings.Contains(m.View(), "\x1b[31m") {
+			t.Errorf("from %d: the refusal %q must be shown without its escape:\n%q", from, shown, m.View())
+		}
+	}
+	// The set and no-change statuses name the id the same way.
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 80, 24)
+	for _, changed := range []bool{true, false} {
+		m.aliases.busy, m.aliases.writing = true, true
+		m.applyAliasSaved(aliasSavedMsg{id: "alias/x\x1b[31m", from: aliasesTargets, changed: changed})
+		if strings.Contains(m.aliases.status, "\x1b") {
+			t.Errorf("changed = %v: status %q holds an escape", changed, m.aliases.status)
 		}
 	}
 }
