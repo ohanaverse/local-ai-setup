@@ -1425,3 +1425,41 @@ func TestTargetsLongIDIsCutBeforeAColumnIsDropped(t *testing.T) {
 		}
 	}
 }
+
+// TestTargetsScreenNamesTheAliasAtEverySize pins that the targets screen says
+// which alias it reviews at 40/80/120 columns by 12/24/50 rows (#811): a
+// short terminal gives up the detail's alias line first, and at 40x12
+// nothing on the screen named the alias any more. The hint line then leads
+// with the id; an id too long for the line is cut in the middle so the keys
+// stay whole.
+func TestTargetsScreenNamesTheAliasAtEverySize(t *testing.T) {
+	longAlias := "alias/" + strings.Repeat("n", 40) + "-end"
+	reg := fitReviewRegistry + `
+[[aliases]]
+id = "` + longAlias + `"
+targets = [
+    { model = "openrouter/big", order = 1 },
+    { model = "openrouter/small", order = 2 },
+]
+`
+	tm := newTabMachine(t, reg)
+	for _, sz := range tabSizes {
+		w, h := sz[0], sz[1]
+		m := aliasEditor(t, tm, reviewMachine(), w, h)
+		m = openTargets(t, m, "alias/long")
+		assertFits(t, "alias/long", m.View(), w, h)
+		if !strings.Contains(ansi.Strip(m.View()), "alias/long") {
+			t.Errorf("%dx%d: nothing names alias/long:\n%s", w, h, m.View())
+		}
+		m = press(t, m, "esc")
+		m = openTargets(t, m, longAlias)
+		assertFits(t, "long alias", m.View(), w, h)
+		view := ansi.Strip(m.View())
+		if !strings.Contains(view, "alias/nnn") || !strings.Contains(view, "-end") {
+			t.Errorf("%dx%d: the long alias's id should show, its start and end at least:\n%s", w, h, m.View())
+		}
+		if !strings.Contains(view, "esc") {
+			t.Errorf("%dx%d: the hint line should keep the keys:\n%s", w, h, m.View())
+		}
+	}
+}

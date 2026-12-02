@@ -1448,7 +1448,9 @@ whatever room the columns kept leave. MODEL is cut in the middle, as on the
 Models tab: the cell keeps the start of the id and its end, where two variants
 of one model differ (`-4bit`, `-6bit`), and the detail shows the id whole. A short terminal
 gives up the blank lines, then the detail's parts (the alias line first, the
-selected target's id last), then the key hints.
+selected target's id last), then the key hints; once the alias line is gone the
+key hints start with the alias id (`alias/x · a · x · m · r · esc · q` at 40
+columns, a long id cut in the middle), so the screen still names the alias.
 
 | Key | Does |
 |---|---|

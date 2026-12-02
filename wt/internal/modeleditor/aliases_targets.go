@@ -340,6 +340,29 @@ var targetsHints = []string{
 	"a · x · m · r · esc back · q quit",
 }
 
+// targetsHintsTiny is the shortest of the hints, after an alias id cut to
+// leave it whole.
+const targetsHintsTiny = "a · x · m · r · esc · q"
+
+// targetsHintLine is the targets screen's key hints, led by the alias's id
+// when the detail drawn does not name it (named false): a short terminal
+// gives up the detail's alias line first, and nothing else on the screen said
+// which alias it reviews (#811). An id too long for any of the lines is cut
+// in the middle, so the keys stay whole.
+func (m *model) targetsHintLine(named bool) string {
+	if named {
+		return editorkit.FitHints(m.width, targetsHints)
+	}
+	id := visible(m.aliases.targetsID)
+	hints := make([]string, 0, len(targetsHints)+1)
+	for _, h := range targetsHints {
+		hints = append(hints, id+" · "+h)
+	}
+	keys := " · " + targetsHintsTiny
+	hints = append(hints, middleCut(id, max(m.width-utf8.RuneCountInString(keys), 1))+keys)
+	return editorkit.FitHints(m.width, hints)
+}
+
 // targetsPart is one block of the detail under the targets table; drop is
 // its place in what a short terminal gives up, lowest first.
 type targetsPart struct {
@@ -430,21 +453,24 @@ func pricedDetail(r modeladmin.TargetReview, now time.Time) []string {
 // the status, the table, the detail and the key hints. What a short terminal
 // gives up, in order: the blank lines, the detail's parts (targetsDetail
 // says in which order), the hints. The tab bar, the status, the header and
-// the table are never given up by choice.
+// the table are never given up by choice. Once the detail's alias line is
+// given up, the hints name the alias (targetsHintLine).
 func (m *model) targetsFrames() []tuilayout.ListFrame {
 	status := m.aliasesStatus()
 	dim := lipgloss.NewStyle().Foreground(m.theme.Token(themes.TokenDim))
 	parts := m.targetsDetail(m.aliasesNow())
-	detail := func(cut int) []string {
-		var lines []string
+	// detail is the parts kept at cut, and whether the alias line (the one
+	// part of drop 0) is among them.
+	detail := func(cut int) (lines []string, named bool) {
 		for _, p := range parts {
 			if p.drop >= cut {
 				lines = append(lines, p.lines...)
+				named = named || p.drop == 0
 			}
 		}
-		return lines
+		return lines, named
 	}
-	build := func(spaced bool, detail []string, withHints bool) tuilayout.ListFrame {
+	build := func(spaced bool, detail []string, named, withHints bool) tuilayout.ListFrame {
 		return func(listView string) string {
 			gap := "\n"
 			if spaced {
@@ -459,14 +485,14 @@ func (m *model) targetsFrames() []tuilayout.ListFrame {
 				out += "\n" + dim.Render(strings.Join(detail, "\n"))
 			}
 			if withHints {
-				out += "\n" + dim.Render(editorkit.FitHints(m.width, targetsHints))
+				out += "\n" + dim.Render(m.targetsHintLine(named))
 			}
 			return out
 		}
 	}
-	all := detail(0)
+	all, named := detail(0)
 	var frames []tuilayout.ListFrame
-	for _, f := range []tuilayout.ListFrame{build(true, all, true), build(false, all, true)} {
+	for _, f := range []tuilayout.ListFrame{build(true, all, named, true), build(false, all, named, true)} {
 		if m.height <= 0 || m.height-(lipgloss.Height(f(""))-1) >= aliasesTableMin {
 			frames = append(frames, f)
 		}
@@ -477,9 +503,10 @@ func (m *model) targetsFrames() []tuilayout.ListFrame {
 		maxDrop = max(maxDrop, p.drop)
 	}
 	for cut := 0; cut <= maxDrop+1; cut++ {
-		frames = append(frames, build(false, detail(cut), true))
+		lines, named := detail(cut)
+		frames = append(frames, build(false, lines, named, true))
 	}
-	return append(frames, build(false, nil, false))
+	return append(frames, build(false, nil, false, false))
 }
 
 func setTargetModelColumn(cols *tuilayout.Columns, w int) {
