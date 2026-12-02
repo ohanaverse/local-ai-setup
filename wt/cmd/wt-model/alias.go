@@ -339,8 +339,10 @@ func aliasSetCmd(h *host, rec servestate.Store) *cobra.Command {
 			"and a source target already kept is not added twice. Without --order-offset\n" +
 			"the source starts after the highest kept order (at 1 with nothing kept), so\n" +
 			"`--from alias/open-pro --keep-first claude-x` puts claude-x at 1 and the\n" +
-			"source from 2. The alias's own window is kept (the source's context_window is\n" +
-			"never copied; --context-window sets one as usual). An alias that exists is\n" +
+			"source from 2. The window is the source's too: its own context_window is\n" +
+			"written as the alias's, and a source with none removes the alias's own, so\n" +
+			"the window is derived from the targets as the source's is; --context-window\n" +
+			"given with --from wins (0 removes the override). An alias that exists is\n" +
 			"edited under the registry lock with the source as it is then; one that does\n" +
 			"not is created. The dry run also prints the change against the live list, and\n" +
 			"a note names a Claude subscription model the new list drops.\n\n" +
@@ -369,7 +371,8 @@ func aliasSetCmd(h *host, rec servestate.Store) *cobra.Command {
 			"                            repeat for several\n" +
 			"  --context-window N        the alias's own window in tokens (a whole number\n" +
 			"                            from 1); 0 removes the override; left out, the\n" +
-			"                            alias keeps the one it has\n" +
+			"                            alias keeps the one it has (with --from: takes\n" +
+			"                            the source's)\n" +
 			"  --accept-smaller-window   set it even when the window gets smaller\n" +
 			"  --dry-run                 say what would happen and change nothing\n\n" +
 			"Exit codes:\n" +

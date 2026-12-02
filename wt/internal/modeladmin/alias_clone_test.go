@@ -95,11 +95,88 @@ func TestCloneFromRefusesBadNumbers(t *testing.T) {
 	}
 }
 
+// TestResolveRequestWindowFrom pins the window half of `alias set --from`
+// (#806's note: the clone carries the source's window as `set` would): with
+// WindowFrom and no ContextWindow the resolved request takes the source's own
+// override, 0 (clear, so the clone's window is derived from its targets) when
+// the source has none, through a redirect to the alias it names; an explicit
+// ContextWindow wins over the source; a source that cannot be one is refused
+// in the clone's words. The request handed in is not changed, so the writer
+// resolves it again under the lock.
+func TestResolveRequestWindowFrom(t *testing.T) {
+	cfg := &config.Config{Aliases: []config.Alias{
+		{ID: "alias/src", Targets: targets("a", 1), ContextWindow: 500000},
+		{ID: "alias/plain", Targets: targets("a", 1)},
+		{ID: "alias/old", RedirectTo: "alias/src"},
+		{ID: "alias/bad", Targets: targets("a", 1), Malformed: "unknown key"},
+	}}
+	seven := 7
+	for _, tc := range []struct {
+		from     string
+		explicit *int
+		want     int
+	}{
+		{"alias/src", nil, 500000},
+		{"alias/plain", nil, 0},
+		{"alias/old", nil, 500000},
+		{"alias/src", &seven, 7},
+	} {
+		r := AliasRequest{ID: "alias/dest", Targets: targets("a", 1), ContextWindow: tc.explicit, WindowFrom: tc.from}
+		got, err := ResolveRequest(cfg, r)
+		if err != nil || got.ContextWindow == nil || *got.ContextWindow != tc.want {
+			t.Errorf("from %s (explicit %v): window %v err %v, want %d", tc.from, tc.explicit, got.ContextWindow, err, tc.want)
+		}
+		if r.ContextWindow != tc.explicit {
+			t.Errorf("from %s: the request handed in was changed", tc.from)
+		}
+	}
+	for _, tc := range []struct{ from, want string }{
+		{"alias/nope", "alias alias/nope cannot be a sync source: it does not exist"},
+		{"alias/bad", "alias alias/bad cannot be a sync source: it is malformed (unknown key)"},
+	} {
+		if _, err := ResolveRequest(cfg, AliasRequest{ID: "alias/dest", Targets: targets("a", 1), WindowFrom: tc.from}); err == nil || err.Error() != tc.want {
+			t.Errorf("from %s: err %v, want %q", tc.from, err, tc.want)
+		}
+	}
+}
+
+// TestSetAliasWithCloneFromCarriesTheSourceWindow pins the write half of the
+// window rule: a clone with WindowFrom writes the source's override as the
+// file holds it under the lock (a change to the source's window after the
+// request was built is the one written), and a source with no override clears
+// the destination's own, so the clone's window is derived from its targets as
+// the source's is.
+func TestSetAliasWithCloneFromCarriesTheSourceWindow(t *testing.T) {
+	scratchRegistry(t, syncRegistry+`
+[[aliases]]
+id = "alias/wide"
+targets = [{ model = "openrouter/x" }]
+context_window = 500000
+`)
+	req := AliasRequest{ID: "alias/claude-opus", Edit: CloneFrom("alias/open-pro", 1, targets("claude-opus-5-5", 1)), WindowFrom: "alias/open-pro"}
+	if changed, err := SetAlias(AliasRequest{ID: "alias/wide", Edit: CloneFrom("alias/open-pro", 0, nil), WindowFrom: "alias/open-pro"}); err != nil || !changed {
+		t.Fatalf("wide: changed %v err %v", changed, err)
+	}
+	if w, _ := loadCfg(t).AliasByID("alias/wide"); w.ContextWindow != 0 {
+		t.Errorf("alias/wide's window = %d, want none (the source has none)", w.ContextWindow)
+	}
+	n := 400000
+	if _, err := SetAlias(AliasRequest{ID: "alias/open-pro", KeepTargets: true, ContextWindow: &n}); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := SetAlias(req); err != nil || !changed {
+		t.Fatalf("changed %v err %v", changed, err)
+	}
+	if a, _ := loadCfg(t).AliasByID("alias/claude-opus"); a.ContextWindow != 400000 {
+		t.Errorf("alias/claude-opus's window = %d, want the source's 400000", a.ContextWindow)
+	}
+}
+
 // TestSetAliasWithCloneFromReadsTheSourceUnderTheLock pins the write half: a
 // clone is an AliasRequest.Edit, so the writer reads the source as the file
-// holds it under the lock, keeps the destination's own context_window (the
-// source's is never copied), and a clone the alias already holds is no
-// change and leaves the file as it was.
+// holds it under the lock; without WindowFrom the destination keeps its own
+// context_window (the Aliases tab's sync builds such a request), and a clone
+// the alias already holds is no change and leaves the file as it was.
 func TestSetAliasWithCloneFromReadsTheSourceUnderTheLock(t *testing.T) {
 	path := scratchRegistry(t, syncRegistry+`
 [[aliases]]

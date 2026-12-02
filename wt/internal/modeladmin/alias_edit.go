@@ -34,11 +34,40 @@ type AliasEdit func(cfg *config.Config, id string, cur []config.AliasTarget) ([]
 //     from it the same way, the request is refused too. Either refusal means
 //     the alias changed since the person approved the diff, and both say so in
 //     the same words.
-//   - neither: r unchanged.
+//   - neither: r's targets unchanged.
 //
-// KeepTargets together with Edit is an error. r's own Targets are never read
-// for an Edit request, and r is not changed.
+// Then, when WindowFrom is set and ContextWindow is nil, ContextWindow is
+// filled from that alias in cfg (sourceWindow). KeepTargets together with
+// Edit is an error. r's own Targets are never read for an Edit request, and r
+// is not changed.
 func ResolveRequest(cfg *config.Config, r AliasRequest) (AliasRequest, error) {
+	out, err := resolveTargets(cfg, r)
+	if err != nil || r.WindowFrom == "" || r.ContextWindow != nil {
+		return out, err
+	}
+	n, err := sourceWindow(cfg, r.WindowFrom)
+	if err != nil {
+		return r, err
+	}
+	out.ContextWindow = &n
+	return out, nil
+}
+
+// sourceWindow is the window override a clone from the alias src copies: its
+// own context_window, 0 when it has none, read through a redirect to the alias
+// it names (as CloneFrom reads the targets). A source that is missing or
+// malformed is refused in syncSource's words.
+func sourceWindow(cfg *config.Config, src string) (int, error) {
+	from := redirectTarget(cfg, src)
+	if _, err := syncSource(cfg, from); err != nil {
+		return 0, err
+	}
+	a, _ := cfg.AliasByID(from)
+	return a.ContextWindow, nil
+}
+
+// resolveTargets is ResolveRequest's targets half.
+func resolveTargets(cfg *config.Config, r AliasRequest) (AliasRequest, error) {
 	switch {
 	case r.KeepTargets && r.Edit != nil:
 		return r, errors.New("AliasRequest: KeepTargets and Edit are exclusive")

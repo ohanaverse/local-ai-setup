@@ -157,8 +157,10 @@ func (h *host) runAliasTarget(ctx context.Context, out, errOut io.Writer, rec se
 // after the highest kept order (0 with nothing kept). An alias that exists is
 // edited under the lock (the source read fresh there); one that does not is
 // created from the source as read now, as `alias set --target` creates it.
-// window is --context-window, nil to keep the alias's own: the source's is
-// never copied.
+// window is --context-window; nil copies the source's window (#806's note):
+// the request names src in WindowFrom, so the writer reads the source's own
+// context_window under the lock (0, clearing the alias's, when it has none)
+// and the in-lock ShrinkGuard judges the window it writes.
 func (h *host) runAliasSetFrom(ctx context.Context, out, errOut io.Writer, rec servestate.Store, id, src string, offset *int, keepSpecs []string, window *int, acceptSmaller, dryRun bool) error {
 	cfg, loadErr := h.hostConfig()
 	if loadErr != nil {
@@ -184,13 +186,13 @@ func (h *host) runAliasSetFrom(ctx context.Context, out, errOut io.Writer, rec s
 		base = *offset
 	}
 	edit := modeladmin.CloneFrom(src, base, keep)
-	req := modeladmin.AliasRequest{ID: id, Edit: edit, ContextWindow: window}
+	req := modeladmin.AliasRequest{ID: id, Edit: edit, ContextWindow: window, WindowFrom: src}
 	if _, ok := cfg.AliasByID(id); !ok {
 		targets, err := edit(cfg, id, nil)
 		if err != nil {
 			return err
 		}
-		req = modeladmin.AliasRequest{ID: id, Targets: targets, ContextWindow: window}
+		req = modeladmin.AliasRequest{ID: id, Targets: targets, ContextWindow: window, WindowFrom: src}
 	}
 	return h.runAliasEdit(ctx, out, errOut, rec, cfg, req, acceptSmaller, dryRun, func(next []config.AliasTarget) []string {
 		return droppedSubscriptionNotes(cfg, id, next)

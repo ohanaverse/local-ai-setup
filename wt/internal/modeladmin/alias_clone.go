@@ -19,8 +19,10 @@ import (
 // it redirects to, as `alias list` shows them. It refuses a negative offset,
 // a kept order below 1, a source that resolves to the alias itself and a
 // source that cannot be a sync source (missing, malformed, without targets).
-// No window is part of it: the alias keeps its own context_window. It is
-// pure and changes neither its inputs nor the source.
+// The edit computes targets only: a request that should also carry the
+// source's window (`alias set --from` does) names src in
+// AliasRequest.WindowFrom too. It is pure and changes neither its inputs nor
+// the source.
 func CloneFrom(src string, offset int, keep []config.AliasTarget) AliasEdit {
 	return func(cfg *config.Config, id string, _ []config.AliasTarget) ([]config.AliasTarget, error) {
 		if offset < 0 {
@@ -29,10 +31,7 @@ func CloneFrom(src string, offset int, keep []config.AliasTarget) AliasEdit {
 		if slices.ContainsFunc(keep, func(t config.AliasTarget) bool { return t.Order < 1 }) {
 			return nil, errors.New("a kept target's order must be a whole number from 1")
 		}
-		from := src
-		if a, ok := cfg.AliasByID(src); ok && a.RedirectTo != "" {
-			from = a.RedirectTo
-		}
+		from := redirectTarget(cfg, src)
 		switch {
 		case from == id && from == src:
 			return nil, fmt.Errorf("alias %s cannot be set from itself", id)
@@ -45,4 +44,13 @@ func CloneFrom(src string, offset int, keep []config.AliasTarget) AliasEdit {
 		}
 		return byOrder(appendSource(keep, ts, offset)), nil
 	}
+}
+
+// redirectTarget is the alias a clone from src reads: the alias src redirects
+// to when it is a redirect (`alias rename`), else src itself.
+func redirectTarget(cfg *config.Config, src string) string {
+	if a, ok := cfg.AliasByID(src); ok && a.RedirectTo != "" {
+		return a.RedirectTo
+	}
+	return src
 }

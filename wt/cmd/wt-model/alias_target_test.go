@@ -232,9 +232,11 @@ func TestAliasTargetRefusals(t *testing.T) {
 // alias takes the source's list with every group shifted by --order-offset
 // (source groups compressed as the tab's sync compresses them), after the
 // --keep-first targets; with --keep-first and no --order-offset the source
-// starts after the kept order. The destination keeps its own context_window
-// (the source's is never copied), a redirect source clones the alias it
-// redirects to, and the write is one registry write plus one route sync.
+// starts after the kept order. The window is the source's, as the issue's
+// note asks: a source with no context_window of its own clears the
+// destination's (its window is then derived from its targets, as the
+// source's is); a redirect source clones the alias it redirects to, and the
+// write is one registry write plus one route sync.
 func TestAliasSetFromClonesAnotherAlias(t *testing.T) {
 	h, _, _ := aliasEnv(t, aliasEditRegistry+`
 [[aliases]]
@@ -250,19 +252,80 @@ context_window = 500000
 	if got, want := storedTargets(t, "alias/claude-x"), []string{"claude-sub:1", "openrouter/big:2", "openrouter/x:2", "openrouter/y:3"}; !slices.Equal(got, want) {
 		t.Fatalf("targets %v, want %v", got, want)
 	}
-	if _, _, err := execAlias(t, h, "alias", "set", "alias/wide", "--from", "alias/old", "--order-offset", "2"); err != nil {
+	if _, _, err := execAlias(t, h, "alias", "set", "alias/wide", "--from", "alias/old", "--order-offset", "2", "--accept-smaller-window"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := storedTargets(t, "alias/wide"), []string{"openrouter/big:3", "openrouter/x:3", "openrouter/y:4"}; !slices.Equal(got, want) {
 		t.Fatalf("wide targets %v, want %v", got, want)
 	}
 	cfg, _ := config.Load()
-	if a, _ := cfg.AliasByID("alias/wide"); a.ContextWindow != 500000 {
-		t.Errorf("alias/wide's window %d, want its own 500000", a.ContextWindow)
+	if a, _ := cfg.AliasByID("alias/wide"); a.ContextWindow != 0 {
+		t.Errorf("alias/wide's window %d, want none (alias/open-pro has none)", a.ContextWindow)
 	}
 	out, _, err = execAlias(t, h, "alias", "set", "alias/wide", "--from", "alias/old", "--order-offset", "2")
 	if err != nil || out != "no change: alias/wide\n" || *syncs != 2 {
 		t.Fatalf("again: err %v stdout %q syncs %d", err, out, *syncs)
+	}
+}
+
+// TestAliasSetFromCarriesTheSourceWindow pins the window rule of #806's note
+// for `alias set --from`: the source's own context_window is the clone's
+// (the issue's case: alias/open-pro declares 1000000 and alias/claude-x,
+// cloned from it, must carry it rather than keep its derived window), the
+// dry run shows that window, --context-window given with --from wins over
+// the source's (0 removes the override), and a clone whose source window is
+// smaller than the destination's asks first, exit 3 with nothing changed
+// when there is no terminal, as any other shrink does.
+func TestAliasSetFromCarriesTheSourceWindow(t *testing.T) {
+	h, _, path := aliasEnv(t, aliasEditRegistry+`
+[[aliases]]
+id = "alias/wide"
+targets = [{ model = "claude-sub" }]
+context_window = 1000000
+
+[[aliases]]
+id = "alias/narrow"
+targets = [{ model = "claude-sub" }]
+context_window = 200000
+`)
+	stubRouteSync(h, "")
+	window := func(id string) int {
+		t.Helper()
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _ := cfg.AliasByID(id)
+		return a.ContextWindow
+	}
+	out, errOut, err := execAlias(t, h, "alias", "set", "alias/claude-x", "--from", "alias/wide", "--keep-first", "claude-sub", "--dry-run")
+	if err != nil || !strings.Contains(out, "1000000") {
+		t.Fatalf("dry run: err %v stderr %q, want the source's window in:\n%s", err, errOut, out)
+	}
+	if out, errOut, err := execAlias(t, h, "alias", "set", "alias/claude-x", "--from", "alias/wide", "--keep-first", "claude-sub"); err != nil || out != "set alias: alias/claude-x\n" {
+		t.Fatalf("err %v stdout %q stderr %q", err, out, errOut)
+	}
+	if got := window("alias/claude-x"); got != 1000000 {
+		t.Errorf("alias/claude-x's window %d, want the source's 1000000", got)
+	}
+	if _, errOut, err := execAlias(t, h, "alias", "set", "alias/claude-x", "--from", "alias/wide", "--keep-first", "claude-sub", "--context-window", "0", "--accept-smaller-window"); err != nil {
+		t.Fatalf("--context-window 0: err %v stderr %q", err, errOut)
+	}
+	if got := window("alias/claude-x"); got != 0 {
+		t.Errorf("--context-window 0: window %d, want the override removed", got)
+	}
+	if _, _, err := execAlias(t, h, "alias", "set", "alias/claude-x", "--from", "alias/wide", "--keep-first", "claude-sub", "--context-window", "300000", "--accept-smaller-window"); err != nil {
+		t.Fatal(err)
+	}
+	if got := window("alias/claude-x"); got != 300000 {
+		t.Errorf("--context-window 300000: window %d, want the flag's", got)
+	}
+	h.confirmRemove = h.realConfirmRemove // testHost's openTTY fails: no terminal
+	stubSessions(h, map[string]int{})
+	before := mustRead(t, path)
+	_, _, err = execAlias(t, h, "alias", "set", "alias/wide", "--from", "alias/narrow")
+	if err == nil || exitcode.Of(err) != 3 || mustRead(t, path) != before {
+		t.Fatalf("shrink: err %v (exit %d), registry changed %v; want exit 3 and nothing written", err, exitcode.Of(err), mustRead(t, path) != before)
 	}
 }
 
