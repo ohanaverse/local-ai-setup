@@ -6,8 +6,45 @@
 
 ## Prerequisites
 
-- **wt installed on every machine that needs it** — `make install` from the repo root (or `make -C wt install`): it builds `wt-session`, `wt` (the same binary under two names) and `wt-model`, and copies them and the `*-wt` shims to `~/.local/bin/`. The machine that runs the models needs all of them; a session machine needs `wt` / `wt-session` and the shims only.
+- **wt installed on every machine that needs it** — `make install` from the repo root (or `make -C wt install`): it builds `wt-session`, `wt` (the same binary under two names) and `wt-model`, and copies them and the `*-wt` shims to `~/.local/bin/`. The machine that runs the models needs all of them; a session machine needs `wt` / `wt-session` and the shims only, which [the repo-less client install](#install-the-wt-client-without-the-repo) puts there without a checkout.
 - **The LiteLLM proxy configured on the model host** — `wt-model litellm set --url URL --api-key KEY` there ([04-litellm-config](04-litellm-config.md)). `wt-model serve` reads that pair and refuses to start without it. A session never reads it.
+
+## Install the wt client without the repo
+
+A session machine or VM needs only the client, and it needs no checkout of this repository for it. `install.sh` at the repo root downloads a ref's source, builds the client and installs it; its platform check accepts macOS and Linux (arm64 or amd64; see the platform status at the end of this section for what has actually run) and it never prompts:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash
+# with flags:
+curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash -s -- --ref <commit> --prefix ~/bin
+# Homebrew's form works too, but if curl fails it runs an empty script and exits 0: look for "Installed the wt client"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh)"
+```
+
+`curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash -s -- --help` prints the flags (the machine has no `install.sh` file to run). Each flag has a variable; a flag overrides its variable and a variable overrides the default:
+
+| Flag | Variable | Default | Meaning |
+|---|---|---|---|
+| `--ref REF` | `LOCAL_AI_REF` | `HEAD` | branch, tag or commit sha to install |
+| `--prefix DIR` | `LOCAL_AI_PREFIX` | `~/.local/bin` | where `wt`, `wt-session` and the `*-wt` shims go |
+| `--src DIR` | `LOCAL_AI_SRC` | `~/.local/share/local-ai-setup` | where the source tree is kept |
+| `--agents "A B"` | `LOCAL_AI_AGENTS` | `claude pi codex` | agents to install the skill for (`claude`, `pi`, `codex`; any other name stops the install before it writes anything); only those found on `PATH` get it |
+
+`LOCAL_AI_TARBALL_URL` replaces the download URL (for tests; `file://` works) and `LOCAL_AI_GO_BASE` the Go download base (default `https://dl.google.com/go`).
+
+**What it installs.** The client only: `wt`, `wt-session`, the `*-wt` shims and the `wt-repo-cleanup` skill for each of claude, pi and codex found on `PATH`. It does not install `wt-model`, LiteLLM, any backend, llmbench, modeltiers or any other skill. The model host is set up as before: [14-litellm-install-and-configuration](14-litellm-install-and-configuration.md) and `wt-model setup` (this guide's Steps). The same install from a checkout is `make install-client [PREFIX=DIR] [AGENTS="A B"]`; `make install-skills` is the skill half.
+
+**Re-running upgrades in place.** Run the same command again: it replaces the source tree and rebuilds. `HEAD` follows the default branch, so for an unattended or repeatable install pin `LOCAL_AI_REF` (or `--ref`) to a commit.
+
+**Where the source goes.** The source directory is hidden state, default `~/.local/share/local-ai-setup`, marked by a `.local-ai-install` file the installer writes. It is replaced on each run, so keep nothing in it. The installer refuses a `--src` that is a git checkout (it holds a `.git`) or any non-empty directory it did not create (no marker), and it refuses `/`, your home directory and the prefix; choose another `--src`.
+
+**Go.** The build needs the Go version `wt/go.mod` names. A `go` on `PATH` that is new enough is used. Otherwise the official toolchain is downloaded from `LOCAL_AI_GO_BASE`, checked against its published sha256 and kept in `<src>-toolchain`, and used for that run only; a checksum mismatch stops the install and installs nothing. A kept toolchain at least as new as required is reused on later runs without a download, and the installer refuses to replace a `<src>-toolchain` it did not create. It also needs `curl`, `tar` and `make` and names any that are missing; the Go download is checked with `sha256sum` or `shasum`, so one of them is a prerequisite then. On macOS it also needs the Command Line Tools (`xcode-select --install`), without which `make` is only a stub.
+
+**PATH.** The installer never edits a shell profile, never uses `sudo` and touches only the prefix, the source directory, the agents' skill directories, `<src>-cache` (Go's module and build caches for the client build; safe to delete, and the installer never removes it) and (when it downloads Go) `<src>-toolchain`. The build's module cache is made writable (`-modcacherw`), so a plain `rm -rf` removes it. Go may still write its own telemetry counters under your user config directory; that is Go's doing, not the installer's. The prefix must be on your `PATH`; when it is not, the installer prints a warning with the `export PATH=...` line to add. Exit 0 means installed; a failure prints `install.sh: ...` on stderr and exits 1.
+
+**Then point the session at the model server.** Run `wt config` and choose the Mode tab's `remote`, then import the server's token into `~/.config/agent-wt/remote-model-server.token`: run `wt-model token copy-to` on the host (use case 2 below) or copy the token file, mode 0600 (step 1 and use case 3 below).
+
+Platform status: macOS arm64 run on 2026-12-02 (scratch `HOME`; once with a `go` on `PATH` that was new enough and once with no `go` on `PATH`, so the installer downloaded Go; each was re-run in place); Linux cross-compiled for arm64 and amd64, not run.
 
 ## TL;DR — both on one machine
 

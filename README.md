@@ -2,7 +2,7 @@
 
 Entry point for running local and routed LLMs on macOS. One monorepo, four
 components — fresh install starts at
-[docs/guides/01-initial-setup.md](docs/guides/01-initial-setup.md).
+[docs/guides/01-initial-setup.md](docs/guides/01-initial-setup.md); a session machine without this repo installs just the `wt` client with `install.sh` ([guide 13](docs/guides/13-deployment-use-cases.md#install-the-wt-client-without-the-repo)).
 
 | Component | Role |
 |---|---|
@@ -104,7 +104,7 @@ One-off benchmark write-ups (legacy ad hoc scripts): [ornith-1.5](benchmarks/orn
 ├── wt/                 # worktree agent launcher (Go) — has its own CLAUDE.md
 ├── .github/workflows/ # CI: shell-ci, wt-ci, llmbench-ci, modeltiers-ci
 ├── CLAUDE.md           # agent entry point
-├── Makefile            # make lint (shellcheck), make check-links, make test-all, make install, make install-all, make update-tools
+├── Makefile            # make lint (shellcheck), make check-links, make test-all, make install, make install-all, make install-client, make update-tools
 └── README.md           # this file — index only
 ```
 
