@@ -2333,27 +2333,31 @@ func TestSetupTabRotateResultShapesWithoutAnError(t *testing.T) {
 // TestSetupTabRotateResultDoesNotRepeatTheRecovery pins that the recovery the
 // engine also reports as a progress line (a reload whose bootstrap failed
 // prints it before its Ctrl-C shield drops) is shown once, in the result
-// screen's top block, not again in the text under it (#801). It matters
-// because the recovery is the part that must be read, and a repeat of it reads
-// as a second, different instruction.
+// screen's top block, not again in the text under it (#801). The result has
+// the shape a rotate really returns: its Recovery wraps the reload's line as
+// "the new token is in ...; <line>", so the progress line never equals it
+// (modelsetup's TestRotateRecoveryProgressLineIsRecognised drives the engine
+// to that shape). It matters because the recovery is the part that must be
+// read, and a repeat of it reads as a second, different instruction.
 func TestSetupTabRotateResultDoesNotRepeatTheRecovery(t *testing.T) {
-	const recovery = "to start it by hand: launchctl bootstrap gui/501 /Users/user_name/Library/LaunchAgents/local.wt-model.serve.plist"
+	const reload = "to start it by hand: launchctl bootstrap gui/501 /Users/user_name/Library/LaunchAgents/local.wt-model.serve.plist"
+	const recovery = "the new token is in /Users/user_name/.config/wt-model/server.token (fingerprint 3fa91c07) but the server may still hold the old one: run wt-model restart, then wt-model token status; " + reload
 	res := modelsetup.ServiceResult{
-		Err: errors.New("bootstrap: exit status 5"), Failed: &modelsetup.Step{Kind: modelsetup.StepBootstrap},
-		Changed: true, Recovery: recovery,
+		Err: errors.New("load the LaunchAgent: launchctl bootstrap: Input/output error"), Failed: &modelsetup.Step{Kind: modelsetup.StepBootstrap},
+		Changed: true, NewFingerprint: "3fa91c07", Recovery: recovery,
 	}
 	sm := &setupMachine{
 		states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: res,
-		rotateProgress: []string{"rotating the token", "bootout wt-model", "bootstrap wt-model", recovery},
+		rotateProgress: []string{"replace the token file", "unload the LaunchAgent", "load the LaunchAgent", reload},
 	}
 	m := keys(t, setupEditor(t, sm, 140, 40), "T", "y")
 	if m.setup.result == nil || m.setup.result.Recovery != recovery {
 		t.Fatalf("result %+v, want the recovery on top", m.setup.result)
 	}
-	if strings.Contains(m.setup.result.Text, recovery) {
+	if strings.Contains(m.setup.result.Text, "to start it by hand") {
 		t.Errorf("result text %q repeats the recovery shown above it", m.setup.result.Text)
 	}
-	if !strings.Contains(m.setup.result.Text, "bootstrap wt-model") {
+	if !strings.Contains(m.setup.result.Text, "load the LaunchAgent") || !strings.Contains(m.setup.result.Text, "unload the LaunchAgent") {
 		t.Errorf("result text %q lost the other progress lines", m.setup.result.Text)
 	}
 }
