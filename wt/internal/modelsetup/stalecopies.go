@@ -52,7 +52,16 @@ type ScanFS interface {
 	// returns the files listed so far with ctx's error, so a huge
 	// directory-only subtree (or slow filesystem I/O) cannot outlast the
 	// caller's deadline, and what was listed can still be read.
-	List(ctx context.Context, root string) ([]ScanFile, error)
+	//
+	// done makes a cut listing resumable: List lists nothing under a
+	// directory done names, and adds to done (when it is not nil) each
+	// directory it listed to its end, every file and subdirectory under it,
+	// root included. A later List of the same root handed the same done set
+	// so goes on past the directories an earlier, cut listing finished
+	// instead of walking them again. An implementation may leave done alone;
+	// the later listing then starts over (the scan drops what it already
+	// had).
+	List(ctx context.Context, root string, done map[string]bool) ([]ScanFile, error)
 }
 
 // ScanFile is one regular file a listing found.
@@ -136,8 +145,9 @@ const (
 // each within its share of half the budget, then their files are read as one
 // list, newest first across all roots, so a budget that runs out leaves the
 // oldest sessions unread, whichever root they are in. Time those reads leave
-// goes to a root whose listing was cut: it is listed again under the rest of
-// the budget and the files it adds are read, newest first.
+// goes to a root whose listing was cut: its listing resumes under the rest of
+// the budget, past the directories the first one finished, and the files it
+// adds are read, newest first.
 func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o ScanOptions) StaleReport {
 	r := StaleReport{Reminders: []string{reminderSessions, reminderRemote}}
 	scan := env.Scan
@@ -239,6 +249,7 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	type rootScan struct {
 		root           string
 		known          map[string]bool // every path a listing of the root found
+		done           map[string]bool // the directories a listing finished (ScanFS.List)
 		read, oversize int
 		cut, cancelled bool // the last listing stopped at its deadline / at a cancel
 		walked         bool // a listing ran (not skipped at a cancel, not unwalkable)
@@ -256,12 +267,13 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 			r.Skipped = append(r.Skipped, root+": scan not available")
 			continue
 		}
-		scans = append(scans, &rootScan{root: root, known: map[string]bool{}})
+		scans = append(scans, &rootScan{root: root, known: map[string]bool{}, done: map[string]bool{}})
 	}
-	// list lists one root until deadline and returns the files no earlier
-	// listing of it found; false means the root could not be walked.
+	// list lists one root until deadline, past the directories an earlier
+	// listing of it finished, and returns the files no earlier listing of it
+	// found; false means the root could not be walked.
 	list := func(rs *rootScan, deadline context.Context) ([]listed, bool) {
-		got, err := scan.List(deadline, rs.root)
+		got, err := scan.List(deadline, rs.root, rs.done)
 		switch {
 		case err == nil:
 			rs.cut = false
@@ -347,10 +359,12 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	// The share is a floor for the reads, not a cap on the scan: when the
 	// reads of what was listed are done inside the budget, a root whose
 	// listing was cut is listed again under the rest of the budget, and the
-	// files that listing adds are read, newest first. The new listing starts
-	// over (it enters the newest directories first again), so it reaches
-	// further only when the time left outlasts what was listed before.
-	// A root that cannot be walked this time keeps its first, cut listing.
+	// files that listing adds are read, newest first. The new listing skips
+	// the directories the first one finished (rs.done), so it goes on from
+	// the first one's frontier, re-reading only the directories that frontier
+	// was in: a tree that lists in L and reads in R, both within the budget,
+	// is read to its end as it was before the share existed. A root that
+	// cannot be walked this time keeps its first, cut listing.
 	files = nil
 	for _, rs := range order {
 		if rs.walked && rs.cut && walkCtx.Err() == nil {
@@ -438,11 +452,11 @@ func (realScan) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
 	return osScan{}.ReadCapped(p, max)
 }
 
-func (realScan) List(ctx context.Context, root string) ([]ScanFile, error) {
+func (realScan) List(ctx context.Context, root string, done map[string]bool) ([]ScanFile, error) {
 	if testing.Testing() {
 		return nil, errUnderTest
 	}
-	return osScan{}.List(ctx, root)
+	return osScan{}.List(ctx, root, done)
 }
 
 func (realScan) ReadTail(p string, max int64) ([]byte, error) {
@@ -545,11 +559,17 @@ func absentOrFailed(err error) ScanStatus {
 // orders the files itself (newestFirst). A directory it cannot read is left
 // out, links, FIFOs and devices are neither entered nor listed, and only a
 // cancelled or expired ctx stops it, observed at every entry, directories
-// included; it then returns what it listed so far with ctx's error.
-func (osScan) List(ctx context.Context, root string) ([]ScanFile, error) {
+// included; it then returns what it listed so far with ctx's error. A
+// directory done names is not entered (nor looked at), and a directory whose
+// files and subdirectories were all listed is added to done, so a cut
+// listing resumes past what it finished (ScanFS.List).
+func (osScan) List(ctx context.Context, root string, done map[string]bool) ([]ScanFile, error) {
 	var files []ScanFile
 	var list func(dir string) error
 	list = func(dir string) error {
+		if done[dir] {
+			return nil
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -565,6 +585,9 @@ func (osScan) List(ctx context.Context, root string) ([]ScanFile, error) {
 			p := filepath.Join(dir, d.Name())
 			switch {
 			case d.IsDir():
+				if done[p] {
+					continue // finished by an earlier listing
+				}
 				var mod time.Time // unknown: entered last
 				if info, err := d.Info(); err == nil {
 					mod = info.ModTime()
@@ -581,6 +604,9 @@ func (osScan) List(ctx context.Context, root string) ([]ScanFile, error) {
 			if err := list(sd.Path); err != nil {
 				return err
 			}
+		}
+		if done != nil {
+			done[dir] = true
 		}
 		return nil
 	}

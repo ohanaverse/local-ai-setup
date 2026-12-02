@@ -521,7 +521,9 @@ func TestApplyServiceRotateScanTimeBoundStillReports(t *testing.T) {
 	p := rotatePlan(t, f, rotateWant())
 	p.ScanTranscripts = true
 	env := f.Env()
-	env.Scan = listScan{fakeScan{f}, func(context.Context, string) ([]ScanFile, error) { return nil, context.DeadlineExceeded }}
+	env.Scan = listScan{fakeScan{f}, func(context.Context, string, map[string]bool) ([]ScanFile, error) {
+		return nil, context.DeadlineExceeded
+	}}
 	res := ApplyService(context.Background(), env, p, nil)
 	if !res.Changed || res.Err == nil {
 		t.Fatalf("result = %+v, want changed with an unconfirmed restart", res)

@@ -232,9 +232,11 @@ func (x fakeScan) ReadTail(p string, max int64) ([]byte, error) {
 
 // List lists the files under root in path order, each with the time
 // putScanAt gave it (zero otherwise), and stops at a cancelled or expired ctx
-// (checked per entry, as the real listing does for directories too) with the
-// files listed so far.
-func (x fakeScan) List(ctx context.Context, root string) ([]ScanFile, error) {
+// (checked per file listed, as the real listing checks per entry) with the
+// files listed so far. As the real listing does, it skips a file under a
+// directory done names, and adds to done (when not nil) each directory, root
+// included, once every file under it has been listed or skipped that way.
+func (x fakeScan) List(ctx context.Context, root string, done map[string]bool) ([]ScanFile, error) {
 	x.f.rec("Scan.List %s", root)
 	var paths []string
 	for p := range x.f.scanFiles {
@@ -243,12 +245,45 @@ func (x fakeScan) List(ctx context.Context, root string) ([]ScanFile, error) {
 		}
 	}
 	sort.Strings(paths)
+	// dirs is p's directories, its own first, up to root.
+	dirs := func(p string) []string {
+		var l []string
+		for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+			l = append(l, d)
+			if len(d) <= len(root) {
+				return l
+			}
+		}
+	}
+	covered := map[string]bool{}
+	finished := func(d string) bool {
+		for _, q := range paths {
+			if strings.HasPrefix(q, d+"/") && !covered[q] {
+				return false
+			}
+		}
+		return true
+	}
 	var out []ScanFile
 	for _, p := range paths {
-		if err := ctx.Err(); err != nil {
-			return out, err
+		skip := false
+		for _, d := range dirs(p) {
+			skip = skip || done[d]
 		}
-		out = append(out, ScanFile{Path: p, Mod: x.f.scanFiles[p].mod})
+		if !skip {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			out = append(out, ScanFile{Path: p, Mod: x.f.scanFiles[p].mod})
+		}
+		covered[p] = true
+		if done != nil {
+			for _, d := range dirs(p) {
+				if finished(d) {
+					done[d] = true
+				}
+			}
+		}
 	}
 	return out, nil
 }

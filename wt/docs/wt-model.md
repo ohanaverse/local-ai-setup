@@ -1159,8 +1159,10 @@ directories first, so a very large tree still leaves time to read what was
 listed. The half is a floor for the reads, not a cap on the scan: when the
 files listed have all been read and time is left, a root whose listing was
 cut is listed again under the rest of the 20 seconds and the files that
-listing adds are read, newest first. That listing starts over, so it reaches
-further only when the time left outlasts the first one. A root left partly
+listing adds are read, newest first. That listing goes on past the
+directories the first one listed to their end instead of walking them again,
+so a tree that can be listed and read within the 20 seconds is still read to
+its end. A root left partly
 unread is printed as one line:
 `not fully scanned: ROOT: stopped after the 20s time bound` when it was listed
 and the reading ran out of time,

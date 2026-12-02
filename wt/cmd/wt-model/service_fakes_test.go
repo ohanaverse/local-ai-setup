@@ -174,7 +174,9 @@ func (s *fakeScan) ReadCapped(path string, _ int64) ([]byte, modelsetup.ScanStat
 	return data, modelsetup.ScanRead, nil
 }
 
-func (s *fakeScan) List(_ context.Context, root string) ([]modelsetup.ScanFile, error) {
+// List lists every file under root and finishes, so it never needs to record
+// or honour the finished directories (done is left alone, as ScanFS allows).
+func (s *fakeScan) List(_ context.Context, root string, _ map[string]bool) ([]modelsetup.ScanFile, error) {
 	s.asked = append(s.asked, root)
 	var out []modelsetup.ScanFile
 	for p := range s.files {
