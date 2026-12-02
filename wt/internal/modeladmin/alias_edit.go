@@ -22,15 +22,18 @@ type AliasEdit func(cfg *config.Config, id string, cur []config.AliasTarget) ([]
 
 // ResolveRequest is a copy of r with its Targets filled, for the callers that
 // need them before the write (a plan, a diff) and for the writer over the
-// document it holds under the lock. Edit, KeepTargets and Approved are left as
-// they were, so the writer resolves again over its own document.
+// document it holds under the lock. Edit, KeepTargets, Approved and
+// ApprovedFrom are left as they were, so the writer resolves again over its
+// own document.
 //
 //   - KeepTargets: as KeepStoredTargets.
 //   - Edit: the alias's stored targets (with KeepStoredTargets' refusals: a
-//     missing alias, a redirect, targets that cannot be trusted) passed through
-//     Edit; then, when Approved is set and the result differs from it by
-//     (model, effective order), the alias changed since the person approved
-//     the list and the request is refused.
+//     missing alias, a redirect, targets that cannot be trusted), refused when
+//     ApprovedFrom is set and they differ from it by (model, effective order),
+//     passed through Edit; then, when Approved is set and the result differs
+//     from it the same way, the request is refused too. Either refusal means
+//     the alias changed since the person approved the diff, and both say so in
+//     the same words.
 //   - neither: r unchanged.
 //
 // KeepTargets together with Edit is an error. r's own Targets are never read
@@ -54,12 +57,16 @@ func ResolveRequest(cfg *config.Config, r AliasRequest) (AliasRequest, error) {
 			cur[i].Order = i + 1
 		}
 	}
+	changed := fmt.Errorf("alias %s changed since the diff was made; nothing was changed", r.ID)
+	if r.ApprovedFrom != nil && !slices.Equal(effectiveTargets(cur), effectiveTargets(r.ApprovedFrom)) {
+		return r, changed
+	}
 	targets, err := r.Edit(cfg, r.ID, cur)
 	if err != nil {
 		return r, err
 	}
 	if r.Approved != nil && !slices.Equal(effectiveTargets(targets), effectiveTargets(r.Approved)) {
-		return r, fmt.Errorf("alias %s changed since the diff was made; nothing was changed", r.ID)
+		return r, changed
 	}
 	r.Targets = targets
 	return r, nil

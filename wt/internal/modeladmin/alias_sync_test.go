@@ -481,3 +481,32 @@ targets = [
 		t.Errorf("an unlisted suggestion was returned: %q", got)
 	}
 }
+
+// TestSyncPlanApprovedFromGuardsTheDestinationTail pins that a sync's write is
+// bound to the destination list the diff was made from, not only to the list
+// it produces: another program adds a target to the destination's tail after
+// the plan, which the sync would drop with the same result, so an Approved
+// check alone lets it through and the target is lost with no "-" line ever
+// shown. SetAlias refuses and the registry keeps that program's change.
+func TestSyncPlanApprovedFromGuardsTheDestinationTail(t *testing.T) {
+	path := scratchRegistry(t, syncRegistry)
+	req, _, err := SyncPlan(loadCfg(t), "alias/claude-opus", "alias/open-pro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := targets("claude-opus-5-5", 1, "ollama/a", 2, "openrouter/x", 3); !slices.Equal(req.ApprovedFrom, want) {
+		t.Errorf("ApprovedFrom = %v, want %v", req.ApprovedFrom, want)
+	}
+	tail := targets("claude-opus-5-5", 1, "ollama/a", 2, "openrouter/x", 3, "openrouter/big", 4)
+	if _, err := SetAlias(AliasRequest{ID: "alias/claude-opus", Targets: tail}); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, path)
+	want := "alias alias/claude-opus changed since the diff was made; nothing was changed"
+	if _, err := SetAlias(req); err == nil || err.Error() != want {
+		t.Fatalf("SetAlias = %v, want %q", err, want)
+	}
+	if read(t, path) != before {
+		t.Error("the registry changed")
+	}
+}

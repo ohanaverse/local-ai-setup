@@ -449,3 +449,28 @@ func TestPerTargetEditsDoNotChangeTheirInput(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveRequestApprovedFrom pins the second half of the approval
+// re-check: ApprovedFrom, when set, is the list the edit was planned from, and
+// a lock-time list that differs from it by (model, effective order) is refused
+// in the Approved mismatch's words, even when the edit's result would be the
+// same. A list equal to it (orders omitted in the file, given in ApprovedFrom,
+// list order among equal orders aside) passes, and an unset ApprovedFrom
+// checks nothing, as the per-target edits need.
+func TestResolveRequestApprovedFrom(t *testing.T) {
+	scratchRegistry(t, editRegistry)
+	cfg := loadCfg(t)
+	from := targets("openrouter/small", 2, "openrouter/big", 1)
+	if _, err := ResolveRequest(cfg, AliasRequest{ID: "alias/pair", Edit: appendUnknown(nil, nil), ApprovedFrom: from}); err != nil {
+		t.Errorf("an equal ApprovedFrom was refused: %v", err)
+	}
+	other := targets("openrouter/big", 1, "openrouter/small", 2, "openrouter/spare", 3)
+	_, err := ResolveRequest(cfg, AliasRequest{ID: "alias/pair", Edit: appendUnknown(nil, nil), ApprovedFrom: other})
+	want := "alias alias/pair changed since the diff was made; nothing was changed"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	if _, err := ResolveRequest(cfg, AliasRequest{ID: "alias/pair", Edit: appendUnknown(nil, nil)}); err != nil {
+		t.Errorf("an unset ApprovedFrom was checked: %v", err)
+	}
+}

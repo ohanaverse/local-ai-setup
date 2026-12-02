@@ -18,8 +18,10 @@ import (
 // with one question (aliasesSyncDiff). A sync keeps the alias's first group
 // and puts the source's targets after it (modeladmin.SyncFrom). The request y
 // writes is SyncPlan's: an Edit the writer runs again under the registry lock
-// over the fresh source, with Approved set to the list the diff shows, so a
-// registry that changed since the diff is refused, never written over. No
+// over the fresh source, with Approved set to the list the diff shows and
+// ApprovedFrom to the alias's list the diff was made from, so a registry that
+// changed since the diff (the source, or the alias itself, even in a tail the
+// sync drops) is refused, never written over. No
 // ContextWindow is sent: the alias's own window is kept.
 
 // syncScreen is the sync screens' state, about al.targetsID: the sources the

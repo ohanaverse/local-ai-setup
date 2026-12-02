@@ -46,6 +46,15 @@ type AliasRequest struct {
 	// request: ResolveRequest refuses the write when the edit's result over the
 	// locked document differs from it by (model, effective order).
 	Approved []config.AliasTarget
+	// ApprovedFrom, when non-nil, is the alias's target list (orders filled
+	// with their positions) that an Edit request's Approved list was planned
+	// from: ResolveRequest refuses the write, in the Approved mismatch's words,
+	// when the list under the lock differs from it by (model, effective order).
+	// A sync drops the destination's tail, so a target another program added
+	// there since the diff would be dropped with the same result and never be
+	// shown; Approved alone cannot see that. Only SyncPlan sets it: the
+	// per-target edits are meant to apply to the fresh list.
+	ApprovedFrom []config.AliasTarget
 	// Guard, when set, is called inside SetAlias's apply with the document's
 	// rows (RegistryDoc.RefConfig, which carries each model's provider,
 	// model_name and context_window) after the shape checks pass; an error

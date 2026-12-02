@@ -381,6 +381,33 @@ func TestSyncRefusesWhenTheSourceChangedAfterTheDiff(t *testing.T) {
 	}
 }
 
+// TestSyncRefusesWhenTheDestinationTailChangedAfterTheDiff pins the
+// ApprovedFrom guard through the tab: another program adds openrouter/big to
+// claude-opus's tail between the diff and y. The sync drops that tail, so the
+// list the lock would write equals the one shown, yet the diff never showed a
+// "-" line for openrouter/big; y must refuse in the status on the list and the
+// registry must keep what that program left. A tab read can be hours old.
+func TestSyncRefusesWhenTheDestinationTailChangedAfterTheDiff(t *testing.T) {
+	tm := newTabMachine(t, syncTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openDiff(t, m, "alias/claude-opus", "alias/open-pro")
+	if v := ansi.Strip(m.View()); strings.Contains(v, "openrouter/big") {
+		t.Fatalf("fixture: the diff already names openrouter/big:\n%s", v)
+	}
+	changed := strings.Replace(syncTabRegistry, "    { model = \"openrouter/x\", order = 3 },\n]\ncontext_window = 200000\n", "    { model = \"openrouter/x\", order = 3 },\n    { model = \"openrouter/big\", order = 4 },\n]\ncontext_window = 200000\n", 1)
+	if changed == syncTabRegistry {
+		t.Fatal("fixture: claude-opus's last target not found")
+	}
+	writeFileT(t, tm.registry, changed)
+	m = press(t, m, "y")
+	if st := m.aliases.status; m.aliases.phase != aliasesList || !strings.Contains(st, "changed since the diff was made") {
+		t.Errorf("phase = %d, status = %q; want the refusal on the list", m.aliases.phase, st)
+	}
+	if tm.text(t) != changed || m.registryChanged {
+		t.Errorf("the refused sync must leave the other program's registry as it was:\n%s", aliasRegistryRow(tm.text(t), "alias/claude-opus"))
+	}
+}
+
 // TestSyncRefusesWhenTheDestinationVanishedAfterTheDiff pins the lock-time
 // refusal for a destination another program removed between the diff and y:
 // the writer's words come back in the tab's (no --target), on the list, and

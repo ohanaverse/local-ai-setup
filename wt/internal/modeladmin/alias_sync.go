@@ -12,7 +12,8 @@ import (
 // subscription models) and gives it the targets of another alias after them.
 // SyncFrom is the AliasEdit, run under the registry lock over the fresh
 // source; SyncPlan is the client-side planner the Aliases tab calls first, to
-// show a diff and to build the request whose Approved list binds the write.
+// show a diff and to build the request whose Approved and ApprovedFrom lists
+// bind the write.
 
 // filledOrders is ts with every omitted order filled with its 1-based
 // position, in a new slice.
@@ -196,8 +197,10 @@ func syncDiff(cfg *config.Config, old, next []config.AliasTarget) SyncDiff {
 
 // SyncPlan plans a sync of dest from src over cfg: the request to hand to
 // SetAlias (the edit SyncFrom(src), with Approved set to the list planned so
-// the write refuses when the lock produces another; no ContextWindow, so the
-// alias's own window is kept) and the diff to show. The result is also run
+// the write refuses when the lock produces another, and ApprovedFrom set to
+// the destination list it was planned from, so the write also refuses when the
+// alias changed in a tail the sync drops, which the result alone cannot show;
+// no ContextWindow, so the alias's own window is kept) and the diff to show. The result is also run
 // through CheckAlias, whose error is returned with no diff. It refuses
 // syncing an alias from itself, a dest that is missing, a redirect or
 // malformed, and a source SyncFrom refuses. The wording is the tab's: it has
@@ -225,7 +228,7 @@ func SyncPlan(cfg *config.Config, dest, src string) (AliasRequest, SyncDiff, err
 	}
 	old := filledOrders(a.Targets)
 	diff := syncDiff(cfg, old, resolved.Targets)
-	return AliasRequest{ID: dest, Edit: edit, Approved: slices.Clone(resolved.Targets)}, diff, nil
+	return AliasRequest{ID: dest, Edit: edit, Approved: slices.Clone(resolved.Targets), ApprovedFrom: slices.Clone(old)}, diff, nil
 }
 
 // SyncSources lists the aliases that could be the source of a sync of dest:
