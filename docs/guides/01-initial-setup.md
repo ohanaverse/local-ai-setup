@@ -37,6 +37,8 @@ You need:
 - OpenRouter API key from openrouter.ai/keys (starts with `sk-or-v1-`).
 - Hugging Face account (only for pulling HF-hosted models; gated ones need a token).
 
+A machine that only runs `wt` sessions (no models served here) needs none of this: [install the wt client without the repo](13-deployment-use-cases.md#install-the-wt-client-without-the-repo).
+
 On this machine Ollama ships as the Ollama.app login item, not a brew service — `ollama` is at `/usr/local/bin/ollama`.
 
 ## TL;DR
