@@ -152,6 +152,22 @@ func TestAliasShowRefusesAMissingAlias(t *testing.T) {
 	}
 }
 
+// TestAliasShowTrimsTheID pins that `alias show` trims its argument before the
+// lookup, as `alias target` and `alias set --from` do: a padded id (quoted or
+// pasted) shows the alias, not "alias not found".
+func TestAliasShowTrimsTheID(t *testing.T) {
+	h, _, _ := aliasEnv(t, aliasShowRegistry)
+	showScores(t, h)
+	want, _, err := execAlias(t, h, "alias", "show", "alias/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := execAlias(t, h, "alias", "show", "  alias/main ")
+	if err != nil || got != want {
+		t.Fatalf("padded id: err %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
 // TestAliasShowEscapesRegistryText pins that registry text reaching the
 // terminal carries no control sequence: a target id with an escape byte is
 // shown escaped in the table and in the warning that names it.

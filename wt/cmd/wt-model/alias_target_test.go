@@ -228,6 +228,21 @@ func TestAliasTargetRefusals(t *testing.T) {
 	}
 }
 
+// TestAliasTargetRmTrimsBeforeDeduplicating pins that `target rm` trims each
+// id before it drops repeats: naming one model twice, once with stray
+// whitespace (a quoted or pasted argument), is one removal, not a second
+// RemoveTarget that fails with "not in alias" and refuses the whole command.
+func TestAliasTargetRmTrimsBeforeDeduplicating(t *testing.T) {
+	h, _, _ := aliasEnv(t, aliasEditRegistry)
+	out, errOut, err := execAlias(t, h, "alias", "target", "rm", "alias/open-pro", "openrouter/x", " openrouter/x ", "--accept-smaller-window")
+	if err != nil || !strings.HasPrefix(out, "set alias: alias/open-pro\n") {
+		t.Fatalf("err %v stdout %q stderr %q", err, out, errOut)
+	}
+	if got, want := storedTargets(t, "alias/open-pro"), []string{"openrouter/big:1", "openrouter/y:2"}; !slices.Equal(got, want) {
+		t.Fatalf("targets %v, want %v", got, want)
+	}
+}
+
 // TestAliasSetFromClonesAnotherAlias pins `alias set --from` (#806): the
 // alias takes the source's list with every group shifted by --order-offset
 // (source groups compressed as the tab's sync compresses them), after the
