@@ -939,6 +939,51 @@ func TestAliasesTabReadsScoresOnceInACommand(t *testing.T) {
 	}
 }
 
+// TestAliasesTabUpdateNeverReadsScores pins that Update itself never calls
+// the Scores dep, whatever the keys: a tab switch away and back, opening the
+// targets screen, moving on it, leaving it and r only return commands, and
+// the scores are read when the read command runs, once. A scores read in
+// Update would block the screen on a file and the catalog at every key.
+func TestAliasesTabUpdateNeverReadsScores(t *testing.T) {
+	tm := newTabMachine(t, aliasReviewRegistry)
+	am := reviewMachine()
+	m := aliasEditor(t, tm, am, 120, 24)
+	if am.scoreReads != 1 {
+		t.Fatalf("scoreReads after the first load = %d, want 1", am.scoreReads)
+	}
+	m = selectAlias(t, m, "alias/review")
+	update := func(k string) tea.Cmd {
+		t.Helper()
+		next, cmd := m.Update(keyMsg(k))
+		m = next.(*model)
+		return cmd
+	}
+	update("tab")
+	for i := 0; i < 3 && m.tab != TabAliases; i++ {
+		update("tab")
+	}
+	if m.tab != TabAliases {
+		t.Fatalf("tab did not come back to the Aliases tab: tab = %d", m.tab)
+	}
+	update("t")
+	if m.aliases.phase != aliasesTargets {
+		t.Fatalf("t should open the targets screen: phase = %d", m.aliases.phase)
+	}
+	update("down")
+	update("esc")
+	refresh := update("r")
+	if am.scoreReads != 1 {
+		t.Errorf("scoreReads after the keys = %d, want 1: Update read the scores", am.scoreReads)
+	}
+	if refresh == nil {
+		t.Fatal("r returned no read command")
+	}
+	m = runCmd(t, m, refresh)
+	if am.scoreReads != 2 {
+		t.Errorf("scoreReads after r's command = %d, want 2", am.scoreReads)
+	}
+}
+
 // TestAliasFormSaveSetsTheShrinkGuard pins the in-lock shrink re-check on a
 // tab write: the shrink question approves 262144 to 131072, another program
 // then lowers openrouter/small to 65536, and y must be refused under the lock
