@@ -783,7 +783,9 @@ func (m *model) modelFormLayout() modelFormLayout {
 	title := "Add a model"
 	switch f.mode {
 	case modelFormRegister:
-		title = "Register " + modeladmin.DeriveID(f.value(mfProvider), f.value(mfName))
+		// The provider id is registry text no text input sanitized: made
+		// printable for the title only (the save sends it as it is).
+		title = "Register " + modeladmin.DeriveID(visible(f.value(mfProvider)), f.value(mfName))
 	case modelFormEdit:
 		title = "Edit " + visible(f.id)
 	}
@@ -876,9 +878,13 @@ func (m *model) modelFormView() string {
 		case field == mfContext && f.isNative():
 			value = "(its agent's own)"
 		case !f.editable(field):
-			value = middleCut(value, m.modelFieldRoom(field))
+			// A fixed value can be the provider id, registry text that is
+			// no text input's value: made printable where it is drawn.
+			value = middleCut(visible(value), m.modelFieldRoom(field))
 		case isChoice(field):
-			shown := value
+			// The add form's providers are the registry's ids: made
+			// printable where they are drawn, sent as they are.
+			shown := visible(value)
 			if shown == "" {
 				shown = map[int]string{mfLocation: "(the provider's)", mfSubPeriod: "(none)"}[field]
 			}

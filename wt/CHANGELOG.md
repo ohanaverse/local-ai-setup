@@ -201,10 +201,12 @@
   from the registry either: a row's id, family and location in the table, the
   detail block under it (id, provider, tags, target, draft, path), the remove
   prompt, the remove refusals and `removing`/`removed`/`not removed`, a
-  probe's load error, the form's `Edit` title and refusal, and the
-  `saved`/`added`/`no change to` status are made printable where they are
-  stored or drawn, so an id with an escape sequence from a hand-edited
-  registry reads with a `?` for each control character. A multi-line refusal
+  probe's load error, the form's `Edit` and `Register` titles and refusal,
+  the form's Provider row (edit and register) and Provider choice (add), and
+  the `saved`/`added`/`no change to` status are made printable where they are
+  stored or drawn, so an id or a provider id with an escape sequence from a
+  hand-edited registry reads with a `?` for each control character (a save
+  still sends the provider id as the registry holds it). A multi-line refusal
   or load error keeps its line breaks, and on the Aliases tab a refused save
   and a refused target edit now keep theirs too, instead of drawing each break
   as `?` (Refs #818).

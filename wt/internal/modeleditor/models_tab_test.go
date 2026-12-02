@@ -1371,18 +1371,42 @@ func TestModelsTabRefusesToRemoveAnAliasTarget(t *testing.T) {
 // evilModel and evilHeld are escapeModelRegistry's models whose ids carry a
 // terminal escape (evilHeld is an alias's target), evilTagged its model whose
 // family and tags carry one, and evilFound a model the probe finds on ollama
-// that nobody registered, whose artifact name carries one.
+// that nobody registered, whose artifact name carries one. evilProvider is a
+// registry provider whose own id carries one, evilOnProvider a model
+// registered on it and evilFoundOnProvider a model the probe finds on it that
+// nobody registered.
 const (
-	evilModel  = "openrouter/evil\x1b[31m"
-	evilHeld   = "openrouter/held\x1b[31m"
-	evilTagged = "openrouter/tagged"
-	evilFound  = "ollama/found\x1b[31m"
+	evilModel           = "openrouter/evil\x1b[31m"
+	evilHeld            = "openrouter/held\x1b[31m"
+	evilTagged          = "openrouter/tagged"
+	evilFound           = "ollama/found\x1b[31m"
+	evilProvider        = "evp\x1b[31m"
+	evilOnProvider      = evilProvider + "/onp"
+	evilFoundOnProvider = evilProvider + "/loose"
 )
 
 // escapeModelRegistry is tabRegistry plus the rows a hand edit could leave
-// with a control character in them: two ids, a family and a tag, and an
-// alias (its own id carrying one too) that targets evilHeld.
+// with a control character in them: two ids, a family and a tag, an alias
+// (its own id carrying one too) that targets evilHeld, and a provider whose
+// id carries one, with a model on it.
 const escapeModelRegistry = tabRegistry + `
+[[providers]]
+id = "evp\u001b[31m"
+name = "Escaped"
+location = "cloud"
+
+[providers.auth]
+type = "api_key"
+secret_ref = "EVP_API_KEY"
+base_url = "https://example.invalid/v1"
+
+[[models]]
+id = "evp\u001b[31m/onp"
+family = "sonnet"
+provider_id = "evp\u001b[31m"
+model_name = "onp"
+tags = []
+
 [[models]]
 id = "openrouter/evil\u001b[31m"
 family = "sonnet"
@@ -1410,7 +1434,7 @@ targets = [{ model = "openrouter/held\u001b[31m" }]
 `
 
 // escapeModelsEditor is modelsEditor over escapeModelRegistry, with a probe
-// that also finds evilFound.
+// that also finds evilFound and evilFoundOnProvider.
 func escapeModelsEditor(t *testing.T, width, height int) (*tabMachine, *model) {
 	t.Helper()
 	tm := newTabMachine(t, escapeModelRegistry)
@@ -1418,7 +1442,9 @@ func escapeModelsEditor(t *testing.T, width, height int) (*tabMachine, *model) {
 	probe := deps.Probe
 	deps.Probe = func(cfg *config.Config) localmodels.Snapshot {
 		snap := probe(cfg)
-		snap.Entries = append(snap.Entries, localmodels.Entry{ProviderID: "ollama", ModelID: evilFound, ModelName: "found\x1b[31m", Artifact: "found\x1b[31m", ArtifactKnown: true})
+		snap.Entries = append(snap.Entries,
+			localmodels.Entry{ProviderID: "ollama", ModelID: evilFound, ModelName: "found\x1b[31m", Artifact: "found\x1b[31m", ArtifactKnown: true},
+			localmodels.Entry{ProviderID: evilProvider, ModelID: evilFoundOnProvider, ModelName: "loose", Artifact: "loose", ArtifactKnown: true})
 		return snap
 	}
 	cfg, _ := deps.Load()
@@ -1435,10 +1461,11 @@ func escapeModelsEditor(t *testing.T, width, height int) (*tabMachine, *model) {
 // TestModelsTabStatusesNeverDrawAnEscape pins #818, the Models tab's half of
 // #813: every line the tab draws from registry text — a table row, the
 // detail block, the load error, the remove prompt and its refusals and
-// outcomes, the form's title, refusal and saved status — is made printable
-// (visible) where it is stored or drawn, so an id, a family, a tag or a
-// writer's refusal carrying a terminal escape from a hand-edited registry
-// never reaches the terminal, where it could recolour or rewrite the screen.
+// outcomes, the form's title, refusal and saved status, and the form's
+// Provider row and choice — is made printable (visible) where it is stored
+// or drawn, so an id, a provider id, a family, a tag or a writer's refusal
+// carrying a terminal escape from a hand-edited registry never reaches the
+// terminal, where it could recolour or rewrite the screen.
 // Each path is driven through Update and checked in View at 80x24 and 40x12.
 func TestModelsTabStatusesNeverDrawAnEscape(t *testing.T) {
 	for _, sz := range [][2]int{{80, 24}, {40, 12}} {
@@ -1539,6 +1566,38 @@ func TestModelsTabStatusesNeverDrawAnEscape(t *testing.T) {
 			t.Fatalf("%dx%d: enter should open the register form, phase %d", w, h, m.models.phase)
 		}
 		assertNoEscape(t, "register form", "", m, w, h)
+
+		// A provider whose own id carries an escape: the edit form's
+		// read-only Provider row, the register form's title (the id it
+		// derives) and Provider row, and the add form's Provider choice. The
+		// provider id is no text input's value, so nothing else sanitizes it.
+		_, m = escapeModelsEditor(t, w, h)
+		m = keys(t, selectModel(t, m, evilOnProvider), "enter")
+		if m.models.phase != modelsForm || m.models.form.mode != modelFormEdit {
+			t.Fatalf("%dx%d: enter should open the edit form, phase %d", w, h, m.models.phase)
+		}
+		assertNoEscape(t, "edit form, escaped provider", "", m, w, h)
+		_, m = escapeModelsEditor(t, w, h)
+		m = keys(t, selectModel(t, m, evilFoundOnProvider), "enter")
+		if m.models.phase != modelsForm || m.models.form.mode != modelFormRegister {
+			t.Fatalf("%dx%d: enter should open the register form, phase %d", w, h, m.models.phase)
+		}
+		assertNoEscape(t, "register form, escaped provider", "", m, w, h)
+		_, m = escapeModelsEditor(t, w, h)
+		m = keys(t, m, "n")
+		if m.models.phase != modelsForm || m.models.form.mode != modelFormAdd || m.models.form.cursor != mfProvider {
+			t.Fatalf("%dx%d: n should open the add form on Provider, phase %d", w, h, m.models.phase)
+		}
+		for range m.models.form.providers {
+			if m.models.form.value(mfProvider) == evilProvider {
+				break
+			}
+			m = keys(t, m, "right")
+		}
+		if got := m.models.form.value(mfProvider); got != evilProvider {
+			t.Fatalf("%dx%d: the add form offers no provider %q (on %q)", w, h, evilProvider, got)
+		}
+		assertNoEscape(t, "add form, escaped provider", "", m, w, h)
 	}
 	// A load error that is an errors.Join of several faults keeps its line
 	// breaks: only the other control characters are replaced.
