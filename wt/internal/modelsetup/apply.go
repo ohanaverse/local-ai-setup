@@ -547,7 +547,23 @@ func Control(ctx context.Context, env Env, a ControlAction) error {
 		if err != nil || home == "" {
 			return fmt.Errorf("start: the home directory is not known")
 		}
-		return env.Launchd.Bootstrap(ctx, filepath.Join(home, "Library", "LaunchAgents", env.ServeLabel()+".plist"))
+		// launchd names the job from the plist's own Label, so only a plist
+		// whose Label is this run's may be loaded: a copy of the real
+		// agent's plist saved under a scratch name would load the real job.
+		// (A hand-written plist without wt's marker may still be started.)
+		path := filepath.Join(home, "Library", "LaunchAgents", env.ServeLabel()+".plist")
+		data, err := env.FS.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("start: cannot read %s: %w", path, err)
+		}
+		pl, err := ParseAgentPlist(data, env.ServeLabel())
+		if err != nil {
+			return fmt.Errorf("start: %s: %w", path, err)
+		}
+		if pl.Label != env.ServeLabel() {
+			return fmt.Errorf("start: %s has the Label %q, not %s, so loading it would not start this agent; nothing was started", path, pl.Label, env.ServeLabel())
+		}
+		return env.Launchd.Bootstrap(ctx, path)
 	case ControlStop:
 		_, err := bootout(ctx, env, env.ServeLabel())
 		return err

@@ -85,6 +85,12 @@ type AgentState struct {
 	// while the LiteLLM job's label is never redirected. Plans with a LiteLLM
 	// job step warn with it (liteLLMRedirectNote).
 	HomeMoved string
+	// ConfigMoved says that XDG_CONFIG_HOME (a leading ~ expanded) names a
+	// config home other than <real home>/.config (one clean clause, ""
+	// otherwise), whatever the label and HOME: the wt-model pair, token and
+	// backups are a scratch run's while the LiteLLM plist and job are not
+	// XDG-relative. Plans with a LiteLLM job step warn with it too.
+	ConfigMoved string
 	// Redirect says that HOME, or XDG_CONFIG_HOME together with the agent's
 	// own plist, points away from this user's own while the label is still
 	// AgentLabel (one clean clause, "" otherwise): the files are a scratch
@@ -487,6 +493,7 @@ func observeAgent(ctx context.Context, env Env, platform Platform) AgentState {
 	home, herr := env.Host.Home()
 	if herr == nil {
 		ag.HomeMoved = homeMoved(env, home)
+		ag.ConfigMoved = configMoved(env, home)
 		ag.PlistPath = filepath.Join(home, "Library", "LaunchAgents", env.ServeLabel()+".plist")
 		if data, err := env.FS.ReadFile(ag.PlistPath); err == nil {
 			ag.Present = true
@@ -503,9 +510,10 @@ func observeAgent(ctx context.Context, env Env, platform Platform) AgentState {
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			ag.Err = err.Error()
 		}
-		ag.Redirect = homeRedirect(env, ag)
+		ag.Redirect = homeRedirect(env, ag, home)
 	} else {
 		ag.Err = "home directory: " + herr.Error()
+		ag.Redirect = homeRedirect(env, ag, "")
 	}
 	if platform.OK && ctx.Err() == nil {
 		job, err := env.Launchd.Print(ctx, env.ServeLabel())
@@ -517,11 +525,83 @@ func observeAgent(ctx context.Context, env Env, platform Platform) AgentState {
 	return ag
 }
 
+// realConfigHome is <this user's real home>/.config, or "" when the RealHome
+// seam is absent or fails.
+func realConfigHome(env Env) string {
+	if env.RealHome == nil {
+		return ""
+	}
+	real, err := env.RealHome()
+	if err != nil || real == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(real), ".config")
+}
+
+// configMoved is AgentState.ConfigMoved: "" unless XDG_CONFIG_HOME is set and
+// its config home, read as the rest of the code reads it
+// (modelmode.ConfigHome: a leading ~ expanded against home), is not <real
+// home>/.config.
+func configMoved(env Env, home string) string {
+	xdg := env.Host.Getenv("XDG_CONFIG_HOME")
+	want := realConfigHome(env)
+	if xdg == "" || want == "" {
+		return ""
+	}
+	if cfg := modelmode.ConfigHome(xdg, home, nil); cfg != "" && filepath.Clean(cfg) != want {
+		return "XDG_CONFIG_HOME is " + xdg + ", not " + want
+	}
+	return ""
+}
+
+// homeRedirect is AgentState.Redirect, judged once the agent's plist is read
+// (home is "" when HOME is not known): "" unless the label is AgentLabel and
+// HOME is unknown or moved (ag.HomeMoved), or XDG_CONFIG_HOME is set away
+// from <real home>/.config (ag.ConfigMoved) while the plist (at the real
+// HOME's LaunchAgents) is not tied to it. XDG moves only the config home and
+// the token file, not the plist, so with the real HOME and the default label
+// a plan still bootstraps the real agent, now with a plist naming a scratch
+// token file; that is the case worth a warning. A plist whose token file
+// already sits under <XDG_CONFIG_HOME>/wt-model is the agent of a user who
+// keeps their config there, and warning on it would repeat on every run (an
+// ancestor such as XDG_CONFIG_HOME=$HOME does not count: only wt-model's own
+// directory ties the plist to it). An unknown HOME cannot be compared at all:
+// stop and restart would still address the real job by label, so it warns
+// too.
+func homeRedirect(env Env, ag AgentState, home string) string {
+	if env.ServeLabel() != AgentLabel || env.RealHome == nil {
+		return ""
+	}
+	if home == "" {
+		return "HOME is not set or cannot be read, so the agent's plist cannot be located"
+	}
+	if ag.HomeMoved != "" {
+		return ag.HomeMoved
+	}
+	if ag.ConfigMoved == "" {
+		return ""
+	}
+	cfg := modelmode.ConfigHome(env.Host.Getenv("XDG_CONFIG_HOME"), home, nil)
+	switch {
+	case !ag.Present || ag.TokenFile == "":
+		return ag.ConfigMoved + ", and no readable agent plist names a token file under it"
+	case !pathUnder(ag.TokenFile, filepath.Join(cfg, "wt-model")):
+		return ag.ConfigMoved + ", and the agent's token file " + ag.TokenFile + " is not under " + filepath.Join(cfg, "wt-model")
+	}
+	return ""
+}
+
+// pathUnder reports whether path is dir or inside it, by cleaned path.
+func pathUnder(path, dir string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // homeMoved is AgentState.HomeMoved: "" unless the RealHome seam answers and
 // HOME (home) is not this user's own home. HOME is the variable that moves
 // every LaunchAgent plist path.
 func homeMoved(env Env, home string) string {
-	if env.RealHome == nil {
+	if env.RealHome == nil || home == "" {
 		return ""
 	}
 	real, err := env.RealHome()
@@ -533,46 +613,6 @@ func homeMoved(env Env, home string) string {
 		return "HOME is " + home + ", not this user's home " + real
 	}
 	return ""
-}
-
-// homeRedirect is AgentState.Redirect, judged once the agent's plist is read:
-// "" unless the label is AgentLabel and either HOME is moved (ag.HomeMoved),
-// or XDG_CONFIG_HOME is set away from <real home>/.config while the plist (at
-// the real HOME's LaunchAgents) is not tied to it. XDG moves only the config
-// home and the token file, not the plist, so with the real HOME and the
-// default label a plan still bootstraps the real agent, now with a plist
-// naming a scratch token file; that is the case worth a warning. A plist whose
-// token file already sits under XDG_CONFIG_HOME is the agent of a user who
-// keeps their config there, and warning on it would repeat on every run.
-func homeRedirect(env Env, ag AgentState) string {
-	if env.ServeLabel() != AgentLabel || env.RealHome == nil {
-		return ""
-	}
-	if ag.HomeMoved != "" {
-		return ag.HomeMoved
-	}
-	real, err := env.RealHome()
-	if err != nil || real == "" {
-		return ""
-	}
-	xdg := env.Host.Getenv("XDG_CONFIG_HOME")
-	if xdg == "" || filepath.Clean(xdg) == filepath.Join(filepath.Clean(real), ".config") {
-		return ""
-	}
-	clause := "XDG_CONFIG_HOME is " + xdg + ", not " + filepath.Join(filepath.Clean(real), ".config")
-	switch {
-	case !ag.Present || ag.TokenFile == "":
-		return clause + ", and no agent plist names a token file there yet"
-	case !pathUnder(ag.TokenFile, xdg):
-		return clause + ", and the agent's token file " + ag.TokenFile + " is not under it"
-	}
-	return ""
-}
-
-// pathUnder reports whether path is dir or inside it, by cleaned path.
-func pathUnder(path, dir string) bool {
-	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // labelRedirectNote is the warning a plan that acts on the agent carries when
@@ -587,15 +627,23 @@ func labelRedirectNote(ag AgentState) string {
 }
 
 // liteLLMRedirectNote is the note a plan step that touches the LiteLLM job
-// carries when HOME is moved: WT_MODEL_LABEL never redirects that job, so its
-// bootout, bootstrap and kickstart address the machine's own proxy whatever
-// the wt-model label; "" otherwise.
+// carries when HOME or XDG_CONFIG_HOME is moved: WT_MODEL_LABEL never
+// redirects that job, and its plist path follows HOME alone, so its bootout,
+// bootstrap and kickstart address the machine's own proxy whatever the
+// wt-model label and whichever variable moved. With HOME moved the plist is
+// the scratch one; with XDG_CONFIG_HOME alone the plist is the real one, and
+// the new key goes to the scratch config home's wt-model pair. "" otherwise.
 func liteLLMRedirectNote(ag AgentState) string {
-	if ag.HomeMoved == "" {
-		return ""
+	switch {
+	case ag.HomeMoved != "":
+		return ag.HomeMoved + ", and " + LabelEnv + " does not move the LiteLLM job " + litellm.ProxyLabel +
+			": the launchctl steps for LiteLLM here act on this machine's own LiteLLM proxy, not a scratch one, and load a plist from the scratch HOME"
+	case ag.ConfigMoved != "":
+		return ag.ConfigMoved + ", and " + LabelEnv + " does not move the LiteLLM job " + litellm.ProxyLabel +
+			": the LiteLLM plist and job here are this machine's own (they do not follow XDG_CONFIG_HOME), so the steps act on the real LiteLLM proxy, not a scratch one, " +
+			"while the new master key lands in the scratch config home's wt-model pair and the real wt-model pair keeps the old key and starts failing"
 	}
-	return ag.HomeMoved + ", and " + LabelEnv + " does not move the LiteLLM job " + litellm.ProxyLabel +
-		": the launchctl steps for LiteLLM here act on this machine's own LiteLLM proxy, not a scratch one, and load a plist from the scratch HOME"
+	return ""
 }
 
 // labelOverrideNote says, when the agent's label is not AgentLabel, which

@@ -431,6 +431,7 @@ func TestControlStartStopRestart(t *testing.T) {
 	}
 	for _, c := range cases {
 		f := newFakeEnv(t)
+		f.putFile(plAgentPath, string(RenderAgentPlist(plSpec())), 0o644)
 		f.jobs[AgentLabel] = c.job
 		if err := Control(ctx, f.Env(), c.action); err != nil {
 			t.Errorf("%s: %v", c.name, err)

@@ -704,6 +704,8 @@ func (m *model) setupRotateBlocked() string {
 		return why
 	}
 	switch {
+	case st.state.Agent.LabelRefused:
+		return editorkit.Scrub(st.state.Platform.Reason)
 	case st.want.Mode != modelmode.ModeLocal:
 		return "T rotates the local model server's token: choose local first"
 	case !st.state.Platform.OK:
@@ -1009,6 +1011,10 @@ func (m *model) setupControlBlocked() string {
 		return why
 	}
 	switch {
+	case st.state.Agent.LabelRefused:
+		// A refused WT_MODEL_LABEL (#796): its own text says why and what to
+		// do, whatever mode is chosen; "cannot run here" would hide it.
+		return editorkit.Scrub(st.state.Platform.Reason)
 	case st.want.Mode != modelmode.ModeLocal:
 		return "s, x and R start, stop and restart the local model server's LaunchAgent: choose local first"
 	case !st.state.Platform.OK:
