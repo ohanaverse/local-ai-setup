@@ -25,7 +25,7 @@ LiteLLM's `config.yaml` defaults to `~/.config/litellm/config.yaml` (`WT_LITELLM
 
 ```bash
 wt-model model init                                 # create registry.toml if it is missing, add the default provider rows (never changes a row that exists)
-wt-model model                                      # the Models tab (on the host): n add, enter edit, d remove (Step 1); Tab to the Aliases tab (alias set|rm)
+wt-model model                                      # the Models tab (on the host): n add, enter edit, d remove (Step 1); Tab to the Aliases tab (add, edit and remove aliases; t reviews and edits targets, s syncs)
 wt-model model add openrouter <model> --family <f>  # the same without a terminal; also `wt-model model edit <id> …`, `wt-model model rm <id>`
 wt-model model list                                 # every registry model, and every local model found that has no entry
 wt-model litellm sync --dry-run                     # read-only: what wt would route/unroute for the registry as edited

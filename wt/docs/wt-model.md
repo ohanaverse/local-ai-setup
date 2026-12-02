@@ -1374,7 +1374,7 @@ text).
 | `↑`/`↓`, `j`/`k` | move |
 | `n` | add an alias (the form) |
 | `enter` | edit the selected alias's targets; a redirect says it is one and opens nothing |
-| `t` | review the selected alias's targets, one row each (the targets screen below); a redirect or a malformed alias is refused with a status line |
+| `t` | review the selected alias's targets, one row each (the targets screen below); a redirect, a malformed alias and an alias with no targets are refused with a status line |
 | `s` | sync the selected alias from another alias (the sync screens below); refused for the same aliases as `t`, and when no other alias can be a source |
 | `d` | remove the selected alias after `Remove alias/x from the registry? Its LiteLLM routes go with it. [y/N]` |
 | `r` | read everything again |
@@ -1428,16 +1428,22 @@ and the Models tab draw it, `262k` or `1M`, `*` when it is the default, `-` when
 unknown; a `!` after it when it is below the alias's window). A target the
 registry has no model for shows `-` in TIER, CONF, PRICED and WINDOW and `-/-`
 in IN/OUT. The detail under the
-table carries the selected target's whole id, tier label and confidence, its
+table starts with the alias itself: its id and its window as the exact number
+of tokens with where it comes from (`alias/x · window 262144 (set)`; the
+source is `set`, `derived` or `default`, and the line says `window unknown`
+when it has none). Then it carries the selected target's whole id,
+tier label and confidence, its
 window as the exact number of tokens and whether it is below the alias's, its prices (input, cache when
 stated, output, and whether a time-priced row applies), its pricing stamp with
 the date, and one `scores:` line when scores or the identity catalog are
-unavailable. A narrow terminal gives up PRICED first, then CONF, then IN/OUT,
+unavailable; for a target the registry has no model for, the line `names no
+registry model` stands in for the window, price and stamp. A narrow terminal gives up PRICED first, then CONF, then IN/OUT,
 then WINDOW; ORD, MODEL and TIER are kept, and MODEL is cut in the middle only
 when those three do not fit, as on the Models tab: the cell keeps the start of
 the id and its end, where two variants of one model differ (`-4bit`, `-6bit`),
 and the detail shows the id whole. A short terminal
-gives up the blank lines, then the detail's parts, then the key hints.
+gives up the blank lines, then the detail's parts (the alias line first, the
+selected target's id last), then the key hints.
 
 | Key | Does |
 |---|---|
