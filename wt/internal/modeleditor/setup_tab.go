@@ -763,7 +763,9 @@ func (m *model) applySetupRotatePlanned(msg setupRotatePlannedMsg) {
 }
 
 // setupRotateText is the text T's confirm shows: each advice line, a blank
-// line, then the plan's own Format. The question is the view's.
+// line, then the plan's own Format without the advice (Format also lists it,
+// unprefixed, for the CLI's stdout; shown here once, as a warning or a note).
+// The question is the view's.
 func setupRotateText(p modelsetup.ServicePlan) string {
 	var lines []string
 	for _, a := range p.Advice {
@@ -773,7 +775,9 @@ func setupRotateText(p modelsetup.ServicePlan) string {
 		}
 		lines = append(lines, prefix+a.Text)
 	}
-	lines = append(lines, "", p.Format())
+	steps := p
+	steps.Advice = nil
+	lines = append(lines, "", steps.Format())
 	return editorkit.Scrub(strings.Join(lines, "\n"))
 }
 

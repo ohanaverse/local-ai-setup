@@ -2110,6 +2110,45 @@ func TestSetupTabRotateKeyShowsPlanThenApplies(t *testing.T) {
 	}
 }
 
+// TestSetupTabRotateConfirmShowsEachAdviceOnce pins that T's confirm shows
+// every advice line of the plan exactly once, with its warning or note
+// prefix, and still shows the plan's own notes (#801). It matters because the
+// plan's Format also lists the advice under "left alone and notes:" (for the
+// CLI's stdout), and a confirm that printed both said each warning twice.
+func TestSetupTabRotateConfirmShowsEachAdviceOnce(t *testing.T) {
+	plan := rotatePlanFixture()
+	plan.Advice = []modelsetup.Advice{
+		{Warning: true, Text: "run this from a plain terminal; the server is unloaded for a moment"},
+		{Text: "the current token is shorter than a generated one"},
+	}
+	plan.Notes = []string{"the plist is not managed by wt, so it is not re-read; only the running job is restarted"}
+	sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: plan}
+	m := keys(t, setupEditor(t, sm, 140, 40), "T")
+	if m.setup.phase != setupConfirm {
+		t.Fatalf("T did not reach its confirm: phase %v", m.setup.phase)
+	}
+	text := m.setup.rotateText
+	for _, a := range plan.Advice {
+		if n := strings.Count(text, a.Text); n != 1 {
+			t.Errorf("advice %q appears %d times in the confirm text, want once:\n%s", a.Text, n, text)
+		}
+	}
+	for _, want := range []string{
+		"warning: run this from a plain terminal",
+		"note: the current token is shorter",
+		"  - " + plan.Notes[0],
+		strings.SplitN(plan.Format(), "\n", 2)[0],
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the confirm text lacks %q:\n%s", want, text)
+		}
+	}
+	v := flat(plain(m))
+	if n := strings.Count(v, flat("run this from a plain terminal")); n != 1 {
+		t.Errorf("the rendered confirm shows the warning %d times, want once:\n%s", n, plain(m))
+	}
+}
+
 // TestSetupTabRotateDeclineAndEscApplyNothing pins P1 for T: n, esc and any
 // other key than y leave the file alone, say so, and never reach RotateApply.
 func TestSetupTabRotateDeclineAndEscApplyNothing(t *testing.T) {
