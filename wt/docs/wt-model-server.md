@@ -926,8 +926,11 @@ step of the plan runs. A reload reads it before its bootout too, so a plist
 changed before the reload began leaves the running server alone (`nothing was
 changed`); one changed between the bootout and the bootstrap leaves the server
 unloaded, and the recovery says to start it by hand only once the plist
-carries the scratch `Label` again. The default label's bootstraps do not
-re-read the plist.
+carries the scratch `Label` again. A setup plan refused after it set the
+LiteLLM pair (a key rotation or a create whose agent bootstrap comes later)
+words its recovery the same way: the by-hand `launchctl bootstrap` of the
+agent's plist is given only once that plist carries the scratch `Label`
+again. The default label's bootstraps do not re-read the plist.
 
 A scratch label still lives in this user's `gui/<uid>` domain and, unless told
 otherwise, listens on the default port: give its setup a listen address of

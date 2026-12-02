@@ -116,13 +116,13 @@ func applySteps(ctx context.Context, env Env, p Plan, progress func(string)) Res
 	for i, s := range p.Steps {
 		if err := ctx.Err(); err != nil {
 			r = failed(r, s, err)
-			r.Recovery = run.recovery(env, p, &s)
+			r.Recovery = run.recovery(env, p, &s, err)
 			return r
 		}
 		progress(fmt.Sprintf("step %d/%d: %s", i+1, len(p.Steps), stepLabel(s)))
 		if err := applyStep(ctx, env, p, s, &r, &run); err != nil {
 			r = failed(r, s, err)
-			r.Recovery = run.recovery(env, p, &s)
+			r.Recovery = run.recovery(env, p, &s, err)
 			return r
 		}
 		r.Done = append(r.Done, s)
@@ -762,10 +762,23 @@ func agentLabelChanged(env Env, path string) string {
 	return labelMismatch(pl, label, path)
 }
 
+// errLabelChanged is wrapped by every labelChangedError, so a caller can tell
+// the refusal from a launchctl failure: a recovery after it must not hand the
+// user a bare bootstrap of the plist just refused (that would load the job the
+// plist's own Label names).
+var errLabelChanged = errors.New("the agent plist's own Label changed since the plan")
+
+// labelChangedErr is a labelChangedError: its text, and errLabelChanged
+// underneath for errors.Is.
+type labelChangedErr struct{ text string }
+
+func (e *labelChangedErr) Error() string { return e.text }
+func (e *labelChangedErr) Unwrap() error { return errLabelChanged }
+
 // labelChangedError is the refusal of a bootstrap step agentLabelChanged
 // stopped; tail says what was left as it was.
 func labelChangedError(why, tail string) error {
-	return fmt.Errorf("%s (it changed since the plan), so wt does not load it; %s: check again", why, tail)
+	return &labelChangedErr{text: fmt.Sprintf("%s (it changed since the plan), so wt does not load it; %s: check again", why, tail)}
 }
 
 // PlistReadError words an error from reading the LiteLLM plist without its
@@ -928,8 +941,10 @@ func keyAccepted(ctx context.Context, env Env, s Step, run *applyRun) error {
 
 // recovery says, after a failed step, where the LiteLLM change stands and
 // what to run by hand; "" when the LiteLLM plist was never touched or the
-// failure left nothing out of step. It never holds a key.
-func (run *applyRun) recovery(env Env, p Plan, failed *Step) string {
+// failure left nothing out of step. cause is the step's error: after the
+// #822 label refusal the agent's bootstrap is given only on the condition
+// that its plist carries the label again. It never holds a key.
+func (run *applyRun) recovery(env Env, p Plan, failed *Step, cause error) string {
 	domain := "gui/" + strconv.Itoa(env.Host.UID())
 	url := run.pairURL
 	if url == "" {
@@ -971,6 +986,13 @@ func (run *applyRun) recovery(env Env, p Plan, failed *Step) string {
 		// A kickstart would restart the OLD definition (or nothing is loaded):
 		// the new agent plist has to be bootstrapped.
 		agentPlist := failed.Path // the plan's bootout/bootstrap steps always carry it
+		if failed.Kind == StepBootstrap && errors.Is(cause, errLabelChanged) {
+			// The plist was refused for its own Label (#822): a bare bootstrap
+			// of it would load the job that Label names.
+			return "the plist " + run.plist + ", wt-model's pair and LiteLLM all use the new master key, but wt-model's agent was not reloaded: wt refused to load " +
+				agentPlist + " because its own Label is not " + env.ServeLabel() + "; once " + agentPlist + " carries the Label " + env.ServeLabel() +
+				" again, run `launchctl bootout " + domain + "/" + env.ServeLabel() + "` (skip it if the job is already gone), then `launchctl bootstrap " + domain + " " + agentPlist + "`"
+		}
 		return "the plist " + run.plist + ", wt-model's pair and LiteLLM all use the new master key, but wt-model's agent was not reloaded (the old definition may still be loaded): run " +
 			"`launchctl bootout " + domain + "/" + env.ServeLabel() + "` (skip it if the job is already gone), then `launchctl bootstrap " + domain + " " + agentPlist + "`"
 	case run.pairSet && !run.wtRestarted:

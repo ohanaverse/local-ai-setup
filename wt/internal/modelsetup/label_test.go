@@ -405,7 +405,10 @@ func bootstrapped(f *fakeEnv) bool { return f.called("Launchd.Bootstrap") }
 // apply-time check can catch it. A reload checks before its bootout too, so a
 // plist swapped before the reload began leaves the running server alone;
 // swapped between the bootout and the bootstrap, the server is left unloaded
-// and the recovery says to check the plist before starting it by hand. Under
+// and the recovery says to check the plist before starting it by hand. A
+// setup plan refused after its pair step was set (a key rotation with a plist
+// change) likewise gives the by-hand bootstrap only once the plist carries the
+// scratch Label again, never a bare bootstrap of the refused file. Under
 // the default label the plist is not re-read: the bootstrap goes ahead as it
 // always did. It matters because launchd names the job from the plist's own
 // Label, so a scratch run would otherwise load the real local.wt-model.serve.
@@ -448,6 +451,48 @@ func TestABootstrapRechecksThePlistsOwnLabel(t *testing.T) {
 		if s.Kind == StepWait || s.Kind == StepConfig {
 			t.Errorf("setup: a later step ran: %+v", s)
 		}
+	}
+
+	// Setup, pair already set: a key rotation with a plist change sets the
+	// pair before the agent's bootstrap, so the refusal leaves the pair ahead
+	// of the server and Recovery speaks. It must not hand the user a bare
+	// bootstrap of the plist just refused (that loads the real job): the
+	// bootstrap is given only once the plist carries the scratch Label again.
+	f = rotEnv(t)
+	f.label = lbScratch
+	p = mustPlan(t, rotateState(), Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}, AdminWant: AdminWant{LiteLLM: LiteLLMRotateKey}})
+	spec := plSpec()
+	spec.Label = lbScratch
+	p.Agent = &spec
+	var steps []Step
+	for _, s := range p.Steps {
+		if s.Kind == StepKickstart {
+			steps = append(steps,
+				Step{Kind: StepPlist, Path: lbScratchPlist},
+				Step{Kind: StepBootout, Path: lbScratchPlist},
+				Step{Kind: StepBootstrap, Path: lbScratchPlist})
+			continue
+		}
+		steps = append(steps, s)
+	}
+	p.Steps = steps
+	r = Apply(ctx, scratchEnv(f), p, swapOnStep(f, "load the LaunchAgent"))
+	if r.Failed == nil || r.Failed.Kind != StepBootstrap || !f.called("Config.SetPair") {
+		t.Fatalf("setup (pair set): failed %+v err %v, want the bootstrap refused after the pair was set", r.Failed, r.Err)
+	}
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "not "+lbScratch) {
+		t.Errorf("setup (pair set): err %v, want the label refusal", r.Err)
+	}
+	if f.called("Launchd.Bootstrap " + lbScratchPlist) {
+		t.Errorf("setup (pair set): bootstrapped anyway: %q", launchdCalls(f))
+	}
+	bare := "`launchctl bootstrap gui/501 " + lbScratchPlist + "`"
+	gate := "once " + lbScratchPlist + " carries the Label " + lbScratch + " again"
+	if i := strings.Index(r.Recovery, bare); i >= 0 && !strings.Contains(r.Recovery[:i], gate) {
+		t.Errorf("setup (pair set): Recovery %q gives a bare bootstrap of the refused plist", r.Recovery)
+	}
+	if !strings.Contains(r.Recovery, gate) || !strings.Contains(r.Recovery, bare) {
+		t.Errorf("setup (pair set): Recovery %q, want the bootstrap only %s", r.Recovery, gate)
 	}
 
 	// scratchService is a loaded (or not) scratch agent with its own plist.
