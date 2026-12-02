@@ -1365,9 +1365,10 @@ The table: ALIAS, CTX
 when LiteLLM's database has a row for it, `no`, `?` when the database was not
 read; a footer line says why) and SESSIONS (client sessions of the running
 model server using it; `-` with no server, `?` when a running server's
-sessions could not be read). A narrow terminal gives up SESSIONS, then ROUTED,
-never ALIAS, CTX or TARGETS; a TARGETS column still too wide loses the end
-of long rows to an ellipsis. Under the table is the selected alias's detail: its
+sessions could not be read). A narrow terminal first cuts TARGETS, down to 12
+columns, losing the end of long rows to an ellipsis, and only then gives up
+SESSIONS, then ROUTED, never ALIAS, CTX or TARGETS; TARGETS takes back
+whatever room the columns kept leave. Under the table is the selected alias's detail: its
 id, a redirect (`redirects to alias/new`), its targets whole, and, for an alias
 the registry cannot use, `unusable:` with the reason (`config.AliasFault`'s
 text).

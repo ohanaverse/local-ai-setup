@@ -1442,3 +1442,62 @@ func TestAliasesTabOlderStatusesNeverDrawAnEscape(t *testing.T) {
 		t.Errorf("loadErr = %q, want %q", m.aliases.loadErr, want)
 	}
 }
+
+// TestAliasesListCutsTargetsBeforeDroppingAColumn pins the list's width rule
+// (#811) at 40/80/120/150 columns by 12/24/50 rows, with an alias whose
+// targets text is longer than the widest terminal and the routes unread:
+// TARGETS is cut toward its floor before ROUTED or SESSIONS is dropped, so
+// both show from 80 columns, ROUTED with its "?" and the footer line saying
+// why when the terminal has the height for it. TARGETS used to take every
+// spare column, and neither column, nor so the "?", ever showed (since #743).
+func TestAliasesListCutsTargetsBeforeDroppingAColumn(t *testing.T) {
+	tm := newTabMachine(t, fitReviewRegistry)
+	sizes := append(append([][2]int{}, tabSizes...), [2]int{150, 24}, [2]int{150, 50})
+	for _, sz := range sizes {
+		w, h := sz[0], sz[1]
+		am := reviewMachine()
+		am.routed, am.routeWarn = nil, "routes not read (down)"
+		m := aliasEditor(t, tm, am, w, h)
+		assertFits(t, "list", m.View(), w, h)
+		view := ansi.Strip(m.View())
+		header := ""
+		for _, l := range strings.Split(view, "\n") {
+			if strings.HasPrefix(l, "ALIAS") {
+				header = l
+			}
+		}
+		for _, col := range []string{"ALIAS", "CTX", "TARGETS"} {
+			if !strings.Contains(header, col) {
+				t.Errorf("%dx%d: %s is never dropped: %q", w, h, col, header)
+			}
+		}
+		keep := w >= 80
+		for _, col := range []string{"ROUTED", "SESSIONS"} {
+			if strings.Contains(header, col) != keep {
+				t.Errorf("%dx%d: %s shown = %v, want %v: %q\n%s", w, h, col, !keep, keep, header, view)
+			}
+		}
+		if keep {
+			if got := strings.Fields(firstLineWith(view, "alias/main")); len(got) < 2 || got[len(got)-2] != "?" {
+				t.Errorf("%dx%d: alias/main's ROUTED cell should be ?: %v", w, h, got)
+			}
+			if h >= 24 && !strings.Contains(view, "routes not read (down)") {
+				t.Errorf("%dx%d: the footer should say why ROUTED is ?:\n%s", w, h, view)
+			}
+		}
+		// TARGETS takes the room the kept columns leave.
+		if tw := m.aliases.cols.Widths[acTargets]; tw <= aliasesMinTargets {
+			t.Errorf("%dx%d: TARGETS is %d wide, want it widened past the floor", w, h, tw)
+		}
+	}
+}
+
+// firstLineWith is the first line of view that contains s, "" when none.
+func firstLineWith(view, s string) string {
+	for _, l := range strings.Split(view, "\n") {
+		if strings.Contains(l, s) {
+			return l
+		}
+	}
+	return ""
+}

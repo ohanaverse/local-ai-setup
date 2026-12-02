@@ -482,16 +482,18 @@ func setTargetsColumn(cols *tuilayout.Columns, w int) {
 
 // fitAliases sizes the table to the room its frame leaves; Update calls it
 // after every message, and it measures the list, so it runs only while the
-// table is what is showing. The columns that fit are chosen with TARGETS at
-// its full width; when the three that are never dropped are still wider than
-// the list, TARGETS is cut to what is left (the detail block shows the whole
-// text).
+// table is what is showing. TARGETS is cut to its floor (aliasesMinTargets)
+// before any column is dropped (#811), the columns that fit are chosen at
+// that width, and TARGETS then takes back the room they leave, up to its full
+// width (the detail block shows the whole text). Choosing the columns with
+// TARGETS at its full width let one long targets text drop ROUTED and
+// SESSIONS at any width.
 func (m *model) fitAliases() {
 	al := &m.aliases
 	if m.tab != TabAliases || al.phase != aliasesList || m.width <= 0 || m.height <= 0 || !al.loaded {
 		return
 	}
-	setTargetsColumn(al.cols, al.tgtWidth)
+	setTargetsColumn(al.cols, min(al.tgtWidth, aliasesMinTargets))
 	tuilayout.FitTo(&al.list, m.width, m.height, m.aliasesFrames()...)
 	if len(al.list.Items()) == 0 {
 		// FitTo fits the columns through the rows; with none the header
@@ -499,8 +501,8 @@ func (m *model) fitAliases() {
 		al.cols.Fit(al.list.Width())
 	}
 	need := max(al.cols.Width(), utf8.RuneCountInString(al.cols.Header())+tuilayout.TitleRoom)
-	if over := need - al.list.Width(); over > 0 {
-		setTargetsColumn(al.cols, max(al.tgtWidth-over, aliasesMinTargets))
+	if spare := al.list.Width() - need; spare > 0 {
+		setTargetsColumn(al.cols, min(al.tgtWidth, al.cols.Widths[acTargets]+spare))
 	}
 	al.list.Title = al.cols.Header()
 }
