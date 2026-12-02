@@ -1,0 +1,324 @@
+#!/bin/bash
+# test-install-sh — install.sh end to end against a fixture tarball.
+#
+# The script is always run the way users run it, as `cat install.sh | env -i … /bin/bash` (stdin is
+# the script; /bin/bash is macOS's 3.2 there), with LOCAL_AI_TARBALL_URL=file://<fixture tarball>.
+# The fixture tree holds the real Makefile, wt/Makefile, wt/go.mod, the *-wt shims and the skill, so
+# `go build` is only ever the stub. Scratch HOME, scratch PATH of symlinks to the tools the script and
+# the Makefile use, stub go/uname/codesign, fake agents. It never touches the real ~/.local, ~/.claude,
+# ~/.agents or ~/.codex.
+#
+# Cases: happy (Linux aarch64), amd64, darwin, platform, prereq, badref, notree, upgrade, flags, path,
+# truncated, oldgo, and go_version_ge on its own.
+#
+# Usage:
+#   test-install-sh        # exit 0 all cases pass, 1 a case failed, 2 a tool is missing
+
+# When run from `make test-all`, make's own variables would otherwise reach the inner make; a caller's
+# exported PREFIX/AGENTS would leak into the Makefile's `?=` defaults.
+unset MAKEFLAGS MFLAGS MAKELEVEL GNUMAKEFLAGS PREFIX AGENTS
+unset LOCAL_AI_REF LOCAL_AI_PREFIX LOCAL_AI_SRC LOCAL_AI_AGENTS LOCAL_AI_TARBALL_URL LOCAL_AI_GO_BASE
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+real_tar=$(command -v tar) || { echo "test-install-sh: tar not on PATH" >&2; exit 2; }
+env_bin=$(command -v env) || { echo "test-install-sh: env not on PATH" >&2; exit 2; }
+bash_bin=/bin/bash
+[ -x "$bash_bin" ] || bash_bin=$(command -v bash) || { echo "test-install-sh: bash not found" >&2; exit 2; }
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/test-install-sh.XXXXXX") || exit 1
+trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
+failed=0
+
+fail() { echo "FAIL: $*" >&2; failed=1; }
+
+go_req=$(awk '/^go[ \t]/ {print $2; exit}' "$root/wt/go.mod")
+[ -n "$go_req" ] || { echo "test-install-sh: no go line in wt/go.mod" >&2; exit 2; }
+
+[ -f "$root/install.sh" ] || { fail "install.sh does not exist"; echo "test-install-sh: FAILED" >&2; exit 1; }
+
+# A tools directory: symlinks to what install.sh, make and the Makefile recipes run besides builtins.
+# Optional arguments name tools to leave out.
+make_tools() {
+    local dir=$1; shift
+    local t skip s
+    mkdir -p "$dir"
+    for t in sh cp rm mkdir chmod mv cmp tr sed awk grep head sort cat dirname basename find ls ln env \
+        curl tar gzip gunzip mktemp wc make rmdir; do
+        skip=0
+        for s in "$@"; do [ "$s" = "$t" ] && skip=1; done
+        [ "$skip" = 1 ] && continue
+        p=$(command -v "$t") || { echo "test-install-sh: $t not found" >&2; exit 2; }
+        ln -s "$p" "$dir/$t"
+    done
+    # Stub go: `build -o X ...` writes a stub program to X; `version` prints a version line.
+    cat > "$dir/go" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$GO_LOG"
+case $1 in
+    version) echo "go version go${GO_VERSION} linux/arm64" ;;
+    build)
+        out=""
+        while [ $# -gt 0 ]; do
+            if [ "$1" = "-o" ]; then out=$2; shift; fi
+            shift
+        done
+        [ -n "$out" ] || exit 1
+        printf '#!/bin/sh\necho stub-wt\n' > "$out"
+        chmod +x "$out"
+        ;;
+    *) exit 1 ;;
+esac
+STUB
+    chmod +x "$dir/go"
+    cat > "$dir/codesign" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$CODESIGN_LOG"
+STUB
+    chmod +x "$dir/codesign"
+    cat > "$dir/uname" <<'STUB'
+#!/bin/sh
+case $1 in
+    -m) echo "${FAKE_UNAME_M:-arm64}" ;;
+    *) echo "${FAKE_UNAME_S:-Linux}" ;;
+esac
+STUB
+    chmod +x "$dir/uname"
+}
+
+tools="$scratch/tools"
+make_tools "$tools"
+tools_notarmake="$scratch/tools-no-tar-make"
+make_tools "$tools_notarmake" tar make
+
+shims="agy-wt claude-wt codex-wt copilot-wt opencode-wt pi-wt shell-wt"
+
+# make_tarball OUT MARKER -> a fixture tarball with top directory local-ai-setup-HEAD, as codeload makes.
+make_tarball() {
+    local out=$1 marker=$2 stage
+    stage=$(mktemp -d "$scratch/stage.XXXXXX") || exit 1
+    local t="$stage/local-ai-setup-HEAD"
+    mkdir -p "$t/wt/bin" "$t/.claude/skills/wt-repo-cleanup"
+    cp "$root/Makefile" "$t/Makefile"
+    cp "$root/wt/Makefile" "$t/wt/Makefile"
+    cp "$root/wt/go.mod" "$t/wt/go.mod"
+    cp "$root"/wt/bin/*-wt "$t/wt/bin/"
+    cp "$root/.claude/skills/wt-repo-cleanup/SKILL.md" "$t/.claude/skills/wt-repo-cleanup/SKILL.md"
+    echo "$marker" > "$t/$marker"
+    "$real_tar" -czf "$out" -C "$stage" local-ai-setup-HEAD
+}
+
+tarball_a="$scratch/a.tar.gz"
+tarball_b="$scratch/b.tar.gz"
+make_tarball "$tarball_a" marker-a
+make_tarball "$tarball_b" marker-b
+
+# A tarball with no source tree in it.
+stage=$(mktemp -d "$scratch/stage.XXXXXX")
+mkdir -p "$stage/something-else"
+echo hello > "$stage/something-else/README"
+"$real_tar" -czf "$scratch/notree.tar.gz" -C "$stage" something-else
+echo "404: Not Found" > "$scratch/notfound.txt"
+
+skill_src="$root/.claude/skills/wt-repo-cleanup/SKILL.md"
+skill_path() {
+    case $1 in
+        claude) echo "$2/.claude/skills/wt-repo-cleanup/SKILL.md" ;;
+        pi) echo "$2/.agents/skills/wt-repo-cleanup/SKILL.md" ;;
+        codex) echo "$2/.codex/skills/wt-repo-cleanup/SKILL.md" ;;
+    esac
+}
+
+# setup_case NAME "agents on PATH" -> <scratch>/NAME/{home,bin}
+setup_case() {
+    local name=$1 present=$2 a
+    mkdir -p "$scratch/$name/home" "$scratch/$name/bin"
+    for a in $present; do printf '#!/bin/sh\nexit 0\n' > "$scratch/$name/bin/$a"; chmod +x "$scratch/$name/bin/$a"; done
+    : > "$scratch/$name/go.log"
+    : > "$scratch/$name/codesign.log"
+}
+
+# run_sh NAME SCRIPT TOOLSDIR PATHEXTRA [VAR=VALUE ...] -- [install.sh args...]
+# Runs `cat SCRIPT | env -i … bash -s -- args`; leaves rc and out in the case dir.
+run_sh() {
+    local name=$1 script=$2 tdir=$3 pextra=$4; shift 4
+    local d="$scratch/$name" vars=() out rc
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do vars+=("$1"); shift; done
+    [ "$1" = "--" ] && shift
+    out=$(cat "$script" | "$env_bin" -i HOME="$d/home" PATH="$d/bin:$tdir${pextra:+:$pextra}" \
+        GO_LOG="$d/go.log" CODESIGN_LOG="$d/codesign.log" GO_VERSION="$go_req" \
+        ${vars[@]+"${vars[@]}"} "$bash_bin" -s -- "$@" 2>&1)
+    rc=$?
+    echo "$rc" > "$d/rc"
+    echo "$out" > "$d/out"
+}
+
+rc_of() { cat "$scratch/$1/rc"; }
+out_of() { cat "$scratch/$1/out"; }
+home_listing() { (cd "$scratch/$1/home" && find . -mindepth 1 -maxdepth 1 | sort | tr '\n' ' '); }
+
+# --- happy: Linux aarch64, claude on PATH, prefix on PATH, every default.
+setup_case happy "claude"
+run_sh happy "$root/install.sh" "$tools" "$scratch/happy/home/.local/bin" \
+    FAKE_UNAME_S=Linux FAKE_UNAME_M=aarch64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+d="$scratch/happy"
+rc=$(rc_of happy); out=$(out_of happy)
+[ "$rc" = 0 ] || fail "happy: exit $rc: $out"
+p="$d/home/.local/bin"
+for f in wt wt-session $shims; do
+    [ -x "$p/$f" ] || fail "happy: $f missing or not executable in $p"
+done
+[ ! -e "$p/wt-model" ] || fail "happy: wt-model was installed"
+cmp -s "$skill_src" "$(skill_path claude "$d/home")" || fail "happy: claude skill missing"
+[ -e "$(skill_path codex "$d/home")" ] && fail "happy: codex is not on PATH but got the skill"
+[ -f "$d/home/.local/share/local-ai-setup/Makefile" ] || fail "happy: source tree missing at the default LOCAL_AI_SRC"
+[ -f "$d/home/.local/share/local-ai-setup/marker-a" ] || fail "happy: source tree is not the fixture"
+[ "$(home_listing happy)" = "./.claude ./.local " ] || fail "happy: HOME holds '$(home_listing happy)'"
+[ "$(ls -A "$d/home/.local/share")" = "local-ai-setup" ] || fail "happy: .local/share holds '$(ls -A "$d/home/.local/share")'"
+case $out in (*"$p"*) ;; (*) fail "happy: output does not name the prefix $p: $out" ;; esac
+case $out in (*"wt config"*) ;; (*) fail "happy: output does not mention wt config: $out" ;; esac
+case $out in (*"linux/arm64"*) ;; (*) fail "happy: output does not name linux/arm64 (aarch64 maps to arm64): $out" ;; esac
+case $out in (*"not on your PATH"*) fail "happy: warned about PATH though the prefix is on it: $out" ;; esac
+[ ! -s "$d/codesign.log" ] || fail "happy: codesign ran on Linux: $(cat "$d/codesign.log")"
+if grep -q 'wt-model' "$d/go.log"; then fail "happy: go was asked to build wt-model"; fi
+# GOTOOLCHAIN=local reaches the build: not visible from the stub, so check the script text.
+grep -q 'GOTOOLCHAIN=local' "$root/install.sh" || fail "happy: install.sh never sets GOTOOLCHAIN=local"
+
+# --- amd64: x86_64 maps to amd64.
+setup_case amd64 "claude"
+run_sh amd64 "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+[ "$(rc_of amd64)" = 0 ] || fail "amd64: exit $(rc_of amd64): $(out_of amd64)"
+case $(out_of amd64) in (*"linux/amd64"*) ;; (*) fail "amd64: output does not name linux/amd64: $(out_of amd64)" ;; esac
+
+# --- darwin: codesign runs.
+setup_case darwin "claude"
+run_sh darwin "$root/install.sh" "$tools" "" FAKE_UNAME_S=Darwin FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+[ "$(rc_of darwin)" = 0 ] || fail "darwin: exit $(rc_of darwin): $(out_of darwin)"
+[ -s "$scratch/darwin/codesign.log" ] || fail "darwin: codesign never ran"
+case $(out_of darwin) in (*"darwin/arm64"*) ;; (*) fail "darwin: output does not name darwin/arm64" ;; esac
+
+# --- platform: an unsupported OS exits 1 naming it, and touches nothing.
+setup_case platform "claude"
+run_sh platform "$root/install.sh" "$tools" "" FAKE_UNAME_S=FreeBSD FAKE_UNAME_M=amd64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+[ "$(rc_of platform)" = 1 ] || fail "platform: exit $(rc_of platform), want 1"
+case $(out_of platform) in (*FreeBSD*) ;; (*) fail "platform: message does not name FreeBSD: $(out_of platform)" ;; esac
+[ -z "$(ls -A "$scratch/platform/home")" ] || fail "platform: HOME is not empty: $(home_listing platform)"
+setup_case platformarch "claude"
+run_sh platformarch "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=riscv64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+[ "$(rc_of platformarch)" = 1 ] || fail "platformarch: exit $(rc_of platformarch), want 1"
+case $(out_of platformarch) in (*riscv64*) ;; (*) fail "platformarch: message does not name riscv64: $(out_of platformarch)" ;; esac
+[ -z "$(ls -A "$scratch/platformarch/home")" ] || fail "platformarch: HOME is not empty"
+
+# --- prereq: tar and make missing -> one message naming both.
+setup_case prereq "claude"
+run_sh prereq "$root/install.sh" "$tools_notarmake" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+[ "$(rc_of prereq)" = 1 ] || fail "prereq: exit $(rc_of prereq), want 1"
+n=$(grep -c . "$scratch/prereq/out")
+[ "$n" = 1 ] || fail "prereq: want one message line, got $n: $(out_of prereq)"
+case $(out_of prereq) in (*tar*make*|*make*tar*) ;; (*) fail "prereq: message does not name tar and make: $(out_of prereq)" ;; esac
+case $(out_of prereq) in (*curl*) fail "prereq: names curl, which is present: $(out_of prereq)" ;; esac
+[ -z "$(ls -A "$scratch/prereq/home")" ] || fail "prereq: HOME is not empty"
+
+# --- badref (Review Focus 3): a failed download or a non-tarball leaves the previous install intact.
+setup_case badref "claude"
+run_sh badref "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+d="$scratch/badref"
+[ "$(rc_of badref)" = 0 ] || fail "badref: first run exit $(rc_of badref): $(out_of badref)"
+cp "$d/home/.local/share/local-ai-setup/Makefile" "$d/Makefile.before"
+printf 'installed-before\n' >> "$d/home/.local/bin/wt"
+cp "$d/home/.local/bin/wt" "$d/wt.before"
+for bad in "file://$scratch/missing.tar.gz" "file://$scratch/notfound.txt" "file://$scratch/notree.tar.gz"; do
+    run_sh badref "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="$bad"
+    [ "$(rc_of badref)" = 1 ] || fail "badref $bad: exit $(rc_of badref), want 1: $(out_of badref)"
+    [ -n "$(out_of badref)" ] || fail "badref $bad: no message"
+    cmp -s "$d/Makefile.before" "$d/home/.local/share/local-ai-setup/Makefile" || fail "badref $bad: previous source tree changed or gone"
+    [ -f "$d/home/.local/share/local-ai-setup/marker-a" ] || fail "badref $bad: previous source tree lost its marker"
+    cmp -s "$d/wt.before" "$d/home/.local/bin/wt" || fail "badref $bad: installed wt changed or gone"
+    [ "$(ls -A "$d/home/.local/share")" = "local-ai-setup" ] || fail "badref $bad: leftovers in .local/share: $(ls -A "$d/home/.local/share")"
+done
+
+# --- upgrade: a rerun with a new tarball replaces the tree in place and the binaries.
+run_sh badref "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_b"
+[ "$(rc_of badref)" = 0 ] || fail "upgrade: exit $(rc_of badref): $(out_of badref)"
+[ -f "$d/home/.local/share/local-ai-setup/marker-b" ] || fail "upgrade: new tree missing"
+[ ! -e "$d/home/.local/share/local-ai-setup/marker-a" ] || fail "upgrade: old tree files remain"
+[ "$(cat "$d/home/.local/bin/wt")" = "$(printf '#!/bin/sh\necho stub-wt')" ] || fail "upgrade: wt is not the freshly built stub"
+
+# --- flags: flags override env; the agents flag limits the skill install.
+setup_case flags "claude codex"
+f="$scratch/flags"
+run_sh flags "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 \
+    LOCAL_AI_TARBALL_URL="file://$tarball_a" LOCAL_AI_PREFIX="$f/wrong-prefix" LOCAL_AI_SRC="$f/wrong-src" \
+    -- --prefix "$f/prefix" --src "$f/src" --agents claude
+[ "$(rc_of flags)" = 0 ] || fail "flags: exit $(rc_of flags): $(out_of flags)"
+[ -x "$f/prefix/wt" ] || fail "flags: wt not in --prefix"
+[ -f "$f/src/Makefile" ] || fail "flags: tree not in --src"
+[ ! -e "$f/wrong-prefix" ] && [ ! -e "$f/wrong-src" ] || fail "flags: the env values were used over the flags"
+cmp -s "$skill_src" "$(skill_path claude "$f/home")" || fail "flags: claude skill missing"
+[ ! -e "$(skill_path codex "$f/home")" ] || fail "flags: codex got the skill though --agents claude"
+# Env alone (no flags) works the same.
+setup_case envonly "claude"
+f="$scratch/envonly"
+run_sh envonly "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 \
+    LOCAL_AI_TARBALL_URL="file://$tarball_a" LOCAL_AI_PREFIX="$f/prefix" LOCAL_AI_SRC="$f/src" LOCAL_AI_AGENTS="claude"
+[ "$(rc_of envonly)" = 0 ] || fail "envonly: exit $(rc_of envonly): $(out_of envonly)"
+[ -x "$f/prefix/wt" ] && [ -f "$f/src/Makefile" ] || fail "envonly: env values not used"
+# A bad flag exits 1 and --help exits 0.
+run_sh envonly "$root/install.sh" "$tools" "" -- --bogus
+[ "$(rc_of envonly)" = 1 ] || fail "badflag: exit $(rc_of envonly), want 1"
+run_sh envonly "$root/install.sh" "$tools" "" -- --help
+[ "$(rc_of envonly)" = 0 ] || fail "help: exit $(rc_of envonly), want 0"
+case $(out_of envonly) in (*LOCAL_AI_REF*) ;; (*) fail "help: output does not describe LOCAL_AI_REF" ;; esac
+
+# --- path (Review Focus 5): prefix not on PATH -> warning, exit 0, no shell profile written.
+setup_case path "claude"
+run_sh path "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+d="$scratch/path"
+[ "$(rc_of path)" = 0 ] || fail "path: exit $(rc_of path): $(out_of path)"
+case $(out_of path) in (*"not on your PATH"*) ;; (*) fail "path: no PATH warning: $(out_of path)" ;; esac
+for prof in .bashrc .zshrc .profile .bash_profile .zprofile .zshenv .bash_login; do
+    [ ! -e "$d/home/$prof" ] || fail "path: $prof was created"
+done
+[ "$(home_listing path)" = "./.claude ./.local " ] || fail "path: HOME holds '$(home_listing path)'"
+
+# --- truncated (Review Focus 4): a cut copy of the script, piped to bash, runs nothing.
+for pct in 50 90; do
+    setup_case "trunc$pct" "claude"
+    size=$(wc -c < "$root/install.sh" | tr -d ' ')
+    head -c $((size * pct / 100)) "$root/install.sh" > "$scratch/install-$pct.sh"
+    run_sh "trunc$pct" "$scratch/install-$pct.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+    [ -z "$(ls -A "$scratch/trunc$pct/home")" ] || fail "truncated $pct%: something ran, HOME holds '$(home_listing "trunc$pct")'"
+    [ ! -s "$scratch/trunc$pct/go.log" ] || fail "truncated $pct%: go ran"
+done
+# The last line is the call that starts everything, and nothing else is outside a function.
+[ "$(tail -n 1 "$root/install.sh")" = 'main "$@"' ] || fail "install.sh: the last line is not main \"\$@\""
+
+# --- oldgo: Task 3 replaces this with a toolchain download. Too old a go -> exit 1 naming both versions.
+setup_case oldgo "claude"
+run_sh oldgo "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a" GO_VERSION=1.20.1
+[ "$(rc_of oldgo)" = 1 ] || fail "oldgo: exit $(rc_of oldgo), want 1: $(out_of oldgo)"
+case $(out_of oldgo) in (*"$go_req"*) ;; (*) fail "oldgo: message does not name the required version $go_req: $(out_of oldgo)" ;; esac
+case $(out_of oldgo) in (*1.20.1*) ;; (*) fail "oldgo: message does not name the installed version" ;; esac
+[ ! -e "$scratch/oldgo/home/.local/bin/wt" ] || fail "oldgo: wt was installed"
+
+# --- go_version_ge: numeric dotted compare, source the functions (everything but the last line).
+sed '$d' "$root/install.sh" > "$scratch/functions.sh"
+# shellcheck disable=SC2016 # $1..$3 expand in the inner bash
+ge() { "$bash_bin" -c '. "$1"; go_version_ge "$2" "$3"' _ "$scratch/functions.sh" "$1" "$2" > /dev/null 2>&1 < /dev/null; }
+expect_ge() { ge "$1" "$2" || fail "go_version_ge $1 $2: want true"; }
+expect_lt() { ge "$1" "$2" && fail "go_version_ge $1 $2: want false"; }
+expect_ge 1.26.7 1.26.7
+expect_ge 1.26.8 1.26.7
+expect_ge 1.27 1.26.7
+expect_ge 1.100.0 1.26.7
+expect_ge 2.0 1.26.7
+expect_ge 1.26 1.26
+expect_ge 1.26.0 1.26
+expect_lt 1.26.6 1.26.7
+expect_lt 1.26 1.26.7
+expect_lt 1.9 1.26
+expect_lt 1.20.1 1.26.7
+expect_lt 1.26rc1 1.20
+expect_lt devel 1.20
+expect_lt "" 1.20
+expect_lt 1.26. 1.20
+
+if [ "$failed" = 0 ]; then echo "test-install-sh: ok"; else echo "test-install-sh: FAILED" >&2; exit 1; fi

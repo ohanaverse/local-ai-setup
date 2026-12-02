@@ -12,7 +12,7 @@
 #   test-install-client        # exit 0 all cases pass, 1 a case failed, 2 a tool is missing
 
 # When run from `make test-all`, make's own variables would otherwise reach the inner make.
-unset MAKEFLAGS MFLAGS MAKELEVEL GNUMAKEFLAGS
+unset MAKEFLAGS MFLAGS MAKELEVEL GNUMAKEFLAGS PREFIX AGENTS
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 make_bin=$(command -v make) || { echo "test-install-client: make not on PATH" >&2; exit 2; }

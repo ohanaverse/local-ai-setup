@@ -1,4 +1,4 @@
-.PHONY: help lint lint-shell lint-skills check-links test-all test-python test-wt-static test-go-sharded pre-pr install install-all install-client install-skills test-install-skills test-install-client update-tools install-skill-claude install-skill-pi install-skill-codex uninstall-skill-claude uninstall-skill-pi uninstall-skill-codex
+.PHONY: help lint lint-shell lint-skills check-links test-all test-python test-wt-static test-go-sharded pre-pr install install-all install-client install-skills test-install-skills test-install-client test-install-sh update-tools install-skill-claude install-skill-pi install-skill-codex uninstall-skill-claude uninstall-skill-pi uninstall-skill-codex
 
 .DEFAULT_GOAL := help
 
@@ -13,6 +13,8 @@ SHELL_SCRIPTS := \
 	bin/pre-pr \
 	bin/test-install-skills \
 	bin/test-install-client \
+	bin/test-install-sh \
+	install.sh \
 	bin/update/* \
 	bin/update-tools \
 	benchmarks/qwen3.8-benchmark \
@@ -58,6 +60,7 @@ check-links: ## Validate repo-relative links in tracked *.md
 test-all: lint ## CI-equivalent: lint + llmbench + modeltiers + wt
 	@$(MAKE) --no-print-directory test-install-skills
 	@$(MAKE) --no-print-directory test-install-client
+	@$(MAKE) --no-print-directory test-install-sh
 	@$(MAKE) --no-print-directory test-go-sharded
 	@$(MAKE) --no-print-directory test-python
 	@$(MAKE) --no-print-directory test-wt-static
@@ -81,6 +84,9 @@ test-install-skills: ## Check install-skills installs only for agents on PATH (s
 
 test-install-client: ## Check install-client installs the client only, never wt-model (scratch tree, HOME and PATH)
 	@bin/test-install-client
+
+test-install-sh: ## Check install.sh end to end against a fixture tarball (scratch HOME and PATH, stub go): platform, prereqs, bad download, truncated script
+	@bin/test-install-sh
 
 pre-pr: ## Run before a PR: lint, Python and sharded Go tests at once in a clean scratch HOME + wt check + config-dir check (CI is off; ARGS=--serial for the old order)
 	@bin/pre-pr $(ARGS)
