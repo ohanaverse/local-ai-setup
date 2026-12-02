@@ -112,7 +112,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.status += " (" + hint + ")"
 			}
 			// The error can quote registry text (an id a hand edit left),
-			// so the banner every tab shows is made printable here, once.
+			// so the banner the Models and Aliases tabs show is made printable here, once.
 			m.status = visibleLines(m.status)
 		}
 		return m, nil

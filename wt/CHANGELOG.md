@@ -179,12 +179,13 @@
 - The Aliases tab of `wt-model model` no longer prints a control character
   from the registry in its older status and error lines (the remove refusals
   and `removing`/`removed`, the refusal for `enter` on a redirect, the form's
-  refusals and `no change`, a read's load error, and the load banner every tab
-  shows): each is made printable where it is stored, the way the newer
+  refusals and `no change`, a read's load error, and the load banner the Models
+  and Aliases tabs show): each is made printable where it is stored, the way the newer
   screens already were, so an id or an error that quotes one with an escape
   sequence from a hand-edited registry reads with a `?` for each control
   character instead of reaching the terminal. A multi-line load error keeps
-  its line breaks (Refs #813).
+  its line breaks. The Models tab's older raw stores are not covered by this
+  entry (they stay a follow-up) (Refs #813).
 - `wt usage` showed `$0.00` for every ollama cloud and OpenRouter model, and a
   registry price change reached no route. A database route's token prices
   (`input_cost_per_token`, `output_cost_per_token` and the two cache keys)
