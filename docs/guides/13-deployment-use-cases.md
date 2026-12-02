@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/inst
 
 **Then point the session at the model server.** Run `wt config` and choose the Mode tab's `remote`, then import the server's token into `~/.config/agent-wt/remote-model-server.token`: run `wt-model token copy-to` on the host (use case 2 below) or copy the token file, mode 0600 (step 1 and use case 3 below).
 
-Platform status: macOS arm64 run on 2026-12-02 (scratch `HOME`; once with a `go` on `PATH` that was new enough and once with no `go` on `PATH`, so the installer downloaded Go; each was re-run in place); Linux cross-compiled for arm64 and amd64, not run.
+Platform status: macOS arm64 run on 2026-12-02 (scratch `HOME`; once with a `go` on `PATH` that was new enough and once with no `go` on `PATH`, so the installer downloaded Go; each was re-run in place); the default `HEAD` download from codeload was also run there on 2026-12-02, with no `go` on `PATH`; Linux cross-compiled for arm64 and amd64, not run.
 
 ## TL;DR — both on one machine
 
