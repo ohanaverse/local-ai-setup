@@ -1494,6 +1494,33 @@ func TestAliasesListCutsTargetsBeforeDroppingAColumn(t *testing.T) {
 }
 
 // firstLineWith is the first line of view that contains s, "" when none.
+// TestAliasesListSaysWhyRoutedIsUnknownWhenNoReasonCame pins the footer for
+// routes that came back unknown with no reason (#811): a Routed dep that
+// answers nil and "" (the default, or a host that names no cause) still
+// leaves a footer line saying ROUTED shows "?", so a "?" column never stands
+// without its why. Before, the footer was drawn only from the dep's warning,
+// and nothing said why every ROUTED cell was "?".
+func TestAliasesListSaysWhyRoutedIsUnknownWhenNoReasonCame(t *testing.T) {
+	tm := newTabMachine(t, fitReviewRegistry)
+	am := reviewMachine()
+	am.routed, am.routeWarn = nil, ""
+	m := aliasEditor(t, tm, am, 150, 24)
+	assertFits(t, "list", m.View(), 150, 24)
+	view := ansi.Strip(m.View())
+	if got := strings.Fields(firstLineWith(view, "alias/main")); len(got) < 2 || got[len(got)-2] != "?" {
+		t.Fatalf("alias/main's ROUTED cell should be ?: %v\n%s", got, view)
+	}
+	if !strings.Contains(view, aliasesRoutesUnknown) {
+		t.Errorf("the footer should say why ROUTED is ?:\n%s", view)
+	}
+	// Routes that were read draw no such line.
+	am = reviewMachine()
+	m = aliasEditor(t, tm, am, 150, 24)
+	if view := ansi.Strip(m.View()); strings.Contains(view, aliasesRoutesUnknown) {
+		t.Errorf("routes read, yet the footer says they were not:\n%s", view)
+	}
+}
+
 func firstLineWith(view, s string) string {
 	for _, l := range strings.Split(view, "\n") {
 		if strings.Contains(l, s) {

@@ -80,9 +80,12 @@ func TestWtModelModelWiresTheAliasesTab(t *testing.T) {
 	if d.Routed == nil || d.Sessions == nil {
 		t.Fatalf("the tab was not given the alias seams: %+v", d)
 	}
-	// No proxy pair in the test host: routes are unknown, with no warning.
-	if routed, warn := d.Routed(context.Background(), &config.Config{}); routed != nil || warn != "" {
-		t.Errorf("Routed with no pair = %v, %q; want nil and no warning", routed, warn)
+	// No proxy pair in the test host: routes are unknown, and the tab is told
+	// why, naming the command that sets the pair (#811: every ROUTED cell
+	// read "?" and no line said why).
+	if routed, warn := d.Routed(context.Background(), &config.Config{}); routed != nil ||
+		!strings.Contains(warn, "no LiteLLM proxy pair is set") || !strings.Contains(warn, "wt-model litellm set") || !strings.Contains(warn, "ROUTED shows ?") {
+		t.Errorf("Routed with no pair = %v, %q; want nil and the reason", routed, warn)
 	}
 	if got, err := d.Sessions(context.Background()); err != nil || got["alias/marker"] != 3 {
 		t.Errorf("Sessions = %v, %v; want the clientSessions seam's answer", got, err)

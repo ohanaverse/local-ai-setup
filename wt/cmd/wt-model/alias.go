@@ -275,6 +275,10 @@ func (h *host) runAliasList(ctx context.Context, out, errOut io.Writer, rec serv
 	return nil
 }
 
+// aliasRoutesNoPair is the Aliases tab's footer when no proxy pair is set, so
+// the routes were never asked for (#811).
+const aliasRoutesNoPair = "routes not read: no LiteLLM proxy pair is set (wt-model litellm set --url URL --api-key KEY); ROUTED shows ?"
+
 // routedAliases is, per alias id, whether LiteLLM's database has a row for
 // it, read once through the proxy pair's model API; nil (and a warning when
 // the read failed) when it could not be read. It reads ids, targets and

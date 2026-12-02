@@ -91,7 +91,8 @@ type aliasesTab struct {
 	// loaded.
 	cfg   *config.Config
 	views []modeladmin.AliasView
-	// routed is nil when the database was not read; routeWarn says why.
+	// routed is nil when the database was not read; routeWarn says why
+	// (aliasesRoutesUnknown when the Routed dep gave no reason).
 	routed    map[string]bool
 	routeWarn string
 	// sessions is the running server's per-alias count: nil with no server,
@@ -298,6 +299,11 @@ func (m *model) selectedAlias() (modeladmin.AliasView, bool) {
 
 const aliasesReading = "reading aliases..."
 
+// aliasesRoutesUnknown is the footer when the routes came back unknown and
+// the Routed dep gave no reason (#811), so a ROUTED column of "?" always has
+// a line saying why.
+const aliasesRoutesUnknown = "routes not read from LiteLLM's database; ROUTED shows ?"
+
 // applyAliases takes a read's result: the rows replace the table with the
 // cursor kept on the same alias (or moved to the one a save just wrote).
 func (m *model) applyAliases(msg aliasesLoadedMsg) {
@@ -313,6 +319,10 @@ func (m *model) applyAliases(msg aliasesLoadedMsg) {
 		keep = al.selectID
 	}
 	al.cfg, al.routed, al.routeWarn, al.sessions, al.sessErr = msg.cfg, msg.routed, msg.routeWarn, msg.sessions, msg.sessErr
+	if al.routed == nil && al.routeWarn == "" {
+		// Every ROUTED cell is "?": never leave it without a line saying why.
+		al.routeWarn = aliasesRoutesUnknown
+	}
 	al.joiner, al.scoresNote, al.now = msg.joiner, msg.scoresNote, msg.now
 	// A write still out keeps the tab busy: only its result frees it.
 	al.loaded, al.busy, al.selectID = true, al.writing, ""
