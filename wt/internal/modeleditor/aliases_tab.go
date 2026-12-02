@@ -67,25 +67,13 @@ const (
 	aliasesForm                 // add / edit
 	aliasesConfirm              // the shrink question over a save
 	aliasesRemove               // the remove prompt
-	// The screens about one alias (al.targetsID). The targets screen and its
-	// prompt are aliases_targets.go; until the sync screens are built no key
-	// opens them, and a tab left in one draws the list and its next message
-	// takes it back there (aliasesPlaceholder).
+	// The screens about one alias (al.targetsID): the targets screen and its
+	// prompt (aliases_targets.go), and the sync screens (aliases_sync.go).
 	aliasesTargets  // its targets, reviewed
 	aliasesPrompt   // one line of input over the targets screen (add, move)
 	aliasesSyncPick // the alias to sync it from
 	aliasesSyncDiff // the sync's diff and its question
 )
-
-// aliasesPlaceholder is true for a phase whose screen is not built yet: the
-// tab draws the list for it and goes back there on its next message.
-func aliasesPlaceholder(p aliasesPhase) bool {
-	switch p {
-	case aliasesSyncPick, aliasesSyncDiff:
-		return true
-	}
-	return false
-}
 
 // aliasesTab is the Aliases tab's state. Its rows come from one read run in a
 // command (loadAliasesCmd); nothing here reads a file or dials a server in
@@ -143,6 +131,8 @@ type aliasesTab struct {
 	// prompt is the add or move prompt over the targets screen; nil until a
 	// or m opens one.
 	prompt *targetPrompt
+	// sync is the sync screens' state, about al.targetsID.
+	sync syncScreen
 }
 
 // aliasesLoadedMsg carries one read of everything the tab shows.
@@ -415,8 +405,8 @@ func (m *model) aliasDetail(short bool) []string {
 
 // aliasesHints are the tab's key hints, fullest first.
 var aliasesHints = []string{
-	"n add · enter edit · t targets · d remove · r refresh · tab · q quit",
-	"n · enter · t · d · r · tab · q quit",
+	"n add · enter edit · t targets · s sync · d remove · r refresh · tab · q quit",
+	"n · enter · t · s · d · r · tab · q quit",
 }
 
 // aliasesFrames are the tab's layouts, fullest first: the tab bar, the
@@ -482,7 +472,7 @@ func setTargetsColumn(cols *tuilayout.Columns, w int) {
 // text).
 func (m *model) fitAliases() {
 	al := &m.aliases
-	if m.tab != TabAliases || al.phase != aliasesList && !aliasesPlaceholder(al.phase) || m.width <= 0 || m.height <= 0 || !al.loaded {
+	if m.tab != TabAliases || al.phase != aliasesList || m.width <= 0 || m.height <= 0 || !al.loaded {
 		return
 	}
 	setTargetsColumn(al.cols, al.tgtWidth)
@@ -513,6 +503,10 @@ func (m *model) aliasesView() string {
 		return m.targetsView()
 	case aliasesPrompt:
 		return m.targetPromptView()
+	case aliasesSyncPick:
+		return m.syncPickView()
+	case aliasesSyncDiff:
+		return m.syncDiffView()
 	}
 	if m.width <= 0 || m.height <= 0 {
 		return tabBar(m.theme, TabAliases)
@@ -584,10 +578,10 @@ func (m *model) updateAliases(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateTargets(msg)
 	case aliasesPrompt:
 		return m.updateTargetPrompt(msg)
-	}
-	if aliasesPlaceholder(al.phase) {
-		// No screen of its own yet: back to the list, which takes the message.
-		al.phase, al.targetsID, al.promptErr = aliasesList, "", ""
+	case aliasesSyncPick:
+		return m.updateSyncPick(msg)
+	case aliasesSyncDiff:
+		return m.updateSyncDiff(msg)
 	}
 	key, isKey := msg.(tea.KeyMsg)
 	if !isKey {
@@ -644,6 +638,13 @@ func (m *model) updateAliases(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.openTargets()
+		return m, nil
+	case "s":
+		if al.busy {
+			m.noteAliasesBusy()
+			return m, nil
+		}
+		m.openSync()
 		return m, nil
 	case "d":
 		v, ok := m.selectedAlias()

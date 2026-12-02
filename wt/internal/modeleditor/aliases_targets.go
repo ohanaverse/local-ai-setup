@@ -284,29 +284,21 @@ func overTargets(p aliasesPhase) bool {
 }
 
 // refreshTargets takes a read while a screen about al.targetsID is open: the
-// table is built again, or, when the alias is gone, now a redirect, malformed
-// or without targets, the tab goes back to the list with the cursor on it
-// and the reason in the status (after whatever the status already said, such
-// as the write's refusal that found it gone).
+// table is built again (the sync screens are read again: refreshSync), or,
+// when the alias is gone, now a redirect, malformed or without targets, the
+// tab goes back to the list with the cursor on it and the reason in the
+// status (after whatever the status already said, such as the write's
+// refusal that found it gone).
 func (m *model) refreshTargets() {
 	al := &m.aliases
 	why := m.targetsRefusal(al.targetsID, true)
-	if why == "" {
+	switch {
+	case why != "":
+		m.leaveForList(why)
+	case al.phase == aliasesSyncPick || al.phase == aliasesSyncDiff:
+		m.refreshSync()
+	default:
 		m.buildTargets()
-		return
-	}
-	id := al.targetsID
-	al.phase, al.targetsID, al.promptErr, al.tg = aliasesList, "", "", targetsScreen{}
-	for i, it := range al.list.Items() {
-		if it.(aliasRow).view.ID == id {
-			al.list.Select(i)
-			break
-		}
-	}
-	if al.status == "" {
-		al.status = why
-	} else {
-		al.status += "\n" + why
 	}
 }
 

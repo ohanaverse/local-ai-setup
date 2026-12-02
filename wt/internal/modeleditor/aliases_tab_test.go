@@ -1220,24 +1220,3 @@ func TestAliasTabWriteResolvesAnEditBeforeReadingIt(t *testing.T) {
 		t.Error("a resolve refusal must write nothing")
 	}
 }
-
-// TestAliasesTabPlaceholderPhasesFallBackToTheList pins what the phases the
-// later screens use do before those screens exist: no key opens them, but a
-// tab left in one must draw and take keys without panicking, back on the
-// list. (The targets screen and its prompt have their own:
-// aliases_targets_test.go.)
-func TestAliasesTabPlaceholderPhasesFallBackToTheList(t *testing.T) {
-	tm := newTabMachine(t, aliasTabRegistry)
-	for _, p := range []aliasesPhase{aliasesSyncPick, aliasesSyncDiff} {
-		for _, sz := range [][2]int{{40, 12}, {80, 24}, {120, 50}} {
-			m := aliasEditor(t, tm, defaultAliasMachine(), sz[0], sz[1])
-			m.aliases.phase, m.aliases.targetsID = p, "alias/main"
-			assertFits(t, "placeholder phase", m.View(), sz[0], sz[1])
-			m = press(t, m, "down")
-			if m.aliases.phase != aliasesList || m.aliases.targetsID != "" {
-				t.Errorf("phase %d: a key should go back to the list, phase = %d", p, m.aliases.phase)
-			}
-			assertFits(t, "back on the list", m.View(), sz[0], sz[1])
-		}
-	}
-}
