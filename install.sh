@@ -159,7 +159,8 @@ go_version_ge() {
 # go_version_of GO -> prints the version GO reports ("1.26.7"), or nothing when it is not runnable.
 go_version_of() {
     local v
-    v=$(GOTOOLCHAIN=local "$1" version < /dev/null 2> /dev/null | awk '{print $3}' | sed 's/^go//') || v=""
+    # GOROOT unset: a stale one from the user's environment must not change what the probe sees.
+    v=$(unset GOROOT; GOTOOLCHAIN=local "$1" version < /dev/null 2> /dev/null | awk '{print $3}' | sed 's/^go//') || v=""
     printf '%s\n' "$v"
 }
 
@@ -244,7 +245,11 @@ ensure_go() {
     if [ -z "$have" ] || ! go_version_ge "$have" "$need"; then
         fetch_go "$need" "$tc"
     fi
+    # The toolchain in use owns its own GOROOT: an inherited one (say /usr/local/go of an older Go) would
+    # make the new go build with the old tree's compiler and standard library.
+    GOROOT="$tc/go"
     PATH="$tc/go/bin:$PATH"
+    export GOROOT
     export PATH
 }
 

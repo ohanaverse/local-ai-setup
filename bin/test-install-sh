@@ -55,7 +55,7 @@ make_tools() {
     # Stub go: `build -o X ...` writes a stub program to X; `version` prints a version line.
     cat > "$dir/go" <<'STUB'
 #!/bin/sh
-echo "$* GOTOOLCHAIN=${GOTOOLCHAIN:-unset}" >> "$GO_LOG"
+echo "$* GOROOT=${GOROOT:-unset} GOTOOLCHAIN=${GOTOOLCHAIN:-unset}" >> "$GO_LOG"
 case $1 in
     version) echo "go version go${GO_VERSION} linux/arm64" ;;
     build)
@@ -145,7 +145,7 @@ make_gobase() {
     else
         cat > "$stage/go/bin/go" <<STUB
 #!/bin/sh
-echo "toolchain-go \$* GOTOOLCHAIN=\${GOTOOLCHAIN:-unset}" >> "\$GO_LOG"
+echo "toolchain-go \$* GOROOT=\${GOROOT:-unset} GOTOOLCHAIN=\${GOTOOLCHAIN:-unset}" >> "\$GO_LOG"
 case \$1 in
     version) echo "go version go$ver linux/arm64" ;;
     build)
@@ -218,7 +218,7 @@ home_listing() { (cd "$scratch/$1/home" && find . -mindepth 1 -maxdepth 1 | sort
 # --- happy: Linux aarch64, claude on PATH, prefix on PATH, every default.
 setup_case happy "claude"
 run_sh happy "$root/install.sh" "$tools" "$scratch/happy/home/.local/bin" \
-    FAKE_UNAME_S=Linux FAKE_UNAME_M=aarch64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+    FAKE_UNAME_S=Linux FAKE_UNAME_M=aarch64 LOCAL_AI_TARBALL_URL="file://$tarball_a" GOROOT=/some/user/goroot
 d="$scratch/happy"
 rc=$(rc_of happy); out=$(out_of happy)
 [ "$rc" = 0 ] || fail "happy: exit $rc: $out"
@@ -242,6 +242,8 @@ if grep -q 'wt-model' "$d/go.log"; then fail "happy: go was asked to build wt-mo
 # The exported GOTOOLCHAIN=local reaches go through make: the stub logs it on every call.
 grep -q '^build .* GOTOOLCHAIN=local$' "$d/go.log" || fail "happy: go build did not run with GOTOOLCHAIN=local: $(cat "$d/go.log")"
 [ -f "$d/home/.local/share/local-ai-setup/.local-ai-install" ] || fail "happy: install marker missing from the source tree"
+# A good go already on PATH: the user's GOROOT reaches it untouched.
+grep -q '^build .* GOROOT=/some/user/goroot GOTOOLCHAIN=local$' "$d/go.log" || fail "happy: GOROOT did not reach go unchanged: $(cat "$d/go.log")"
 [ ! -e "$d/home/.local/share/local-ai-setup-toolchain" ] || fail "happy: a toolchain was downloaded though go on PATH was new enough"
 
 # --- amd64: x86_64 maps to amd64.
@@ -431,6 +433,19 @@ for prof in .bashrc .zshrc .profile .bash_profile .zprofile .zshenv; do
     [ ! -e "$d/home/$prof" ] || fail "oldgo: $prof was created"
 done
 [ ! -e "$d/home/.local/share/local-ai-setup/go" ] || fail "oldgo: the toolchain landed inside the source tree"
+
+# --- goroot: an inherited GOROOT (an older Go's tree) must not reach the downloaded toolchain, nor skew
+# the version probes. The toolchain's go sees its own tree as GOROOT, every probe sees none.
+setup_case goroot "claude"
+run_sh goroot "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a" \
+    GO_VERSION=1.20.1 LOCAL_AI_GO_BASE="file://$gobase" GOROOT=/nonexistent
+d="$scratch/goroot"
+[ "$(rc_of goroot)" = 0 ] || fail "goroot: exit $(rc_of goroot), want 0: $(out_of goroot)"
+grep -q "^toolchain-go build .* GOROOT=$d/home/.local/share/local-ai-setup-toolchain/go GOTOOLCHAIN=local\$" "$d/go.log" \
+    || fail "goroot: the toolchain go did not build with its own GOROOT: $(cat "$d/go.log")"
+if grep -q 'GOROOT=/nonexistent' "$d/go.log"; then fail "goroot: the inherited GOROOT reached a go: $(cat "$d/go.log")"; fi
+grep -q '^toolchain-go version GOROOT=unset ' "$d/go.log" || fail "goroot: the version probe ran with a GOROOT: $(cat "$d/go.log")"
+if grep '^toolchain-go version ' "$d/go.log" | grep -qv 'GOROOT=unset '; then fail "goroot: a version probe ran with a GOROOT: $(cat "$d/go.log")"; fi
 
 # --- nogo: no go at all behaves the same.
 setup_case nogo "claude"
