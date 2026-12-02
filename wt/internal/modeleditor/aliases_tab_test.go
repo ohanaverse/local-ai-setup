@@ -6,10 +6,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/scores"
 )
 
 // aliasTabRegistry is tabRegistry plus a native provider and model, three
@@ -97,6 +99,12 @@ type aliasMachine struct {
 	sessions  map[string]int
 	sessErr   error
 	reads     int
+	// joiner, scoresNote and now are what the Scores and Now deps answer;
+	// scoreReads counts the Scores calls.
+	joiner     scores.Joiner
+	scoresNote string
+	now        time.Time
+	scoreReads int
 }
 
 func (am *aliasMachine) deps() AliasDeps {
@@ -106,6 +114,11 @@ func (am *aliasMachine) deps() AliasDeps {
 			return am.routed, am.routeWarn
 		},
 		Sessions: func(context.Context) (map[string]int, error) { return am.sessions, am.sessErr },
+		Scores: func(context.Context) (scores.Joiner, string) {
+			am.scoreReads++
+			return am.joiner, am.scoresNote
+		},
+		Now: func() time.Time { return am.now },
 	}
 }
 
@@ -882,5 +895,36 @@ func writeFileT(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAliasesTabReadsScoresOnceInACommand pins that the Scores dep is called
+// once per load, in the read command and not in Update, and that the tab
+// then holds the joiner, the note and the clock: a later screen reads them
+// without touching a file or a server.
+func TestAliasesTabReadsScoresOnceInACommand(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	am := defaultAliasMachine()
+	am.joiner = func(providerID, modelName string) scores.Joined {
+		return scores.Joined{Matched: providerID == "marker"}
+	}
+	am.scoresNote = "file missing"
+	am.now = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	m := aliasEditor(t, tm, am, 100, 24)
+	if am.scoreReads != 1 {
+		t.Errorf("scoreReads after the first load = %d, want 1", am.scoreReads)
+	}
+	if m.aliases.joiner == nil || !m.aliases.joiner("marker", "x").Matched {
+		t.Error("the tab does not hold the joiner the dep returned")
+	}
+	if m.aliases.scoresNote != "file missing" {
+		t.Errorf("scoresNote = %q, want %q", m.aliases.scoresNote, "file missing")
+	}
+	if m.aliases.now == nil || !m.aliases.now().Equal(am.now) {
+		t.Error("the tab does not hold the clock the dep returned")
+	}
+	m = press(t, m, "r")
+	if am.scoreReads != 2 {
+		t.Errorf("scoreReads after r = %d, want 2", am.scoreReads)
 	}
 }

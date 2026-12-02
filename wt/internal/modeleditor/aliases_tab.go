@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/editorkit"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modeladmin"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/scores"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/themes"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/tuilayout"
 )
@@ -88,6 +90,12 @@ type aliasesTab struct {
 	// and sessErr set when a server runs whose sessions could not be read.
 	sessions map[string]int
 	sessErr  error
+	// joiner scores a review's rows (nil: nothing is scored); scoresNote says
+	// why scores or the catalog are unavailable ("" when fine, never starting
+	// "scores: "); now is the clock. All three come from the last read.
+	joiner     scores.Joiner
+	scoresNote string
+	now        func() time.Time
 
 	asked, loaded bool
 	gen, built    int
@@ -113,6 +121,10 @@ type aliasesLoadedMsg struct {
 	routeWarn string
 	sessions  map[string]int
 	sessErr   error
+	joiner    scores.Joiner
+	// scoresNote is AliasDeps.Scores' line; now is AliasDeps.Now.
+	scoresNote string
+	now        func() time.Time
 }
 
 // aliasSavedMsg reports a SetAlias the form's save started.
@@ -189,6 +201,8 @@ func (m *model) loadAliasesCmd() tea.Cmd {
 		msg := aliasesLoadedMsg{gen: gen, cfg: cfg, err: err}
 		msg.routed, msg.routeWarn = deps.Routed(ctx, cfg)
 		msg.sessions, msg.sessErr = deps.Sessions(ctx)
+		msg.joiner, msg.scoresNote = deps.Scores(ctx)
+		msg.now = deps.Now
 		return msg
 	}
 }
@@ -252,6 +266,7 @@ func (m *model) applyAliases(msg aliasesLoadedMsg) {
 		keep = al.selectID
 	}
 	al.cfg, al.routed, al.routeWarn, al.sessions, al.sessErr = msg.cfg, msg.routed, msg.routeWarn, msg.sessions, msg.sessErr
+	al.joiner, al.scoresNote, al.now = msg.joiner, msg.scoresNote, msg.now
 	al.loaded, al.busy, al.selectID = true, false, ""
 	al.status = strings.TrimSuffix(strings.TrimSuffix(al.status, aliasesReading), "\n")
 	al.views = modeladmin.AliasViews(al.cfg)
