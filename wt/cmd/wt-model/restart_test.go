@@ -444,3 +444,44 @@ func TestRestartHelp(t *testing.T) {
 		t.Errorf("restart --help names an old command: %q", hits)
 	}
 }
+
+// TestRestartRedirectedStdoutStillWarnsBeforeTheQuestion pins the one case
+// #820's "advice once, in the plan on stdout" would otherwise lose: with stdout
+// a file (not a terminal) the plan, and the warnings in it, go to the file,
+// while the y/N question is asked on the terminal. A person at the terminal
+// would be asked to restart a server their own session depends on without the
+// warning that says so, so a warning is said on stderr then, once, and the
+// plan in the file still holds it too. A buffer as stdout (every other test)
+// is not a file, so those tests keep exactly one copy.
+func TestRestartRedirectedStdoutStillWarnsBeforeTheQuestion(t *testing.T) {
+	f, h := restartRig(t)
+	f.env["WT_MODEL_URL"] = "http://127.0.0.1:8787"
+	f.answer = false
+	asWTModel(t)
+	cmd := rootCmdOver(fakeDeps, h, serveRuntime{Record: f.store})
+	file, err := os.Create(t.TempDir() + "/plan.out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var errOut bytes.Buffer
+	cmd.SetOut(file)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"restart"})
+	_ = cmd.ExecuteContext(t.Context())
+
+	const text = "this command is running inside a session that uses this server"
+	if n := strings.Count(errOut.String(), text); n != 1 {
+		t.Errorf("stderr has the warning %d times, want once before the question:\n%s", n, errOut.String())
+	}
+	plan, rerr := os.ReadFile(file.Name())
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if !strings.Contains(string(plan), text) {
+		t.Errorf("the plan in the redirected stdout lacks the warning:\n%s", plan)
+	}
+	if len(f.questions) != 1 {
+		t.Errorf("questions = %q, want the one question asked", f.questions)
+	}
+}

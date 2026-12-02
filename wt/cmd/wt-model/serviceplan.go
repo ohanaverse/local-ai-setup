@@ -7,7 +7,9 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelsetup"
@@ -72,6 +74,17 @@ func (h *host) runServicePlan(cmd *cobra.Command, rec servestate.Store, run serv
 		return nil
 	}
 	if !run.Yes {
+		// The question is asked on the terminal, whatever stdout is. With
+		// stdout redirected the plan, and so the warnings in it, goes to the
+		// file, so a person at the terminal would be asked without them: the
+		// warnings are said on stderr then (and only then, #820).
+		if f, ok := cmd.OutOrStdout().(*os.File); ok && !term.IsTerminal(f.Fd()) {
+			for _, a := range plan.Advice {
+				if a.Warning {
+					fmt.Fprintf(errOut, "wt-model: warning: %s\n", a.Text)
+				}
+			}
+		}
 		ok, err := h.confirmChange(plan.Question)
 		if err != nil {
 			return cli.NoTerminalRefusal(err, "--yes", "nothing was changed")
