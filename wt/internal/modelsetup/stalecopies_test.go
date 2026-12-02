@@ -64,38 +64,146 @@ func scanPastBudget() ScanOptions {
 	return ScanOptions{Transcripts: true, Budget: time.Nanosecond, Now: scanPastClock}
 }
 
-// TestScanStaleTranscriptDeadlineComesFromTheOptions pins how the walk's
-// deadline is made: the options' clock plus their budget, and with no budget
-// given, ScanTranscriptBudget from that clock. It matters because the budget
-// and the clock are the scan's per-call seams (#821): a test sets a deadline
-// already past through them instead of shrinking a package variable and
-// sleeping, which raced the deadline's timer under load.
+// TestScanStaleTranscriptDeadlineComesFromTheOptions pins how the listing
+// deadlines are made: the options' clock plus a share of their budget (with no
+// budget given, ScanTranscriptBudget), half the budget for the listing of all
+// roots, given out in turn, so the first root may list until a quarter of the
+// budget and the second until half. It matters because the budget and the
+// clock are the scan's per-call seams (#821), set by a test instead of a
+// shrunk package variable and a sleep, and because a listing that could take
+// the whole budget would leave nothing to read (#819).
 func TestScanStaleTranscriptDeadlineComesFromTheOptions(t *testing.T) {
 	at := time.Date(2030, 5, 6, 7, 8, 9, 0, time.UTC)
 	for _, tc := range []struct {
 		name   string
 		budget time.Duration
-		want   time.Time
 	}{
-		{"default budget", 0, at.Add(ScanTranscriptBudget)},
-		{"given budget", 3 * time.Second, at.Add(3 * time.Second)},
+		{"default budget", 0},
+		{"given budget", 8 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			b := tc.budget
+			if b == 0 {
+				b = ScanTranscriptBudget
+			}
+			want := []time.Time{at.Add(b / 4), at.Add(b / 2)}
 			f := newFakeEnv(t)
 			env := f.Env()
 			var got []time.Time
-			env.Scan = deadlineScan{fakeScan{f}, &got}
+			env.Scan = listScan{fakeScan{f}, func(ctx context.Context, _ string) ([]ScanFile, error) {
+				d, _ := ctx.Deadline()
+				got = append(got, d)
+				return nil, nil
+			}}
 			ScanStale(context.Background(), env, scanState(), scanOld,
 				ScanOptions{Transcripts: true, Budget: tc.budget, Now: func() time.Time { return at }})
-			if len(got) == 0 {
-				t.Fatal("no transcript root was walked")
-			}
-			for _, d := range got {
-				if !d.Equal(tc.want) {
-					t.Errorf("walk deadline = %s, want %s", d, tc.want)
-				}
+			if !slices.EqualFunc(got, want, time.Time.Equal) {
+				t.Errorf("listing deadlines = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// TestScanStaleMergesBothTranscriptRootsNewestFirst pins that the two
+// transcript roots are read as one list, newest modification time first
+// across both, so pi's newest session is read before an older Claude one
+// whatever root it sits in, and that a run stopped after the first read
+// reports the root that still had unread files and not the one it finished.
+// It matters because the roots used to be read one after the other: a large
+// Claude tree could spend the whole budget before pi's newest sessions were
+// read (#819).
+func TestScanStaleMergesBothTranscriptRootsNewestFirst(t *testing.T) {
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T) *fakeEnv {
+		f := newFakeEnv(t)
+		f.putScanAt(scanClaude+"/p/old.jsonl", "has "+scanOld, base.Add(-3*time.Hour))
+		f.putScanAt(scanClaude+"/p/mid.jsonl", "has "+scanOld, base.Add(-time.Hour))
+		f.putScanAt(scanPiSess+"/s/newest.jsonl", "has "+scanOld, base)
+		f.putScanAt(scanPiSess+"/s/older.jsonl", "clean", base.Add(-2*time.Hour))
+		return f
+	}
+
+	f := setup(t)
+	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{Transcripts: true})
+	var read []string
+	for _, p := range scanCalls(f, "Scan.ReadCapped ") {
+		if strings.HasPrefix(p, scanClaude) || strings.HasPrefix(p, scanPiSess) {
+			read = append(read, p)
+		}
+	}
+	wantRead := []string{scanPiSess + "/s/newest.jsonl", scanClaude + "/p/mid.jsonl", scanPiSess + "/s/older.jsonl", scanClaude + "/p/old.jsonl"}
+	if !slices.Equal(read, wantRead) {
+		t.Errorf("transcripts read in order %v, want %v", read, wantRead)
+	}
+	wantHold := []string{scanPiSess + "/s/newest.jsonl", scanClaude + "/p/mid.jsonl", scanClaude + "/p/old.jsonl"}
+	if !slices.Equal(r.Holding, wantHold) {
+		t.Errorf("Holding = %v, want %v", r.Holding, wantHold)
+	}
+	if len(r.Skipped) != 0 {
+		t.Errorf("Skipped = %v, want none for two fully read roots", r.Skipped)
+	}
+
+	// Stopped after the first transcript read: pi's newest was read, and
+	// both roots still had unread files, so both say so.
+	g := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := g.Env()
+	env.Scan = cancelAfterScan{fakeScan{g}, scanPiSess + "/s/newest.jsonl", cancel}
+	r = ScanStale(ctx, env, scanState(), scanOld, ScanOptions{Transcripts: true})
+	if !slices.Equal(r.Holding, []string{scanPiSess + "/s/newest.jsonl"}) {
+		t.Errorf("Holding = %v, want pi's newest session read first", r.Holding)
+	}
+	for _, root := range []string{scanClaude, scanPiSess} {
+		if !contains(r.Skipped, root+": stopped, the run was cancelled") {
+			t.Errorf("Skipped = %v, want the cancel line for %s", r.Skipped, root)
+		}
+	}
+
+	// Only pi's root left unread files: Claude's, read to its end, has no line.
+	h := newFakeEnv(t)
+	h.putScanAt(scanClaude+"/p/a.jsonl", "clean", base)
+	h.putScanAt(scanPiSess+"/s/b.jsonl", "clean", base.Add(-time.Hour))
+	h.putScanAt(scanPiSess+"/s/c.jsonl", "clean", base.Add(-2*time.Hour))
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	env = h.Env()
+	env.Scan = cancelAfterScan{fakeScan{h}, scanPiSess + "/s/b.jsonl", cancel2}
+	r = ScanStale(ctx2, env, scanState(), scanOld, ScanOptions{Transcripts: true})
+	if want := []string{scanPiSess + ": stopped, the run was cancelled"}; !slices.Equal(r.Skipped, want) {
+		t.Errorf("Skipped = %v, want %v", r.Skipped, want)
+	}
+}
+
+// TestScanStaleCutListingStillReadsWhatItListed pins that a root whose
+// listing ran out of its share of the budget still has the files it listed
+// read, newest first, that the other root is still listed in its own share,
+// and that the root's line says the listing stopped and how many of the
+// listed files were read. It matters because a pathologically large tree used
+// to spend the whole budget on listing, read nothing and report only
+// "stopped after the 20s time bound" (#819).
+func TestScanStaleCutListingStillReadsWhatItListed(t *testing.T) {
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	f := newFakeEnv(t)
+	f.putScanAt(scanClaude+"/p/a.jsonl", "has "+scanOld, base.Add(-time.Hour))
+	f.putScanAt(scanClaude+"/p/b.jsonl", "clean", base)
+	f.putScanAt(scanPiSess+"/s/c.jsonl", "has "+scanOld, base.Add(-2*time.Hour))
+	env := f.Env()
+	env.Scan = listScan{fakeScan{f}, func(ctx context.Context, root string) ([]ScanFile, error) {
+		files, err := fakeScan{f}.List(ctx, root)
+		if root == scanClaude {
+			return files, context.DeadlineExceeded // the listing's share ran out
+		}
+		return files, err
+	}}
+	r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{Transcripts: true})
+	want := []string{scanClaude + "/p/a.jsonl", scanPiSess + "/s/c.jsonl"}
+	if !slices.Equal(r.Holding, want) {
+		t.Errorf("Holding = %v, want %v", r.Holding, want)
+	}
+	line := scanClaude + ": listing stopped at its share of the 20s time bound: 2 of the 2 files listed were read, files it did not list were not"
+	if !slices.Equal(r.Skipped, []string{line}) {
+		t.Errorf("Skipped = %v, want only %q", r.Skipped, line)
 	}
 }
 
@@ -168,7 +276,7 @@ func TestScanStaleTranscriptsOnlyWhenAsked(t *testing.T) {
 	f.putScan(scanClaude+"/p/b.jsonl", "clean", ScanRead)
 
 	r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, ScanOptions{})
-	if contains(r.Checked, scanClaude) || len(r.Holding) != 0 || f.called("Scan.Walk") {
+	if contains(r.Checked, scanClaude) || len(r.Holding) != 0 || f.called("Scan.List") {
 		t.Errorf("transcripts scanned without being asked: %+v", r)
 	}
 
@@ -223,7 +331,7 @@ func TestScanStaleCancelledContextStopsTheTranscriptWalk(t *testing.T) {
 	if roots != 2 {
 		t.Errorf("Skipped = %v, want one line per transcript root", r.Skipped)
 	}
-	if f.called("Scan.Walk") {
+	if f.called("Scan.List") {
 		t.Error("a transcript root was walked after cancel")
 	}
 }
@@ -398,16 +506,20 @@ func TestOsScanRefusesFifoDeviceAndSymlinkToOne(t *testing.T) {
 		if _, st, _ := s.ReadCapped(filepath.Join(dir, "dangling-none"), 100); st != ScanAbsent {
 			t.Errorf("missing = %v", st)
 		}
-		// Walk visits regular files only: not the FIFO, not either link.
+		// List lists regular files only: not the FIFO, not either link.
+		listed, err := s.List(context.Background(), dir)
+		if err != nil {
+			t.Errorf("List: %v", err)
+		}
 		var seen []string
-		if err := s.Walk(context.Background(), dir, func(p string) error { seen = append(seen, filepath.Base(p)); return nil }); err != nil {
-			t.Errorf("Walk: %v", err)
+		for _, lf := range listed {
+			seen = append(seen, filepath.Base(lf.Path))
 		}
 		if !contains(seen, "big") || !contains(seen, "reg") || contains(seen, "fifo") || contains(seen, "link") || contains(seen, "reglink") {
-			t.Errorf("Walk visited %v", seen)
+			t.Errorf("List found %v", seen)
 		}
-		if err := s.Walk(context.Background(), filepath.Join(dir, "none"), func(string) error { t.Error("visited"); return nil }); err != nil {
-			t.Errorf("Walk of a missing root: %v", err)
+		if none, err := s.List(context.Background(), filepath.Join(dir, "none")); err != nil || len(none) != 0 {
+			t.Errorf("List of a missing root = %v, %v; want nothing and no error", none, err)
 		}
 	}()
 	select {
@@ -427,8 +539,8 @@ func TestRealScanRefusesUnderTest(t *testing.T) {
 	if _, err := (realScan{}).ReadTail("/etc/hosts", 10); err == nil {
 		t.Error("ReadTail did not refuse")
 	}
-	if err := (realScan{}).Walk(context.Background(), t.TempDir(), func(string) error { return nil }); err == nil {
-		t.Error("Walk did not refuse")
+	if _, err := (realScan{}).List(context.Background(), t.TempDir()); err == nil {
+		t.Error("List did not refuse")
 	}
 }
 
@@ -455,13 +567,13 @@ func TestScanStaleOrphanIgnoresTheScanSeamAndTheTokenFile(t *testing.T) {
 	}
 }
 
-// TestOsScanWalkObservesTheDeadlineForDirectoryEntries pins that the walk
+// TestOsScanListObservesTheDeadlineForDirectoryEntries pins that the listing
 // checks its context for every entry, directories included: a tree holding no
 // regular file at all still stops at once on a cancelled or expired context.
 // It matters because the stale scan runs detached after a Ctrl-C, and without
-// this check a huge directory-only subtree would keep the command in the walk
+// this check a huge directory-only subtree would keep the command listing
 // past its advertised time bound, with a second Ctrl-C killing the report.
-func TestOsScanWalkObservesTheDeadlineForDirectoryEntries(t *testing.T) {
+func TestOsScanListObservesTheDeadlineForDirectoryEntries(t *testing.T) {
 	root := t.TempDir()
 	deep := filepath.Join(root, "a", "b", "c", "d")
 	if err := os.MkdirAll(deep, 0o700); err != nil {
@@ -471,31 +583,32 @@ func TestOsScanWalkObservesTheDeadlineForDirectoryEntries(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	start := time.Now()
-	err := (osScan{}).Walk(cancelled, root, func(string) error {
-		t.Error("visited a file in a directory-only tree")
-		return nil
-	})
+	files, err := (osScan{}).List(cancelled, root)
+	if len(files) != 0 {
+		t.Errorf("listed %v in a directory-only tree", files)
+	}
 	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Walk with a cancelled ctx = %v, want context.Canceled", err)
+		t.Errorf("List with a cancelled ctx = %v, want context.Canceled", err)
 	}
 	// A deadline already past expires the context when it is made, so no
 	// sleep has to wait for a timer to fire.
 	expired, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer stop()
-	err = (osScan{}).Walk(expired, root, func(string) error { return nil })
+	_, err = (osScan{}).List(expired, root)
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Walk with an expired deadline = %v, want context.DeadlineExceeded", err)
+		t.Errorf("List with an expired deadline = %v, want context.DeadlineExceeded", err)
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Errorf("the walks took %s, want them stopped by the context", elapsed)
+		t.Errorf("the listings took %s, want them stopped by the context", elapsed)
 	}
 }
 
 // TestScanStaleDirectoryOnlyTranscriptsHitTheTimeBound runs ScanStale with the
 // real osScan over a transcript root that holds only directories, with a
-// nanosecond budget. It pins that the root is reported as stopped after the
-// time bound instead of the walk running on with no per-file callback to
-// notice the deadline, and that the fixed list's answer is still reported.
+// nanosecond budget. It pins that the root is reported as stopped at the time
+// bound before any file was listed instead of the listing running on with no
+// file to notice the deadline, and that the fixed list's answer is still
+// reported.
 func TestScanStaleDirectoryOnlyTranscriptsHitTheTimeBound(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects", "p", "q"), 0o700); err != nil {
@@ -516,15 +629,16 @@ func TestScanStaleDirectoryOnlyTranscriptsHitTheTimeBound(t *testing.T) {
 	if !contains(r.Holding, models) {
 		t.Errorf("Holding = %v, want the fixed-list holder still named", r.Holding)
 	}
-	if !contains(r.Skipped, root+": stopped after the 1ns time bound") {
-		t.Errorf("Skipped = %v, want %q", r.Skipped, root+": stopped after the 1ns time bound")
+	want := root + ": listing stopped at its share of the 1ns time bound before any file was listed: none was read"
+	if !contains(r.Skipped, want) {
+		t.Errorf("Skipped = %v, want %q", r.Skipped, want)
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("the scan took %s, want it stopped at the time bound", elapsed)
 	}
 }
 
-// fixedThenRealWalk answers ReadCapped from the fake and walks with the real
+// fixedThenRealWalk answers ReadCapped from the fake and lists with the real
 // osScan, so a test can exercise a real directory tree without giving the scan
 // access to any real file's content.
 type fixedThenRealWalk struct{ f *fakeEnv }
@@ -532,32 +646,35 @@ type fixedThenRealWalk struct{ f *fakeEnv }
 func (x fixedThenRealWalk) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
 	return fakeScan{x.f}.ReadCapped(p, max)
 }
-func (x fixedThenRealWalk) Walk(ctx context.Context, root string, visit func(string) error) error {
-	x.f.rec("Scan.Walk %s", root)
-	return osScan{}.Walk(ctx, root, visit)
+func (x fixedThenRealWalk) List(ctx context.Context, root string) ([]ScanFile, error) {
+	x.f.rec("Scan.List %s", root)
+	return osScan{}.List(ctx, root)
 }
 
-// deadlineScan is the fake scan seam that records the deadline of every
-// walk's context.
-type deadlineScan struct {
+// listScan is a ScanFS whose List runs one fixed function.
+type listScan struct {
 	fakeScan
-	got *[]time.Time
+	list func(ctx context.Context, root string) ([]ScanFile, error)
 }
 
-func (x deadlineScan) Walk(ctx context.Context, root string, visit func(string) error) error {
-	d, _ := ctx.Deadline()
-	*x.got = append(*x.got, d)
-	return nil
+func (x listScan) List(ctx context.Context, root string) ([]ScanFile, error) {
+	return x.list(ctx, root)
 }
 
-// errWalkScan is a ScanFS whose Walk runs one fixed function.
-type errWalkScan struct {
+// cancelAfterScan is the fake scan seam that cancels the run once it has read
+// one given file, so a test can stop a scan at a known point in its order.
+type cancelAfterScan struct {
 	fakeScan
-	walk func(root string, visit func(string) error) error
+	after  string
+	cancel context.CancelFunc
 }
 
-func (x errWalkScan) Walk(_ context.Context, root string, visit func(string) error) error {
-	return x.walk(root, visit)
+func (x cancelAfterScan) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
+	data, st, err := x.fakeScan.ReadCapped(p, max)
+	if p == x.after {
+		x.cancel()
+	}
+	return data, st, err
 }
 
 // TestScanStaleOversizeTranscriptIsReadAtBothEnds pins that a transcript over
@@ -593,7 +710,8 @@ func TestScanStaleOversizeTranscriptIsReadAtBothEnds(t *testing.T) {
 }
 
 // TestScanStaleSkippedLineWording pins the Skipped lines the plan text
-// formats around: the time bound, a cancel before and during the walk, a root
+// formats around: the time bound, a listing cut by its share of it, a cancel
+// before and during the walk, a root
 // that could not be walked and a missing scan seam. It matters because those
 // lines are printed, and a script or the plan text may match them.
 func TestScanStaleSkippedLineWording(t *testing.T) {
@@ -605,10 +723,30 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 	}
 
 	t.Run("time bound", func(t *testing.T) {
+		// The listing ignores its deadline and finishes; the reads that
+		// follow find the budget already spent.
 		f := newFakeEnv(t)
 		f.putScan(scanClaude+"/a.jsonl", "clean", ScanRead)
-		r := ScanStale(context.Background(), f.Env(), scanState(), scanOld, scanPastBudget())
+		env := f.Env()
+		env.Scan = listScan{fakeScan{f}, func(_ context.Context, root string) ([]ScanFile, error) {
+			return fakeScan{f}.List(context.Background(), root)
+		}}
+		r := ScanStale(context.Background(), env, scanState(), scanOld, scanPastBudget())
 		has(t, r, scanClaude+": stopped after the 1ns time bound")
+	})
+
+	t.Run("listing cut", func(t *testing.T) {
+		f := newFakeEnv(t)
+		f.putScan(scanClaude+"/a.jsonl", "clean", ScanRead)
+		f.putScan(scanClaude+"/b.jsonl", "clean", ScanRead)
+		env := f.Env()
+		env.Scan = listScan{fakeScan{f}, func(_ context.Context, root string) ([]ScanFile, error) {
+			files, _ := fakeScan{f}.List(context.Background(), root)
+			return files, context.DeadlineExceeded
+		}}
+		r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{Transcripts: true})
+		has(t, r, scanClaude+": listing stopped at its share of the 20s time bound: 2 of the 2 files listed were read, files it did not list were not")
+		has(t, r, scanPiSess+": listing stopped at its share of the 20s time bound before any file was listed: none was read")
 	})
 
 	t.Run("cancelled before the walk", func(t *testing.T) {
@@ -625,9 +763,9 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		env := f.Env()
-		env.Scan = errWalkScan{fakeScan{f}, func(root string, visit func(string) error) error {
+		env.Scan = listScan{fakeScan{f}, func(_ context.Context, root string) ([]ScanFile, error) {
 			cancel()
-			return visit(root + "/a.jsonl")
+			return []ScanFile{{Path: root + "/a.jsonl"}}, nil
 		}}
 		r := ScanStale(ctx, env, scanState(), scanOld, ScanOptions{Transcripts: true})
 		has(t, r, scanClaude+": stopped, the run was cancelled")
@@ -636,7 +774,7 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 	t.Run("not walkable", func(t *testing.T) {
 		f := newFakeEnv(t)
 		env := f.Env()
-		env.Scan = errWalkScan{fakeScan{f}, func(string, func(string) error) error { return fmt.Errorf("boom") }}
+		env.Scan = listScan{fakeScan{f}, func(context.Context, string) ([]ScanFile, error) { return nil, fmt.Errorf("boom") }}
 		r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{Transcripts: true})
 		has(t, r, scanClaude+": could not be walked")
 	})
@@ -650,8 +788,9 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 }
 
 // TestScanStaleHoldersComeNewestFirst pins that the files reported as holding
-// the old token keep the order the real walk visits them in, newest
-// modification time first with the path breaking a tie, not path order. It
+// the old token keep the order the scan reads them in, newest modification
+// time (as the real listing reports it) first with the path breaking a tie,
+// not path order. It
 // matters because `token status --scan-transcripts` prints that list, and the
 // docs say it is newest first, so a change that sorted it by path (or
 // reordered it after the scan) would change what users see without a failing
@@ -686,15 +825,17 @@ func TestScanStaleHoldersComeNewestFirst(t *testing.T) {
 		f.putScan(scanClaude+"/"+fl.rel, body, ScanRead)
 	}
 	env := f.Env()
-	env.Scan = errWalkScan{fakeScan{f}, func(root string, visit func(string) error) error {
+	env.Scan = listScan{fakeScan{f}, func(ctx context.Context, root string) ([]ScanFile, error) {
 		if root != scanClaude {
-			return nil
+			return nil, nil
 		}
-		// The real walk over real files, with each path mapped to the fake's.
-		return (osScan{}).Walk(context.Background(), dir, func(p string) error {
-			rel, _ := filepath.Rel(dir, p)
-			return visit(scanClaude + "/" + rel)
-		})
+		// The real listing of real files, with each path mapped to the fake's.
+		files, err := (osScan{}).List(ctx, dir)
+		for i := range files {
+			rel, _ := filepath.Rel(dir, files[i].Path)
+			files[i].Path = scanClaude + "/" + rel
+		}
+		return files, err
 	}}
 	r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{Transcripts: true})
 	var got []string
@@ -709,13 +850,14 @@ func TestScanStaleHoldersComeNewestFirst(t *testing.T) {
 	}
 }
 
-// TestOsScanWalkVisitsTheNewestFilesFirst pins the walk's order (#798): every
-// regular file under the root, newest modification time first across the
-// whole tree (so a recent session in an old project directory comes before an
-// old session in a newer one), the path breaking a tie. It matters because the
-// transcript scan is bounded in time: a lexical walk could spend the whole
-// budget on old sessions and never reach the recent one that holds the token.
-func TestOsScanWalkVisitsTheNewestFilesFirst(t *testing.T) {
+// TestOsScanListAndTheScanOrderPutTheNewestFilesFirst pins the scan's order
+// (#798): every regular file the real listing finds under the root, ordered by
+// newestFirst, newest modification time first across the whole tree (so a
+// recent session in an old project directory comes before an old session in a
+// newer one), the path breaking a tie. It matters because the transcript scan
+// is bounded in time: a lexical order could spend the whole budget on old
+// sessions and never reach the recent one that holds the token.
+func TestOsScanListAndTheScanOrderPutTheNewestFilesFirst(t *testing.T) {
 	root := t.TempDir()
 	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	files := []struct {
@@ -749,13 +891,15 @@ func TestOsScanWalkVisitsTheNewestFilesFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	listed, err := (osScan{}).List(context.Background(), root)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	newestFirst(listed)
 	var seen []string
-	if err := (osScan{}).Walk(context.Background(), root, func(p string) error {
-		rel, _ := filepath.Rel(root, p)
+	for _, f := range listed {
+		rel, _ := filepath.Rel(root, f.Path)
 		seen = append(seen, rel)
-		return nil
-	}); err != nil {
-		t.Fatalf("Walk: %v", err)
 	}
 	want := []string{
 		"b-new-project/sub/4-newest.jsonl",
@@ -766,20 +910,45 @@ func TestOsScanWalkVisitsTheNewestFilesFirst(t *testing.T) {
 		"a-old-project/1.jsonl",
 	}
 	if !slices.Equal(seen, want) {
-		t.Errorf("Walk order = %v, want %v", seen, want)
+		t.Errorf("scan order = %v, want %v", seen, want)
 	}
+}
 
-	// A budget that runs out after the first file has still read the newest
-	// one: the visit stands in for the deadline, so no sleep is needed.
-	stopped, stop := context.WithCancel(context.Background())
-	defer stop()
-	seen = nil
-	err := (osScan{}).Walk(stopped, root, func(p string) error {
-		seen = append(seen, filepath.Base(p))
-		stop()
-		return nil
-	})
-	if !errors.Is(err, context.Canceled) || !slices.Equal(seen, []string{"4-newest.jsonl"}) {
-		t.Errorf("Walk stopped after one file = %v, visited %v; want context.Canceled after 4-newest.jsonl only", err, seen)
+// TestOsScanListEntersTheNewestDirectoriesFirst pins the listing's own order:
+// the files of a directory, then its subdirectories newest modification time
+// first (a directory's time moves when a session file is created in it). It
+// matters because a listing cut short by its share of the time budget (#819)
+// keeps what it listed, and those should be the recently active project
+// directories, not the ones whose names sort first.
+func TestOsScanListEntersTheNewestDirectoriesFirst(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	for _, rel := range []string{"top.jsonl", "a-old/1.jsonl", "b-newest/2.jsonl", "c-mid/3.jsonl"} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, age := range map[string]time.Duration{"a-old": 72 * time.Hour, "b-newest": 0, "c-mid": 24 * time.Hour} {
+		mt := base.Add(-age)
+		if err := os.Chtimes(filepath.Join(root, rel), mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := (osScan{}).List(context.Background(), root)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var seen []string
+	for _, f := range listed {
+		rel, _ := filepath.Rel(root, f.Path)
+		seen = append(seen, rel)
+	}
+	want := []string{"top.jsonl", "b-newest/2.jsonl", "c-mid/3.jsonl", "a-old/1.jsonl"}
+	if !slices.Equal(seen, want) {
+		t.Errorf("listing order = %v, want %v", seen, want)
 	}
 }

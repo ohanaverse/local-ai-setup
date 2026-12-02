@@ -45,15 +45,20 @@ type ScanFS interface {
 	// ReadCapped reads at most max bytes of the regular file at path.
 	// ScanSkipped returns the first max bytes of a larger file.
 	ReadCapped(path string, max int64) (data []byte, st ScanStatus, err error)
-	// Walk calls visit with the path of every regular file under root,
-	// never following a symlink. The real walk (osScan) visits the newest
-	// files first, by modification time; a fake may use any order. A missing root visits
-	// nothing and is no error. An error from visit stops the walk and is
-	// returned. The walk itself observes ctx at every entry, directories
-	// included, and returns its error: a huge directory-only subtree (or
-	// slow filesystem I/O) must not outlast the caller's deadline just
-	// because no regular file ever reaches visit.
-	Walk(ctx context.Context, root string, visit func(path string) error) error
+	// List returns every regular file under root with its modification
+	// time, never following a symlink, in any order (the scan orders them).
+	// A missing root lists nothing and is no error. The listing observes ctx
+	// at every entry, directories included: on a cancelled or expired ctx it
+	// returns the files listed so far with ctx's error, so a huge
+	// directory-only subtree (or slow filesystem I/O) cannot outlast the
+	// caller's deadline, and what was listed can still be read.
+	List(ctx context.Context, root string) ([]ScanFile, error)
+}
+
+// ScanFile is one regular file a listing found.
+type ScanFile struct {
+	Path string
+	Mod  time.Time // modification time; the scan reads the newest first
 }
 
 const (
@@ -91,9 +96,10 @@ type StaleReport struct {
 	// Holding: files whose content contains the token, in list order.
 	Holding []string
 	// Skipped: locations not (fully) read. A file over the cap or unreadable
-	// in the fixed list is its plain path; a transcript root that hit the
-	// time bound or a cancelled context is a line naming the root and the
-	// bound, unreadable transcript files are named one by one, and oversize
+	// in the fixed list is its plain path; a transcript root left partly
+	// unread by the time bound (its listing cut short, or files listed and
+	// not read) or by a cancelled context is a line naming the root and why,
+	// unreadable transcript files are named one by one, and oversize
 	// transcripts are one summary line per root; with no scan seam every
 	// location is "path: scan not available".
 	Skipped []string
@@ -126,8 +132,10 @@ const (
 // ScanMaxFileBytes per end); the transcript walk is bounded in time and stops
 // at a cancelled ctx, with no file-count cap: a walk that stopped at a few
 // thousand files would leave most of a real transcript directory unread while
-// reporting a clean result. The walk reads each root's newest files first, so
-// a budget that runs out leaves the oldest sessions unread.
+// reporting a clean result. The roots are listed first, each within its share
+// of half the budget, then their files are read as one list, newest first
+// across all roots, so a budget that runs out leaves the oldest sessions
+// unread, whichever root they are in.
 func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o ScanOptions) StaleReport {
 	r := StaleReport{Reminders: []string{reminderSessions, reminderRemote}}
 	scan := env.Scan
@@ -222,8 +230,23 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 	if now == nil {
 		now = time.Now
 	}
-	walkCtx, cancel := context.WithDeadline(ctx, now().Add(budget))
+	start := now()
+	walkCtx, cancel := context.WithDeadline(ctx, start.Add(budget))
 	defer cancel()
+
+	// One transcript root's scan: what it listed and read, and how its
+	// listing ended.
+	type rootScan struct {
+		root           string
+		listed, read   int
+		oversize       int
+		cut, cancelled bool // the listing stopped at its deadline / at a cancel
+	}
+	type listed struct {
+		ScanFile
+		rs *rootScan
+	}
+	var walked []string
 	for _, root := range roots {
 		if !want(root) {
 			continue
@@ -232,46 +255,96 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 			r.Skipped = append(r.Skipped, root+": scan not available")
 			continue
 		}
+		walked = append(walked, root)
+	}
+	var scans []*rootScan
+	var files []listed
+	for i, root := range walked {
 		if ctx.Err() != nil {
 			r.Skipped = append(r.Skipped, root+": not scanned, the run was cancelled")
 			continue
 		}
-		oversize := 0
-		// walkCtx's deadline is observed for every entry, not only per file;
-		// each read is separately bounded by ScanMaxFileBytes per end.
-		err := scan.Walk(walkCtx, root, func(p string) error {
-			if err := walkCtx.Err(); err != nil {
-				return err
-			}
-			data, status, _ := scan.ReadCapped(p, ScanMaxFileBytes)
-			switch status {
-			case ScanSkipped:
-				// One summary line per root, not a line per file: a large
-				// transcript directory would otherwise bury the holders.
-				oversize++
-			case ScanFailed:
-				r.Skipped = append(r.Skipped, p)
-			}
-			if (status == ScanRead || status == ScanSkipped) && (matches(data) || (status == ScanSkipped && tailHolds(p))) {
-				r.Holding = append(r.Holding, p)
-			}
-			return nil
-		})
+		// Listing may take half the budget, shared among the roots in turn:
+		// root i lists until (i+1)/n of that half, so a pathologically large
+		// tree cannot spend the whole budget listing and leave nothing to
+		// read, and a root it delayed still gets its own share.
+		share := budget / 2 * time.Duration(i+1) / time.Duration(len(walked))
+		listCtx, stop := context.WithDeadline(walkCtx, start.Add(share))
+		got, err := scan.List(listCtx, root)
+		stop()
+		rs := &rootScan{root: root}
 		switch {
 		case err == nil:
 		case ctx.Err() != nil:
-			r.Skipped = append(r.Skipped, root+": stopped, the run was cancelled")
+			rs.cancelled = true
 		case errors.Is(err, context.DeadlineExceeded):
-			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: stopped after the %s time bound", root, budget))
+			rs.cut = true
 		default:
 			r.Skipped = append(r.Skipped, root+": could not be walked")
+			continue
 		}
-		if oversize > 0 {
+		scans = append(scans, rs)
+		rs.listed = len(got)
+		for _, f := range got {
+			files = append(files, listed{f, rs})
+		}
+	}
+	sort.SliceStable(files, func(i, j int) bool { return newerFirst(files[i].ScanFile, files[j].ScanFile) })
+
+	// walkCtx's deadline is observed before every read; each read is
+	// separately bounded by ScanMaxFileBytes per end.
+	for _, f := range files {
+		if walkCtx.Err() != nil {
+			break
+		}
+		f.rs.read++
+		data, status, _ := scan.ReadCapped(f.Path, ScanMaxFileBytes)
+		switch status {
+		case ScanSkipped:
+			// One summary line per root, not a line per file: a large
+			// transcript directory would otherwise bury the holders.
+			f.rs.oversize++
+		case ScanFailed:
+			r.Skipped = append(r.Skipped, f.Path)
+		}
+		if (status == ScanRead || status == ScanSkipped) && (matches(data) || (status == ScanSkipped && tailHolds(f.Path))) {
+			r.Holding = append(r.Holding, f.Path)
+		}
+	}
+	for _, rs := range scans {
+		unread := rs.read < rs.listed
+		switch {
+		case rs.cancelled || (unread && ctx.Err() != nil):
+			r.Skipped = append(r.Skipped, rs.root+": stopped, the run was cancelled")
+		case rs.cut && rs.listed == 0:
+			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: listing stopped at its share of the %s time bound before any file was listed: none was read",
+				rs.root, budget))
+		case rs.cut:
+			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: listing stopped at its share of the %s time bound: %d of the %d files listed were read, files it did not list were not",
+				rs.root, budget, rs.read, rs.listed))
+		case unread:
+			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: stopped after the %s time bound", rs.root, budget))
+		}
+		if rs.oversize > 0 {
 			r.Skipped = append(r.Skipped, fmt.Sprintf("%s: %d transcripts over %d MiB were only partly read",
-				root, oversize, ScanMaxFileBytes>>20))
+				rs.root, rs.oversize, ScanMaxFileBytes>>20))
 		}
 	}
 	return r
+}
+
+// newerFirst is the scan's read order: the newest modification time first,
+// the path breaking a tie.
+func newerFirst(a, b ScanFile) bool {
+	if !a.Mod.Equal(b.Mod) {
+		return a.Mod.After(b.Mod)
+	}
+	return a.Path < b.Path
+}
+
+// newestFirst sorts files into the scan's read order (newerFirst).
+func newestFirst(files []ScanFile) {
+	sort.Slice(files, func(i, j int) bool { return newerFirst(files[i], files[j]) })
 }
 
 // fixedScanList is the fixed list of files that may hold a copy of the
@@ -312,11 +385,11 @@ func (realScan) ReadCapped(p string, max int64) ([]byte, ScanStatus, error) {
 	return osScan{}.ReadCapped(p, max)
 }
 
-func (realScan) Walk(ctx context.Context, root string, visit func(string) error) error {
+func (realScan) List(ctx context.Context, root string) ([]ScanFile, error) {
 	if testing.Testing() {
-		return errUnderTest
+		return nil, errUnderTest
 	}
-	return osScan{}.Walk(ctx, root, visit)
+	return osScan{}.List(ctx, root)
 }
 
 func (realScan) ReadTail(p string, max int64) ([]byte, error) {
@@ -409,23 +482,19 @@ func absentOrFailed(err error) ScanStatus {
 	return ScanFailed
 }
 
-// Walk visits the regular files under root, newest modification time first
-// across the whole tree (the path breaks a tie), so a time-bounded scan reads
-// the recent sessions, the likely holders, before the old ones. It lists the
-// tree first, then visits. Listing reads each directory once (the entry type
-// comes with the directory read) and costs one more lstat for every regular
-// file, for its modification time; the whole root is listed before any file is
-// read, so on a very large tree the time budget can run out in the listing,
-// before a single file is read. A directory it cannot read is left out, links,
-// FIFOs and devices are neither entered nor visited, and only an error from
-// visit or a cancelled or expired ctx stops it; ctx is observed at every
-// entry, directories included, in both passes.
-func (osScan) Walk(ctx context.Context, root string, visit func(string) error) error {
-	type file struct {
-		path string
-		mod  time.Time
-	}
-	var files []file
+// List lists the regular files under root with their modification times. It
+// reads each directory once (the entry type comes with the directory read)
+// and costs one more lstat for every regular file and directory, for its
+// modification time. Within a directory it lists the files, then enters the
+// subdirectories newest first (a directory's time moves when a session file
+// is created in it), so a listing cut short by its deadline holds the recently
+// active directories rather than the ones whose names sort first; the scan
+// orders the files itself (newestFirst). A directory it cannot read is left
+// out, links, FIFOs and devices are neither entered nor listed, and only a
+// cancelled or expired ctx stops it, observed at every entry, directories
+// included; it then returns what it listed so far with ctx's error.
+func (osScan) List(ctx context.Context, root string) ([]ScanFile, error) {
+	var files []ScanFile
 	var list func(dir string) error
 	list = func(dir string) error {
 		if err := ctx.Err(); err != nil {
@@ -435,6 +504,7 @@ func (osScan) Walk(ctx context.Context, root string, visit func(string) error) e
 		if err != nil {
 			return nil // an unreadable directory (the root included) is left out
 		}
+		var subdirs []ScanFile
 		for _, d := range entries {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -442,13 +512,21 @@ func (osScan) Walk(ctx context.Context, root string, visit func(string) error) e
 			p := filepath.Join(dir, d.Name())
 			switch {
 			case d.IsDir():
-				if err := list(p); err != nil {
-					return err
+				var mod time.Time // unknown: entered last
+				if info, err := d.Info(); err == nil {
+					mod = info.ModTime()
 				}
+				subdirs = append(subdirs, ScanFile{p, mod})
 			case d.Type().IsRegular():
 				if info, err := d.Info(); err == nil { // gone since the read: not listed
-					files = append(files, file{p, info.ModTime()})
+					files = append(files, ScanFile{p, info.ModTime()})
 				}
+			}
+		}
+		newestFirst(subdirs)
+		for _, sd := range subdirs {
+			if err := list(sd.Path); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -456,27 +534,12 @@ func (osScan) Walk(ctx context.Context, root string, visit func(string) error) e
 	ri, err := os.Lstat(root)
 	switch {
 	case err != nil:
-		return nil // a missing (or unreadable) root visits nothing
+		return nil, nil // a missing (or unreadable) root lists nothing
 	case ri.IsDir():
-		if err := list(root); err != nil {
-			return err
-		}
+		err := list(root)
+		return files, err
 	case ri.Mode().IsRegular():
-		files = append(files, file{root, ri.ModTime()})
+		return []ScanFile{{root, ri.ModTime()}}, nil
 	}
-	sort.Slice(files, func(i, j int) bool {
-		if !files[i].mod.Equal(files[j].mod) {
-			return files[i].mod.After(files[j].mod)
-		}
-		return files[i].path < files[j].path
-	})
-	for _, f := range files {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := visit(f.path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return nil, nil
 }

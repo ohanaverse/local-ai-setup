@@ -473,7 +473,7 @@ func TestApplyServiceRotateCancelledDuringTheWaitStillScans(t *testing.T) {
 			t.Errorf("Skipped = %q, want the scan to have outlived the cancel", res.Stale.Skipped)
 		}
 	}
-	if !f.called("Scan.Walk") {
+	if !f.called("Scan.List") {
 		t.Error("the transcript roots were not walked after the cancel")
 	}
 }
@@ -521,7 +521,7 @@ func TestApplyServiceRotateScanTimeBoundStillReports(t *testing.T) {
 	p := rotatePlan(t, f, rotateWant())
 	p.ScanTranscripts = true
 	env := f.Env()
-	env.Scan = errWalkScan{fakeScan{f}, func(string, func(string) error) error { return context.DeadlineExceeded }}
+	env.Scan = listScan{fakeScan{f}, func(context.Context, string) ([]ScanFile, error) { return nil, context.DeadlineExceeded }}
 	res := ApplyService(context.Background(), env, p, nil)
 	if !res.Changed || res.Err == nil {
 		t.Fatalf("result = %+v, want changed with an unconfirmed restart", res)
@@ -530,7 +530,7 @@ func TestApplyServiceRotateScanTimeBoundStillReports(t *testing.T) {
 		t.Errorf("Holding = %q, want %s", res.Stale.Holding, models)
 	}
 	for _, root := range []string{svcHome + "/.claude/projects", svcHome + "/.pi/agent/sessions"} {
-		if !contains(res.Stale.Skipped, root+": stopped after the 20s time bound") {
+		if !contains(res.Stale.Skipped, root+": listing stopped at its share of the 20s time bound before any file was listed: none was read") {
 			t.Errorf("Skipped = %q, want the time-bound line for %s", res.Stale.Skipped, root)
 		}
 	}

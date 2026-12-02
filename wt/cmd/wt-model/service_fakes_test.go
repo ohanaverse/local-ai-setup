@@ -174,16 +174,15 @@ func (s *fakeScan) ReadCapped(path string, _ int64) ([]byte, modelsetup.ScanStat
 	return data, modelsetup.ScanRead, nil
 }
 
-func (s *fakeScan) Walk(_ context.Context, root string, visit func(string) error) error {
+func (s *fakeScan) List(_ context.Context, root string) ([]modelsetup.ScanFile, error) {
 	s.asked = append(s.asked, root)
+	var out []modelsetup.ScanFile
 	for p := range s.files {
 		if strings.HasPrefix(p, root+string(filepath.Separator)) {
-			if err := visit(p); err != nil {
-				return err
-			}
+			out = append(out, modelsetup.ScanFile{Path: p})
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // askedUnder reports whether the scan was asked for root or anything under it.

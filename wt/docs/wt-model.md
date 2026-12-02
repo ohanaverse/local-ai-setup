@@ -1144,17 +1144,25 @@ Names only, never a line of any file.
 (`~/.claude/projects`, pi's sessions). It is off by default because those
 directories can be large, and it is bounded by 20 seconds for all roots
 together, with no file-count cap: a large transcript directory is read to the
-end unless the time runs out. Each root is read newest file first (by
-modification time, across the whole root), so when the time runs out it is
-the oldest sessions that were not read. The files that hold the token are
-printed in that same order, newest first (the path breaks a tie), not in path
-order, so the list can change between runs as sessions are written. Before it
-reads any file the scan lists the whole root and takes each file's
-modification time, which counts against the same 20 seconds: on a very large
-tree the time can run out before any file is read. A root that hit the bound is printed as
-`not fully scanned: ROOT: stopped after the 20s time bound`, and a root with
-transcripts over 4 MiB (read at both ends, so a token appended late in a long
-session is still found; their middle is not read) adds one
+end unless the time runs out. The two roots are read as one list, newest file
+first (by modification time, across both roots), so when the time runs out it
+is the oldest sessions that were not read, whichever root they are in: a large
+`~/.claude/projects` cannot keep pi's newest sessions from being read. The
+files that hold the token are printed in that same order, newest first (the
+path breaks a tie), not in path order, so the list can change between runs as
+sessions are written. Before it reads any file the scan lists each root and
+takes each file's modification time. The listing may use half of the 20
+seconds, shared between the roots in turn (`~/.claude/projects` until 5
+seconds, pi's sessions until 10), and lists the most recently changed
+directories first, so a very large tree still leaves time to read what was
+listed. A root left partly unread is printed as one line:
+`not fully scanned: ROOT: stopped after the 20s time bound` when it was listed
+and the reading ran out of time,
+`not fully scanned: ROOT: listing stopped at its share of the 20s time bound: N of the M files listed were read, files it did not list were not`
+when its listing was cut short (`... before any file was listed: none was read`
+when it listed nothing). A root with transcripts over 4 MiB (read at both ends, so a
+token appended late in a long session is still found; their middle is not
+read) adds one
 `not fully scanned: ROOT: N transcripts over 4 MiB were only partly read`
 line, so a clean result is never mistaken for a complete one.
 

@@ -170,6 +170,7 @@ type scanFile struct {
 	data []byte
 	tail []byte
 	st   ScanStatus
+	mod  time.Time // what List answers as its modification time
 }
 
 // putScan places a file in the fake Scan seam.
@@ -180,8 +181,17 @@ func (f *fakeEnv) putScan(path, content string, st ScanStatus) {
 	f.scanFiles[path] = scanFile{data: []byte(content), st: st}
 }
 
+// putScanAt places a file in the fake Scan seam with a modification time,
+// for the tests of the scan's newest-first order.
+func (f *fakeEnv) putScanAt(path, content string, mod time.Time) {
+	f.putScan(path, content, ScanRead)
+	sf := f.scanFiles[path]
+	sf.mod = mod
+	f.scanFiles[path] = sf
+}
+
 // fakeScan is the in-memory ScanFS. It records "Scan.ReadCapped path" and
-// "Scan.Walk root", never data.
+// "Scan.List root", never data.
 type fakeScan struct{ f *fakeEnv }
 
 func (x fakeScan) ReadCapped(p string, _ int64) ([]byte, ScanStatus, error) {
@@ -220,11 +230,12 @@ func (x fakeScan) ReadTail(p string, max int64) ([]byte, error) {
 	return append([]byte(nil), data...), nil
 }
 
-// Walk visits the files under root in sorted order and stops at the first
-// error visit returns, or at a cancelled or expired ctx (checked per entry,
-// as the real walk does for directories too).
-func (x fakeScan) Walk(ctx context.Context, root string, visit func(string) error) error {
-	x.f.rec("Scan.Walk %s", root)
+// List lists the files under root in path order, each with the time
+// putScanAt gave it (zero otherwise), and stops at a cancelled or expired ctx
+// (checked per entry, as the real listing does for directories too) with the
+// files listed so far.
+func (x fakeScan) List(ctx context.Context, root string) ([]ScanFile, error) {
+	x.f.rec("Scan.List %s", root)
 	var paths []string
 	for p := range x.f.scanFiles {
 		if strings.HasPrefix(p, root+"/") {
@@ -232,15 +243,14 @@ func (x fakeScan) Walk(ctx context.Context, root string, visit func(string) erro
 		}
 	}
 	sort.Strings(paths)
+	var out []ScanFile
 	for _, p := range paths {
 		if err := ctx.Err(); err != nil {
-			return err
+			return out, err
 		}
-		if err := visit(p); err != nil {
-			return err
-		}
+		out = append(out, ScanFile{Path: p, Mod: x.f.scanFiles[p].mod})
 	}
-	return ctx.Err()
+	return out, nil
 }
 
 // newFakeEnv returns a darwin host with a fixed clock, launchd available, and
