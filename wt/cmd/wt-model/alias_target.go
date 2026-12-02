@@ -101,9 +101,13 @@ func aliasTargetRmCmd(h *host, rec servestate.Store) *cobra.Command {
 		Args:         cobra.MinimumNArgs(2),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var ids []string
+			for _, id := range args[1:] {
+				ids = append(ids, strings.TrimSpace(id))
+			}
 			var edits []modeladmin.AliasEdit
-			for _, id := range uniqueInOrder(args[1:]) {
-				edits = append(edits, modeladmin.RemoveTarget(strings.TrimSpace(id)))
+			for _, id := range uniqueInOrder(ids) {
+				edits = append(edits, modeladmin.RemoveTarget(id))
 			}
 			return h.runAliasTarget(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), rec, args[0], modeladmin.ChainEdits(edits...), acceptSmaller, dryRun)
 		},

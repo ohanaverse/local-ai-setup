@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
@@ -129,6 +130,7 @@ func (h *host) runAliasShow(ctx context.Context, out, errOut io.Writer, id strin
 	if loadErr != nil {
 		return fail(config.ConfigError(loadErr))
 	}
+	id = strings.TrimSpace(id)
 	a, ok := cfg.AliasByID(id)
 	if !ok {
 		return fail(fmt.Errorf("%w: %q (`wt-model alias list` shows every alias)", config.ErrAliasNotFound, id))
