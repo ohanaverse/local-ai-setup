@@ -1465,8 +1465,10 @@ columns, a long id cut in the middle), so the screen still names the alias.
 
 The prompt takes `Enter` to save and `Esc` to cancel; a refusal is shown under
 the input and the prompt stays open. `Enter` waits while a read is out (a
-refused write reads again), and the prompt closes when that read finds the
-alias gone. After a write the targets screen stays
+refused write reads again), saying `reading aliases...` above the prompt (the
+tab's status line, drawn on the prompt too), and the prompt closes when that
+read finds the alias gone: the list's status then shows the refusal, followed
+by `alias/x was removed`. After a write the targets screen stays
 open with the cursor on the same target (or the one that followed a removed
 one). While a write is out only `q` and `Ctrl+C` act.
 

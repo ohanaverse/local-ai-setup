@@ -1463,3 +1463,50 @@ targets = [
 		}
 	}
 }
+
+// TestTargetPromptShowsTheBusyNoteAndKeepsTheRefusal pins two things about
+// the add prompt (#811), at 40/80/120 columns by 12/24/50 rows. Enter while
+// a read is out draws the busy note on the prompt itself: the prompt hides
+// the targets screen, so the note went to a status line nobody saw and Enter
+// looked inert. And when that read finds the alias gone, the list's status
+// keeps the refusal the write produced ahead of "alias/x was removed": the
+// read used to replace it, so the operator never learnt what became of the
+// edit.
+func TestTargetPromptShowsTheBusyNoteAndKeepsTheRefusal(t *testing.T) {
+	for _, sz := range tabSizes {
+		w, h := sz[0], sz[1]
+		tm := newTabMachine(t, aliasTabRegistry)
+		m := aliasEditor(t, tm, defaultAliasMachine(), w, h)
+		m = openTargets(t, m, "alias/pair")
+		m = press(t, m, "a")
+		m = typeAlias(t, m, "openrouter/unknown")
+		gone := strings.Replace(aliasTabRegistry, `id = "alias/pair"`, `id = "alias/elsewhere"`, 1)
+		writeFileT(t, tm.registry, gone)
+		next, write := m.Update(keyMsg("enter"))
+		m = next.(*model)
+		if write == nil {
+			t.Fatalf("%dx%d: enter should start the write", w, h)
+		}
+		next, read := m.Update(write())
+		m = next.(*model)
+		refusal := m.aliases.promptErr
+		if read == nil || !strings.Contains(refusal, "does not exist") {
+			t.Fatalf("%dx%d: want the lock's refusal and a read: promptErr = %q", w, h, refusal)
+		}
+		next, _ = m.Update(keyMsg("enter"))
+		m = next.(*model)
+		assertFits(t, "prompt, busy", m.View(), w, h)
+		if v := ansi.Strip(m.View()); !strings.Contains(v, aliasesReading) {
+			t.Errorf("%dx%d: the prompt should show the busy note:\n%s", w, h, v)
+		}
+		m = send(t, m, read())
+		if m.aliases.phase != aliasesList {
+			t.Fatalf("%dx%d: the read should close the prompt: phase = %d", w, h, m.aliases.phase)
+		}
+		st := m.aliases.status
+		if i, j := strings.Index(st, refusal), strings.Index(st, "alias/pair was removed"); i < 0 || j < i {
+			t.Errorf("%dx%d: status = %q, want the refusal %q, then the alias named as removed", w, h, st, refusal)
+		}
+		assertFits(t, "list after the prompt", m.View(), w, h)
+	}
+}

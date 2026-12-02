@@ -320,12 +320,17 @@ func (al *aliasesTab) refreshesTargets() bool {
 // when the alias is gone, now a redirect, malformed or without targets, the
 // tab goes back to the list with the cursor on it and the reason in the
 // status (after whatever the status already said, such as the write's
-// refusal that found it gone).
+// refusal that found it gone). A refusal on the prompt's error line goes to
+// the status with it, ahead of the reason (#811): the prompt closes, and the
+// operator still reads what became of the edit and then why the screen went.
 func (m *model) refreshTargets() {
 	al := &m.aliases
 	why := m.targetsRefusal(al.targetsID, true)
 	switch {
 	case why != "":
+		if al.phase == aliasesPrompt && al.promptErr != "" {
+			why = al.promptErr + "\n" + why
+		}
 		m.leaveForList(why)
 	case al.phase == aliasesSyncPick || al.phase == aliasesSyncDiff:
 		m.refreshSync()
@@ -704,10 +709,12 @@ var targetPromptHints = []string{
 
 const targetPromptErrorHint = "press a key to go back to the prompt"
 
-// targetPromptRender draws the prompt: the tab bar, the title, the input
-// line, its help, the error line and the hints. A short terminal gives up the
-// blank lines, then the help; an error too long to share the screen has it
-// to itself, and the next key only brings the prompt back (alone).
+// targetPromptRender draws the prompt: the tab bar, the tab's status (the
+// busy note a key pressed here leaves, #811), the title, the input line, its
+// help, the error line and the hints. A short terminal gives up the blank
+// lines, then the help, then the status; an error too long to share the
+// screen has it to itself, and the next key only brings the prompt back
+// (alone).
 func (m *model) targetPromptRender() (view string, alone bool) {
 	al := &m.aliases
 	p := al.prompt
@@ -723,7 +730,11 @@ func (m *model) targetPromptRender() (view string, alone bool) {
 	case al.writing:
 		title += "  (saving...)"
 	}
-	head := tabBar(m.theme, TabAliases) + "\n" + editorkit.WrapText(title, width) + "\n"
+	statusBlock := ""
+	if status := m.aliasesStatus(); status != "" {
+		statusBlock = status + "\n"
+	}
+	head := editorkit.WrapText(title, width) + "\n"
 	input := tuilayout.Clip(p.input.View(), width) + "\n"
 	errBlock := ""
 	if al.promptErr != "" {
@@ -731,10 +742,10 @@ func (m *model) targetPromptRender() (view string, alone bool) {
 	}
 	hints := dim.Render(editorkit.FitHints(m.width, targetPromptHints))
 	helpLine := dim.Render(editorkit.WrapText(help, width)) + "\n"
-	build := func(gap, help string) string {
-		return head + gap + input + help + errBlock + gap + hints
+	build := func(gap, help, status string) string {
+		return tabBar(m.theme, TabAliases) + "\n" + status + head + gap + input + help + errBlock + gap + hints
 	}
-	for _, v := range []string{build("\n", helpLine), build("", helpLine), build("", "")} {
+	for _, v := range []string{build("\n", helpLine, statusBlock), build("", helpLine, statusBlock), build("", "", statusBlock), build("", "", "")} {
 		if m.height <= 0 || lipgloss.Height(v) <= m.height {
 			return v, false
 		}
@@ -742,7 +753,7 @@ func (m *model) targetPromptRender() (view string, alone bool) {
 	if al.promptErr != "" {
 		return tuilayout.MessageAlone(tabBar(m.theme, TabAliases), editorkit.WrapText(al.promptErr, width), targetPromptErrorHint, width, m.height, dim), true
 	}
-	return build("", ""), false
+	return build("", "", ""), false
 }
 
 // targetPromptView renders the prompt; with none open (a phase set without
