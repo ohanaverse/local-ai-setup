@@ -506,8 +506,8 @@ func TestApplyServiceRotateWithoutAnOldTokenSaysNoScanWasMade(t *testing.T) {
 
 // TestApplyServiceRotateScanTimeBoundStillReports pins that a transcript walk
 // stopped by its time bound does not cost the rest of the report: the
-// fixed-list holder is still named, both roots say they stopped after the time
-// bound, and a restart that never confirmed still yields its recovery. It
+// fixed-list holder is still named, both roots say their listing stopped at
+// its share of the time bound, and a restart that never confirmed still yields its recovery. It
 // matters because the detached scan after a Ctrl-C must end at its bound with
 // the holder list and the way out intact, not hold the command hostage. The
 // walk seam answers that the deadline passed, so the test needs no clock, no
