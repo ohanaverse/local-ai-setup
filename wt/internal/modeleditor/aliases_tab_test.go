@@ -1521,6 +1521,28 @@ func TestAliasesListSaysWhyRoutedIsUnknownWhenNoReasonCame(t *testing.T) {
 	}
 }
 
+// TestAliasesListDoesNotAskForRoutesWhenNoConfigLoaded pins the footer when
+// the loader returns no config at all: the proxy pair is then unknown, so the
+// Routed dep (which would read an empty config and say none is set) is not
+// asked, and the footer says the config did not load (#811 review).
+func TestAliasesListDoesNotAskForRoutesWhenNoConfigLoaded(t *testing.T) {
+	tm := newTabMachine(t, fitReviewRegistry)
+	am := reviewMachine()
+	m := aliasEditor(t, tm, am, 150, 24)
+	reads := am.reads
+	if reads == 0 {
+		t.Fatal("seed: the first read never asked for routes")
+	}
+	m.opts.Models.Load = func() (*config.Config, error) { return nil, errors.New("registry unreadable") }
+	m = runCmd(t, m, m.loadAliasesCmd())
+	if am.reads != reads {
+		t.Errorf("Routed was asked %d more time(s) with no config", am.reads-reads)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, aliasesRoutesConfigUnread) {
+		t.Errorf("the footer should say the config did not load:\n%s", view)
+	}
+}
+
 func firstLineWith(view, s string) string {
 	for _, l := range strings.Split(view, "\n") {
 		if strings.Contains(l, s) {

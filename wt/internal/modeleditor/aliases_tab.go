@@ -234,11 +234,18 @@ func (m *model) loadAliasesCmd() tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
 		cfg, err := load()
-		if cfg == nil {
+		unloaded := cfg == nil
+		if unloaded {
 			cfg = &config.Config{}
 		}
 		msg := aliasesLoadedMsg{gen: gen, cfg: cfg, err: err}
-		msg.routed, msg.routeWarn = deps.Routed(ctx, cfg)
+		if unloaded {
+			// No config came back, so whether a proxy pair is set is unknown:
+			// the dep would read an empty config and say none is set.
+			msg.routeWarn = aliasesRoutesConfigUnread
+		} else {
+			msg.routed, msg.routeWarn = deps.Routed(ctx, cfg)
+		}
 		msg.sessions, msg.sessErr = deps.Sessions(ctx)
 		msg.joiner, msg.scoresNote = deps.Scores(ctx)
 		msg.now = deps.Now
@@ -304,6 +311,10 @@ const aliasesReading = "reading aliases..."
 // a line saying why.
 const aliasesRoutesUnknown = "routes not read from LiteLLM's database; ROUTED shows ?"
 
+// aliasesRoutesConfigUnread is the footer when the config did not load at all
+// (the status above has its error), so the proxy pair was never looked for.
+const aliasesRoutesConfigUnread = "routes not read: the config did not load, so the LiteLLM proxy pair is unknown; ROUTED shows ?"
+
 // applyAliases takes a read's result: the rows replace the table with the
 // cursor kept on the same alias (or moved to the one a save just wrote).
 func (m *model) applyAliases(msg aliasesLoadedMsg) {
@@ -323,6 +334,9 @@ func (m *model) applyAliases(msg aliasesLoadedMsg) {
 		// Every ROUTED cell is "?": never leave it without a line saying why.
 		al.routeWarn = aliasesRoutesUnknown
 	}
+	// The line can quote a path or a server's error: no control character
+	// reaches the terminal (as for loadErr below).
+	al.routeWarn = visibleLines(al.routeWarn)
 	al.joiner, al.scoresNote, al.now = msg.joiner, msg.scoresNote, msg.now
 	// A write still out keeps the tab busy: only its result frees it.
 	al.loaded, al.busy, al.selectID = true, al.writing, ""
