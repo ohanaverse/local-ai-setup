@@ -239,7 +239,29 @@ func buildPlan(st State, want Desired) (Plan, error) {
 		p.Admin.Listen = ""
 	}
 	p.restartNote()
+	p.labelNotes(st.Agent)
 	return p, nil
+}
+
+// labelNotes says, once each, which label a plan that acts on wt's agent
+// uses when WT_MODEL_LABEL names another, and that a redirected HOME or
+// XDG_CONFIG_HOME still reaches the real agent (#796). A plan with no agent
+// step says neither.
+func (p *Plan) labelNotes(ag AgentState) {
+	for _, s := range p.Steps {
+		switch {
+		case s.Kind == StepPlist, s.Kind == StepBootout, s.Kind == StepKickstart, s.Kind == StepRemovePlist,
+			s.Kind == StepBootstrap && s.Path == ag.PlistPath:
+		default:
+			continue
+		}
+		for _, n := range []string{labelOverrideNote(ag), labelRedirectNote(ag)} {
+			if n != "" {
+				p.Notes = append(p.Notes, n)
+			}
+		}
+		return
+	}
 }
 
 // restartNote says, once, that a step that restarts or unloads a running job
@@ -435,7 +457,7 @@ func planLocal(st State, want Desired) (Plan, error) {
 	want.TokenFile = tokPath
 	// https:// only while serve will speak TLS (decision 13).
 	want.URL = modelmode.LocalURL(listen, st.LocalTLS.On)
-	spec := AgentSpec{Binary: st.Tools.Binary, Listen: listen, TokenFile: tokPath, Path: st.Tools.Path, Home: st.Host.Home}
+	spec := AgentSpec{Label: st.Agent.Label, Binary: st.Tools.Binary, Listen: listen, TokenFile: tokPath, Path: st.Tools.Path, Home: st.Host.Home}
 	p := Plan{Plan: modelmode.Plan{Want: want.Desired}, Admin: want.AdminWant, Agent: &spec, LiteLLM: lspec}
 	pairChanged := false
 
@@ -493,7 +515,7 @@ func planLocal(st State, want Desired) (Plan, error) {
 	switch {
 	case !keepUnmanaged && (plistChanged || schemeChanged) && loaded:
 		p.Steps = append(p.Steps,
-			Step{Kind: StepBootout, Path: st.Agent.PlistPath, Detail: "unload the running LaunchAgent: launchctl bootout " + domain + "/" + AgentLabel},
+			Step{Kind: StepBootout, Path: st.Agent.PlistPath, Detail: "unload the running LaunchAgent: launchctl bootout " + domain + "/" + st.Agent.ServeLabel()},
 			Step{Kind: StepBootstrap, Path: st.Agent.PlistPath, Detail: "load the LaunchAgent: launchctl bootstrap " + domain + " " + st.Agent.PlistPath})
 		started = true
 	case !loaded:
@@ -501,13 +523,13 @@ func planLocal(st State, want Desired) (Plan, error) {
 		started = true
 	case pairChanged || tokenChanged:
 		p.Steps = append(p.Steps, Step{Kind: StepKickstart, Path: st.Agent.PlistPath,
-			Detail: "restart the LaunchAgent so it reads the new " + changedWhat(pairChanged, tokenChanged) + ": launchctl kickstart -k " + domain + "/" + AgentLabel})
+			Detail: "restart the LaunchAgent so it reads the new " + changedWhat(pairChanged, tokenChanged) + ": launchctl kickstart -k " + domain + "/" + st.Agent.ServeLabel()})
 		started = true
 	default:
 		if !st.Agent.Job.Running {
 			p.Notes = append(p.Notes, "the LaunchAgent is loaded but not running; start it from the tab")
 		} else {
-			p.Notes = append(p.Notes, "keep the running LaunchAgent "+AgentLabel)
+			p.Notes = append(p.Notes, "keep the running LaunchAgent "+st.Agent.ServeLabel())
 		}
 	}
 	if started {
@@ -567,7 +589,7 @@ func leaveAgent(p *modelmode.Plan, st State, a AdminWant) {
 	}
 	if ag.Job.Loaded {
 		p.Steps = append(p.Steps, Step{Kind: StepBootout, Path: ag.PlistPath,
-			Detail: "unload the LaunchAgent: launchctl bootout gui/" + strconv.Itoa(st.Tools.UID) + "/" + AgentLabel})
+			Detail: "unload the LaunchAgent: launchctl bootout gui/" + strconv.Itoa(st.Tools.UID) + "/" + ag.ServeLabel()})
 	}
 	p.Steps = append(p.Steps, Step{Kind: StepRemovePlist, Path: ag.PlistPath,
 		Detail: "remove the LaunchAgent plist " + ag.PlistPath})

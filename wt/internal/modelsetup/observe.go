@@ -62,6 +62,9 @@ type PairState struct {
 
 // AgentState describes the wt-model LaunchAgent: its plist and launchd job.
 type AgentState struct {
+	// Label is the LaunchAgent label observed (Env.Label: empty means
+	// AgentLabel; read it through ServeLabel).
+	Label            string
 	PlistPath        string
 	Present, Managed bool
 	Job              LaunchdJob
@@ -73,6 +76,19 @@ type AgentState struct {
 	// path), so a plan can tell whether a rewrite would change it.
 	Content []byte
 	Err     string
+	// Redirect says that HOME or XDG_CONFIG_HOME points away from this
+	// user's own while the label is still AgentLabel (one clean clause, ""
+	// otherwise): the files are a scratch run's, the launchd job the
+	// machine's own. Plans warn with it (labelRedirectNote); nothing refuses.
+	Redirect string
+}
+
+// ServeLabel is the label the observed agent has: Label, else AgentLabel.
+func (a AgentState) ServeLabel() string {
+	if a.Label == "" {
+		return AgentLabel
+	}
+	return a.Label
 }
 
 // ListenerState is whatever listens on the model server's port. Ours is true
@@ -435,6 +451,8 @@ func observeTokenCheck(env Env, opts ObserveOptions, st State, served string) To
 func observePlatform(env Env) Platform {
 	var p Platform
 	switch {
+	case env.LabelErr != nil:
+		p.Reason = env.LabelErr.Error()
 	case env.Host.GOOS() != "darwin":
 		p.Reason = "the local model server runs as a macOS LaunchAgent; this is " + env.Host.GOOS()
 	case !env.Launchd.Available():
@@ -449,13 +467,20 @@ func observePlatform(env Env) Platform {
 // that can run it, the launchd job. It reads the home itself.
 func observeAgent(ctx context.Context, env Env, platform Platform) AgentState {
 	var ag AgentState
+	if env.LabelErr != nil {
+		// A refused label reads no plist: the default one is not this run's.
+		ag.Err = env.LabelErr.Error()
+		return ag
+	}
+	ag.Label = env.Label
 	home, herr := env.Host.Home()
 	if herr == nil {
-		ag.PlistPath = filepath.Join(home, "Library", "LaunchAgents", AgentLabel+".plist")
+		ag.Redirect = homeRedirect(env, home)
+		ag.PlistPath = filepath.Join(home, "Library", "LaunchAgents", env.ServeLabel()+".plist")
 		if data, err := env.FS.ReadFile(ag.PlistPath); err == nil {
 			ag.Present = true
 			ag.Content = data
-			if p, perr := ParseAgentPlist(data); perr != nil {
+			if p, perr := ParseAgentPlist(data, env.ServeLabel()); perr != nil {
 				ag.Err = perr.Error()
 			} else {
 				ag.Managed, ag.Listen, ag.Binary, ag.TokenFile, ag.Args = p.Managed, p.Listen, p.Binary, p.TokenFile, p.Args
@@ -471,13 +496,54 @@ func observeAgent(ctx context.Context, env Env, platform Platform) AgentState {
 		ag.Err = "home directory: " + herr.Error()
 	}
 	if platform.OK && ctx.Err() == nil {
-		job, err := env.Launchd.Print(ctx, AgentLabel)
+		job, err := env.Launchd.Print(ctx, env.ServeLabel())
 		if err != nil {
 			ag.Err = joinErr(ag.Err, "launchctl: "+err.Error())
 		}
 		ag.Job = job
 	}
 	return ag
+}
+
+// homeRedirect is AgentState.Redirect: "" unless the label is AgentLabel,
+// the RealHome seam answers, and HOME (home) or a set XDG_CONFIG_HOME is not
+// this user's own (<real home>, <real home>/.config).
+func homeRedirect(env Env, home string) string {
+	if env.ServeLabel() != AgentLabel || env.RealHome == nil {
+		return ""
+	}
+	real, err := env.RealHome()
+	if err != nil || real == "" {
+		return ""
+	}
+	real = filepath.Clean(real)
+	if filepath.Clean(home) != real {
+		return "HOME is " + home + ", not this user's home " + real
+	}
+	if xdg := env.Host.Getenv("XDG_CONFIG_HOME"); xdg != "" && filepath.Clean(xdg) != filepath.Join(real, ".config") {
+		return "XDG_CONFIG_HOME is " + xdg + ", not " + filepath.Join(real, ".config")
+	}
+	return ""
+}
+
+// labelRedirectNote is the warning a plan that acts on the agent carries when
+// ag.Redirect is set; "" otherwise.
+func labelRedirectNote(ag AgentState) string {
+	if ag.Redirect == "" {
+		return ""
+	}
+	return ag.Redirect + ", but the LaunchAgent label is still " + AgentLabel +
+		": the launchctl steps here act on this machine's own model server, not a scratch one; to keep a scratch run off it, set " +
+		LabelEnv + " to a scratch label such as " + labelNamespace + "scratch (and give it a listen address of its own)"
+}
+
+// labelOverrideNote says, when the agent's label is not AgentLabel, which
+// label the plan acts on and where it came from; "" otherwise.
+func labelOverrideNote(ag AgentState) string {
+	if ag.ServeLabel() == AgentLabel {
+		return ""
+	}
+	return "the LaunchAgent label is " + ag.ServeLabel() + " (from " + LabelEnv + "), not " + AgentLabel
 }
 
 // DefaultLocalTokenPath is where the local plan creates the model server's

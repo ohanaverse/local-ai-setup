@@ -875,6 +875,50 @@ server elsewhere (remote)", the mirror of the Mode tab's local pointer note.
 - It needs a terminal. Without one it exits 1 with `wt-model setup needs a
   terminal to open the Setup tab`.
 
+### A scratch LaunchAgent label (`WT_MODEL_LABEL`)
+
+A redirected `HOME` or `XDG_CONFIG_HOME` moves the plist, the token file and
+the config home, but not the launchd job: the label `local.wt-model.serve` is
+addressed as `gui/<uid>/local.wt-model.serve` whatever `HOME` says. So a
+scratch run of `wt-model setup`, `wt-model restart` or `wt-model token
+rotate` (and the Setup tab's `s`, `x`, `R` and `T`) would print, bootout,
+bootstrap or kickstart this machine's own server. `WT_MODEL_LABEL` names
+another label for the run: every launchctl call, the plist
+(`~/Library/LaunchAgents/<label>.plist`, with its `Label`) and the check of
+whether a plist is wt's then use it, and the plans add the note `the
+LaunchAgent label is LABEL (from WT_MODEL_LABEL), not local.wt-model.serve`.
+Unset, nothing changes: the plist wt writes is byte for byte the same.
+
+The value must be `local.wt-model.serve` itself or a label in its namespace:
+`local.wt-model.` followed by one or more dot-separated segments of ASCII
+letters, digits, `_` and `-` (`local.wt-model.scratch`,
+`local.wt-model.serve.test`), at most 128 characters. Anything else is
+refused before launchd is asked anything: an empty value, the LiteLLM label
+`local.litellm.proxy`, another job's label (`homebrew.mxcl.ollama`,
+`com.apple.*`), and any value with a slash, whitespace, a control character
+or an empty segment. Under a refused value the platform row says why
+(`WT_MODEL_LABEL="..." is refused: ...; unset it, or name a scratch label such
+as local.wt-model.scratch`), no plist is read, every plan that would touch the
+agent is refused and `s`, `x` and `R` fail with the same text; the real label
+is never used in its place.
+
+A scratch label still lives in this user's `gui/<uid>` domain and, unless told
+otherwise, listens on the default port: give its setup a listen address of
+its own (the Setup tab's listen field), or the scratch server and the real one
+fight over the port.
+
+When `HOME` is not this user's home (the account database's, which `HOME` does
+not move) or a set `XDG_CONFIG_HOME` is not `<that home>/.config`, while the
+label is still `local.wt-model.serve`, every plan that acts on the agent says
+so (a setup plan as a note; a restart or rotate plan as a `warning:`), for
+example: `HOME is /tmp/scratch, not this user's home /Users/user_name, but
+the LaunchAgent label is still local.wt-model.serve: the launchctl steps here
+act on this machine's own model server, not a scratch one; to keep a scratch
+run off it, set WT_MODEL_LABEL to a scratch label such as
+local.wt-model.scratch (and give it a listen address of its own)`. The Setup
+tab's agent rows add the same fact as a warning. It is a warning only:
+nothing is refused for it.
+
 ## `wt-model model`
 
 `wt-model model` opens the Models tab: the models in this host's

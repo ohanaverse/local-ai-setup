@@ -899,7 +899,7 @@ func (m *model) applySetupControlled(msg setupControlledMsg) tea.Cmd {
 	if msg.err != nil {
 		st.status = msg.action.String() + " failed: " + editorkit.Scrub(msg.err.Error())
 	} else {
-		st.status = modelsetup.AgentLabel + " " + controlWords[msg.action][1]
+		st.status = st.state.Agent.ServeLabel() + " " + controlWords[msg.action][1]
 		if msg.action == modelsetup.ControlStart || msg.action == modelsetup.ControlRestart {
 			st.settle, st.settled = setupSettleTries, st.status
 		}

@@ -152,9 +152,14 @@ func agentLines(st modelsetup.State) []editorkit.Line {
 			facts = append(facts, "not running")
 		}
 	}
-	lines := []editorkit.Line{{Label: "agent", Text: modelsetup.AgentLabel + ": " + strings.Join(facts, ", "), Tone: editorkit.ToneNone}}
+	lines := []editorkit.Line{{Label: "agent", Text: a.ServeLabel() + ": " + strings.Join(facts, ", "), Tone: editorkit.ToneNone}}
 	if a.Err != "" {
 		lines = append(lines, editorkit.Line{Label: "", Text: "problem: " + editorkit.Scrub(a.Err), Tone: editorkit.ToneBad})
+	}
+	if a.Redirect != "" {
+		// Start, stop and restart here act on the real agent too (#796).
+		lines = append(lines, editorkit.Line{Label: "", Text: editorkit.Scrub(a.Redirect) + ", but this is the real agent: set " +
+			modelsetup.LabelEnv + " for a scratch one", Tone: editorkit.ToneWarn})
 	}
 	if l := st.Listener; l.PID != 0 && !l.Ours {
 		lines = append(lines, editorkit.Line{Label: "", Text: fmt.Sprintf("port %d is held by pid %d, not the agent", l.Port, l.PID), Tone: editorkit.ToneWarn})
