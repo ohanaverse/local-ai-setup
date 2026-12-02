@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -182,11 +183,15 @@ func formProviders(cfg *config.Config) []string {
 }
 
 // formFamilies are the families the registry already uses, offered as
-// suggestions for the Family field.
+// suggestions for the Family field. A family holding a control character
+// (a hand-edited registry) is left out (#818): bubbles draws the rest of a
+// matched suggestion as it is, so it would reach the terminal, and the text
+// input cannot hold it (SetValue drops the control characters), so accepting
+// it would write a different family than the registry's.
 func formFamilies(cfg *config.Config) []string {
 	var fams []string
 	for _, m := range cfg.Models {
-		if m.Family != "" && !slices.Contains(fams, m.Family) {
+		if m.Family != "" && !strings.ContainsFunc(m.Family, unicode.IsControl) && !slices.Contains(fams, m.Family) {
 			fams = append(fams, m.Family)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/list"
@@ -1463,9 +1464,10 @@ func escapeModelsEditor(t *testing.T, width, height int) (*tabMachine, *model) {
 // detail block, the load error, the remove prompt and its refusals and
 // outcomes, the form's title, refusal and saved status, and the form's
 // Provider row and choice — is made printable (visible) where it is stored
-// or drawn, so an id, a provider id, a family, a tag or a writer's refusal
-// carrying a terminal escape from a hand-edited registry never reaches the
-// terminal, where it could recolour or rewrite the screen.
+// or drawn, and a family holding a control character is never offered as
+// the Family field's suggestion, so an id, a provider id, a family, a tag or
+// a writer's refusal carrying a terminal escape from a hand-edited registry
+// never reaches the terminal, where it could recolour or rewrite the screen.
 // Each path is driven through Update and checked in View at 80x24 and 40x12.
 func TestModelsTabStatusesNeverDrawAnEscape(t *testing.T) {
 	for _, sz := range [][2]int{{80, 24}, {40, 12}} {
@@ -1598,6 +1600,22 @@ func TestModelsTabStatusesNeverDrawAnEscape(t *testing.T) {
 			t.Fatalf("%dx%d: the add form offers no provider %q (on %q)", w, h, evilProvider, got)
 		}
 		assertNoEscape(t, "add form, escaped provider", "", m, w, h)
+
+		// The add form's Family field with a prefix of a family that
+		// carries an escape typed: the field offers no such suggestion, so
+		// its completion never draws one (bubbles draws a suggestion's
+		// rest as it is) and accepting one never writes a different family.
+		_, m = escapeModelsEditor(t, w, h)
+		m = moveTo(t, keys(t, m, "n"), mfFamily)
+		m = typeText(t, m, "fa")
+		if got := m.models.form.text[mfFamily].AvailableSuggestions(); slices.ContainsFunc(got, func(s string) bool { return strings.ContainsFunc(s, unicode.IsControl) }) {
+			t.Errorf("%dx%d: the Family field offers a family with a control character: %q", w, h, got)
+		}
+		assertNoEscape(t, "add form, family suggestion", "", m, w, h)
+		m = keys(t, m, "right")
+		if got := m.models.form.value(mfFamily); got != "fa" {
+			t.Errorf("%dx%d: right on Family = %q, want the typed %q kept", w, h, got, "fa")
+		}
 	}
 	// A load error that is an errors.Join of several faults keeps its line
 	// breaks: only the other control characters are replaced.

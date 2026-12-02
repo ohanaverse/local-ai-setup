@@ -206,10 +206,13 @@
   the `saved`/`added`/`no change to` status are made printable where they are
   stored or drawn, so an id or a provider id with an escape sequence from a
   hand-edited registry reads with a `?` for each control character (a save
-  still sends the provider id as the registry holds it). A multi-line refusal
-  or load error keeps its line breaks, and on the Aliases tab a refused save
-  and a refused target edit now keep theirs too, instead of drawing each break
-  as `?` (Refs #818).
+  still sends the provider id as the registry holds it). The Family field no
+  longer offers a family holding a control character as a suggestion: its
+  completion drew the escape as it is, and accepting it wrote a different
+  family than the registry's (the field drops control characters). A
+  multi-line refusal or load error keeps its line breaks, and on the Aliases
+  tab a refused save and a refused target edit now keep theirs too, instead
+  of drawing each break as `?` (Refs #818).
 - `wt usage` showed `$0.00` for every ollama cloud and OpenRouter model, and a
   registry price change reached no route. A database route's token prices
   (`input_cost_per_token`, `output_cost_per_token` and the two cache keys)
