@@ -195,8 +195,7 @@
   screens already were, so an id or an error that quotes one with an escape
   sequence from a hand-edited registry reads with a `?` for each control
   character instead of reaching the terminal. A multi-line load error keeps
-  its line breaks. The Models tab's older raw stores are not covered by this
-  entry (they stay a follow-up) (Refs #813).
+  its line breaks. The Models tab is covered by the next entry (Refs #813).
 - The Models tab of `wt-model model` no longer prints a control character
   from the registry either: a row's id, family and location in the table, the
   detail block under it (id, provider, tags, target, draft, path), the remove
