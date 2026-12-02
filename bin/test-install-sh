@@ -52,7 +52,7 @@ make_tools() {
     # Stub go: `build -o X ...` writes a stub program to X; `version` prints a version line.
     cat > "$dir/go" <<'STUB'
 #!/bin/sh
-echo "$*" >> "$GO_LOG"
+echo "$* GOTOOLCHAIN=${GOTOOLCHAIN:-unset}" >> "$GO_LOG"
 case $1 in
     version) echo "go version go${GO_VERSION} linux/arm64" ;;
     build)
@@ -179,8 +179,9 @@ case $out in (*"linux/arm64"*) ;; (*) fail "happy: output does not name linux/ar
 case $out in (*"not on your PATH"*) fail "happy: warned about PATH though the prefix is on it: $out" ;; esac
 [ ! -s "$d/codesign.log" ] || fail "happy: codesign ran on Linux: $(cat "$d/codesign.log")"
 if grep -q 'wt-model' "$d/go.log"; then fail "happy: go was asked to build wt-model"; fi
-# GOTOOLCHAIN=local reaches the build: not visible from the stub, so check the script text.
-grep -q 'GOTOOLCHAIN=local' "$root/install.sh" || fail "happy: install.sh never sets GOTOOLCHAIN=local"
+# The exported GOTOOLCHAIN=local reaches go through make: the stub logs it on every call.
+grep -q '^build .* GOTOOLCHAIN=local$' "$d/go.log" || fail "happy: go build did not run with GOTOOLCHAIN=local: $(cat "$d/go.log")"
+[ -f "$d/home/.local/share/local-ai-setup/.local-ai-install" ] || fail "happy: install marker missing from the source tree"
 
 # --- amd64: x86_64 maps to amd64.
 setup_case amd64 "claude"
@@ -290,6 +291,65 @@ for pct in 50 90; do
 done
 # The last line is the call that starts everything, and nothing else is outside a function.
 [ "$(tail -n 1 "$root/install.sh")" = 'main "$@"' ] || fail "install.sh: the last line is not main \"\$@\""
+
+# --- srcguard: --src is replaced only when empty/absent or an earlier install of ours (marker, no .git).
+setup_case srcguard "claude"
+sg="$scratch/srcguard"
+seed_src() { # DIR [marker] [git] -> a tree that looks like a checkout of the repo
+    mkdir -p "$1/wt"
+    echo "module x" > "$1/wt/go.mod"
+    echo "precious" > "$1/notes.txt"
+    if [ "$2" = marker ]; then echo "HEAD" > "$1/.local-ai-install"; fi
+    if [ "$3" = git ]; then mkdir -p "$1/.git"; echo "ref: refs/heads/main" > "$1/.git/HEAD"; fi
+    return 0
+}
+guard_case() { # NAME MARKER GIT -> run with --src pointing at a seeded tree; must be refused and untouched
+    local n=$1 s="$sg/src-$1"
+    rm -rf "$s" "$s.before"
+    seed_src "$s" "$2" "$3"
+    cp -R "$s" "$s.before"
+    run_sh srcguard "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 \
+        LOCAL_AI_TARBALL_URL="file://$tarball_a" -- --src "$s" --prefix "$sg/prefix-$n"
+    [ "$(rc_of srcguard)" = 1 ] || fail "srcguard $n: exit $(rc_of srcguard), want 1: $(out_of srcguard)"
+    case $(out_of srcguard) in (*"$s"*) ;; (*) fail "srcguard $n: message does not name $s: $(out_of srcguard)" ;; esac
+    diff -r "$s.before" "$s" > /dev/null 2>&1 || fail "srcguard $n: the directory was changed"
+    [ ! -e "$sg/prefix-$n/wt" ] || fail "srcguard $n: wt was installed"
+}
+guard_case checkout nomarker git      # (a) a checkout: .git and wt/go.mod, no marker
+guard_case markergit marker git       # (b) marker and .git: still refused
+guard_case foreign nomarker nogit     # a non-empty directory that is not ours
+# (c) a real previous install (marker, no .git) is replaced; (d) an empty directory is fine.
+s="$sg/src-prev"
+seed_src "$s" marker nogit
+run_sh srcguard "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 \
+    LOCAL_AI_TARBALL_URL="file://$tarball_a" -- --src "$s" --prefix "$sg/prefix-prev"
+[ "$(rc_of srcguard)" = 0 ] || fail "srcguard prev: exit $(rc_of srcguard): $(out_of srcguard)"
+[ -f "$s/marker-a" ] && [ ! -e "$s/notes.txt" ] || fail "srcguard prev: the previous install was not replaced"
+[ -f "$s/.local-ai-install" ] || fail "srcguard prev: the marker is missing from the new tree"
+mkdir -p "$sg/src-empty"
+run_sh srcguard "$root/install.sh" "$tools" "" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 \
+    LOCAL_AI_TARBALL_URL="file://$tarball_a" -- --src "$sg/src-empty" --prefix "$sg/prefix-empty"
+[ "$(rc_of srcguard)" = 0 ] || fail "srcguard empty: exit $(rc_of srcguard): $(out_of srcguard)"
+[ -f "$sg/src-empty/marker-a" ] || fail "srcguard empty: tree not installed into the empty directory"
+
+# --- tmpenv: an inherited TMP_DIR (or LOCAL_AI_TMP) is never deleted, whatever way the script exits.
+setup_case tmpenv "claude"
+keep="$scratch/tmpenv/keep"
+mkdir -p "$keep"
+echo "precious" > "$keep/file"
+tmp_case() { # LABEL TOOLSDIR VAR=VALUE... -- args
+    local label=$1 tdir=$2; shift 2
+    run_sh tmpenv "$root/install.sh" "$tdir" "" TMP_DIR="$keep" LOCAL_AI_TMP="$keep" "$@"
+    [ "$(cat "$keep/file" 2> /dev/null)" = precious ] || { fail "tmpenv $label: the inherited TMP_DIR was deleted"; mkdir -p "$keep"; echo precious > "$keep/file"; }
+}
+tmp_case help "$tools" -- --help
+tmp_case badflag "$tools" -- --bogus
+tmp_case platform "$tools" FAKE_UNAME_S=FreeBSD FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+tmp_case prereq "$tools_notarmake" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+tmp_case srcrefused "$tools" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a" -- --src /
+tmp_case badurl "$tools" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$scratch/missing.tar.gz"
+tmp_case happy "$tools" FAKE_UNAME_S=Linux FAKE_UNAME_M=arm64 LOCAL_AI_TARBALL_URL="file://$tarball_a"
+[ "$(rc_of tmpenv)" = 0 ] || fail "tmpenv happy: exit $(rc_of tmpenv): $(out_of tmpenv)"
 
 # --- oldgo: Task 3 replaces this with a toolchain download. Too old a go -> exit 1 naming both versions.
 setup_case oldgo "claude"

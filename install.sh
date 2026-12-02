@@ -40,8 +40,9 @@ EOF
 
 # cleanup -> removes the temp directory; runs on every exit.
 cleanup() {
-    if [ -n "${TMP_DIR:-}" ]; then
-        rm -rf "$TMP_DIR"
+    # LOCAL_AI_TMP is set empty first thing in main and then only to a directory this script made.
+    if [ -n "${LOCAL_AI_TMP:-}" ]; then
+        rm -rf "$LOCAL_AI_TMP"
     fi
 }
 
@@ -83,9 +84,9 @@ fetch_source() {
     url=${LOCAL_AI_TARBALL_URL:-https://codeload.github.com/ohanaverse/local-ai-setup/tar.gz/$LOCAL_AI_REF}
     parent=$(dirname "$LOCAL_AI_SRC")
     mkdir -p "$parent" || die "cannot create $parent"
-    TMP_DIR=$(mktemp -d "$parent/.local-ai-install.XXXXXX") || die "cannot create a temp directory in $parent"
-    tarball="$TMP_DIR/source.tar.gz"
-    extract="$TMP_DIR/extract"
+    LOCAL_AI_TMP=$(mktemp -d "$parent/.local-ai-install.XXXXXX") || die "cannot create a temp directory in $parent"
+    tarball="$LOCAL_AI_TMP/source.tar.gz"
+    extract="$LOCAL_AI_TMP/extract"
 
     printf 'Downloading %s\n' "$url"
     curl -fsSL --retry 3 -o "$tarball" "$url" < /dev/null || die "download failed: $url"
@@ -96,16 +97,21 @@ fetch_source() {
         die "the download is not the local-ai-setup source tree (no Makefile and wt/go.mod): $url"
     fi
 
-    # Never rm -rf something that is not a previous install of ours.
+    # Never rm -rf something that is not a previous install of ours: an existing non-empty directory
+    # needs the marker this script writes below, and a directory with a .git is never replaced (a
+    # developer's checkout has wt/go.mod too).
     if [ -e "$LOCAL_AI_SRC" ] || [ -L "$LOCAL_AI_SRC" ]; then
-        if [ -d "$LOCAL_AI_SRC" ] && [ ! -L "$LOCAL_AI_SRC" ] && [ -f "$LOCAL_AI_SRC/wt/go.mod" ]; then
-            :
-        elif [ -d "$LOCAL_AI_SRC" ] && [ ! -L "$LOCAL_AI_SRC" ] && [ -z "$(ls -A "$LOCAL_AI_SRC")" ]; then
-            :
-        else
-            die "$LOCAL_AI_SRC exists and is not a previous install (no wt/go.mod); choose another --src"
+        if [ -L "$LOCAL_AI_SRC" ] || [ ! -d "$LOCAL_AI_SRC" ]; then
+            die "$LOCAL_AI_SRC exists and is not a directory; choose another --src"
+        fi
+        if [ -e "$LOCAL_AI_SRC/.git" ] || [ -L "$LOCAL_AI_SRC/.git" ]; then
+            die "$LOCAL_AI_SRC contains a .git (a checkout, not an install); choose another --src"
+        fi
+        if [ -n "$(ls -A "$LOCAL_AI_SRC")" ] && [ ! -f "$LOCAL_AI_SRC/$MARKER" ]; then
+            die "$LOCAL_AI_SRC is not empty and has no $MARKER (not made by this installer); choose another --src"
         fi
     fi
+    printf '%s\n' "$LOCAL_AI_REF" > "$extract/$MARKER" || die "cannot write $extract/$MARKER"
     rm -rf "$LOCAL_AI_SRC" || die "cannot remove the previous $LOCAL_AI_SRC"
     mv "$extract" "$LOCAL_AI_SRC" || die "cannot move the new tree to $LOCAL_AI_SRC"
 }
@@ -198,6 +204,9 @@ abs_path() {
 
 main() {
     set -eu
+    # Set before the trap: cleanup removes this directory, so an inherited value must never reach it.
+    LOCAL_AI_TMP=""
+    MARKER=.local-ai-install
     trap cleanup EXIT
     trap 'exit 1' INT TERM HUP
 
