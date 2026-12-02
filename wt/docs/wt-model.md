@@ -1213,8 +1213,9 @@ claiming no file holds it, and no file is scanned.
 fingerprint XXXXXXXX (server not restarted)`, that the running server still
 holds the old token, and prints the `wt-model serve --listen ...` command to
 restart by hand (`wt-model restart` does it). Run from inside a session that
-uses this server, any rotate warns on stderr (`wt-model: warning: ...`) that
-the restart cuts that session's own model; it never refuses for that.
+uses this server, any rotate warns in the plan on stdout (a `warning: ` line
+under `left alone and notes:`, not repeated on stderr) that the restart cuts
+that session's own model; it never refuses for that.
 
 | Exit | Meaning |
 |---|---|
