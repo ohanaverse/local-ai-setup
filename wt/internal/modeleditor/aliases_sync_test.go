@@ -1016,3 +1016,104 @@ func TestSyncDiffOverrideNoteFits(t *testing.T) {
 		assertChangesShown(t, m, w, h)
 	}
 }
+
+// TestSyncDiffMarksEachCutRunAndCountsEntries pins the cut's markers (#811):
+// two runs of "=" lines split by a changed line each give way behind their
+// own marker, at the place they were, and a marker counts the diff's lines it
+// stands for, not the rows they took (a 90-character id wraps to two rows and
+// is one line). One marker for both runs sat at the first and let the second
+// vanish with nothing in its place, and a row count overstated the cut.
+func TestSyncDiffMarksEachCutRunAndCountsEntries(t *testing.T) {
+	tm := newTabMachine(t, syncTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 80, 10)
+	al := &m.aliases
+	al.phase, al.targetsID = aliasesSyncDiff, "alias/claude-opus"
+	al.sync = syncScreen{sources: []string{"alias/open-pro"}, src: "alias/open-pro", diff: modeladmin.SyncDiff{
+		Lines: []modeladmin.SyncLine{
+			{Kind: modeladmin.SyncKept, Model: "claude-opus-5-5", Order: 1},
+			{Kind: modeladmin.SyncAdded, Model: "ollama/b", Order: 2},
+			{Kind: modeladmin.SyncSame, Model: longTargetID, Order: 3},
+			{Kind: modeladmin.SyncSame, Model: "openrouter/s02", Order: 4},
+			{Kind: modeladmin.SyncRemoved, Model: "ollama/a", Order: 5},
+			{Kind: modeladmin.SyncSame, Model: "openrouter/s03", Order: 6},
+			{Kind: modeladmin.SyncSame, Model: "openrouter/s04", Order: 7},
+			{Kind: modeladmin.SyncSame, Model: "openrouter/s05", Order: 8},
+			{Kind: modeladmin.SyncAdded, Model: "openrouter/small", Order: 9},
+		},
+		Changed: true,
+	}}
+	msg, approvable := m.syncDiffLayout()
+	want := []string{
+		"Sync alias/claude-opus from alias/open-pro",
+		"= 1:claude-opus-5-5 (kept)",
+		"+ 2:ollama/b",
+		"… 2 unchanged lines not shown …",
+		"- 5:ollama/a",
+		"… 3 unchanged lines not shown …",
+		"+ 9:openrouter/small",
+		"Apply? [y/N]",
+	}
+	if got := strings.Split(ansi.Strip(msg), "\n"); !approvable || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("approvable = %v, diff:\n%s\nwant:\n%s", approvable, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	assertFits(t, "two cut runs", m.View(), 80, 10)
+}
+
+// TestSyncDiffTooSmallFrameKeepsItsSentence pins the "does not fit" frame at
+// very short heights (#811, seen at 40x6): the frame is never cut in its
+// middle, so the opening sentence (or its short form) and the row count stay
+// whole, and the title is drawn whole, source id included, or not at all; at
+// 40x6 both fit. The generic cut used to keep half the title and the end of
+// the sentence, so the screen named neither the sync nor what was wrong.
+func TestSyncDiffTooSmallFrameKeepsItsSentence(t *testing.T) {
+	for _, c := range []struct{ reg, dest, src string }{
+		{tallSyncRegistry, tallSyncAlias, "alias/src-six"},
+		{wideSyncRegistry, "alias/claude-wide", "alias/src-wide"},
+	} {
+		tm := newTabMachine(t, c.reg)
+		m := aliasEditor(t, tm, defaultAliasMachine(), 120, 40)
+		m = openDiff(t, m, c.dest, c.src)
+		title := flat("Sync " + c.dest + " from " + c.src)
+		for h := 3; h <= 12; h++ {
+			m = send(t, m, tea.WindowSizeMsg{Width: 40, Height: h})
+			v := m.View()
+			assertFits(t, "too-small frame", v, 40, h)
+			plain := flat(ansi.Strip(v))
+			if strings.Contains(plain, "Apply?[y/N]") {
+				continue
+			}
+			if strings.Contains(plain, "linesnotshown") {
+				t.Errorf("40x%d: the frame is cut:\n%s", h, v)
+			}
+			if !strings.Contains(plain, flat("This diff does not fit this window: enlarge it to review and approve (needs")) && !strings.Contains(plain, flat("Enlarge to review (needs")) {
+				t.Errorf("40x%d: the opening sentence is not whole:\n%s", h, v)
+			}
+			var rows int
+			if i := strings.Index(plain, "(needs"); i < 0 {
+				t.Errorf("40x%d: no row count:\n%s", h, v)
+			} else if _, err := fmt.Sscanf(plain[i+len("(needs"):], "%drows)", &rows); err != nil {
+				t.Errorf("40x%d: the row count is not whole:\n%s", h, v)
+			}
+			if strings.Contains(plain, "Sync") && !strings.Contains(plain, title) {
+				t.Errorf("40x%d: the title is drawn in part:\n%s", h, v)
+			}
+			if h == 6 && !strings.Contains(plain, title) {
+				t.Errorf("40x6: the title should be drawn whole:\n%s", v)
+			}
+			if !strings.Contains(plain, "anykeybutyback") {
+				t.Errorf("40x%d: the hint should say any key but y goes back:\n%s", h, v)
+			}
+		}
+	}
+}
+
+// TestSyncDiffTooSmallHintsSayAnyKeyGoesBack pins every width's hint for a
+// diff that does not fit (#811): each variant says that any key but y goes
+// back. The narrow ones said only "esc back", as if other keys did nothing.
+func TestSyncDiffTooSmallHintsSayAnyKeyGoesBack(t *testing.T) {
+	for _, h := range syncDiffTooSmallHints {
+		if !strings.Contains(h, "but y") {
+			t.Errorf("hint %q does not say any key but y goes back", h)
+		}
+	}
+}

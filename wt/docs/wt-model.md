@@ -1603,14 +1603,19 @@ and, when the alias's own window is above what a target after the sync can
 hold, the override note the form and `a` show before `y` (`alias/x: 200,000 is
 above target m at 131,072; a session may compact too late on it`). `y` writes; every other key, `q` included, goes back to the
 pick screen, and `Ctrl+C` quits. A terminal too short for the whole diff gives
-up the blank lines, then only the `=` lines (and then the title), behind one
-line that counts them (`… 3 unchanged lines not shown …`, or `… title + 3
-unchanged lines not shown …`); the `+`, `-` and `~` lines, the notes, the
-shrink sentence and the question are never cut. When even those do not fit,
-the question is replaced by `This diff does not fit this window: enlarge it to
-review and approve (needs N rows).`, the hint line by `any key but y back ·
-ctrl+c quit`, and `y` writes nothing until the window is large enough (the
-screen asks again as soon as it is); any other key still goes back. A sync that would leave the alias as it is
+up the blank lines, then only the `=` lines (and then the title): each run of
+adjacent lines given up becomes one line, where the run was, that counts the
+diff's lines in it (not the rows they wrapped to): `… 3 unchanged lines not
+shown …`, or `… title + 3 unchanged lines not shown …` when the run starts at
+the title. The `+`, `-` and `~` lines, the notes (the override note among
+them), the shrink sentence and the question are never cut. When even those do
+not fit, the question is replaced by `This diff does not fit this window:
+enlarge it to review and approve (needs N rows).` after the title, and a
+shorter terminal gets `Enlarge to review (needs N rows).` after the title, then
+either sentence alone (never part of the title or of a sentence); the hint line
+says `any key but y back · ctrl+c quit` (narrower: `any key but y back`), and
+`y` writes nothing until the window is large enough (the screen asks again as
+soon as it is); any other key still goes back. A sync that would leave the alias as it is
 says `no change: alias/x already matches alias/y` and goes back to the list.
 
 The rule of a sync (`modeladmin.SyncFrom`):
