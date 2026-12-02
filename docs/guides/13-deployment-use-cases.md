@@ -11,7 +11,7 @@
 
 ## Install the wt client without the repo
 
-A session machine or VM needs only the client, and it needs no checkout of this repository for it. `install.sh` at the repo root downloads a ref's source, builds the client and installs it; it is for macOS and Linux and never prompts:
+A session machine or VM needs only the client, and it needs no checkout of this repository for it. `install.sh` at the repo root downloads a ref's source, builds the client and installs it; its platform check accepts macOS and Linux (arm64 or amd64; see the platform status at the end of this section for what has actually run) and it never prompts:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash
@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/inst
 
 **Then point the session at the model server.** Run `wt config` and choose the Mode tab's `remote`, then import the server's token into `~/.config/agent-wt/remote-model-server.token`: run `wt-model token copy-to` on the host (use case 2 below) or copy the token file, mode 0600 (step 1 and use case 3 below).
 
-Platform status: built, not run on macOS or Linux.
+Platform status: macOS arm64 run on 2026-12-02 (scratch `HOME`; once with a `go` on `PATH` that was new enough and once with no `go` on `PATH`, so the installer downloaded Go; the in-place re-run was done with the `PATH` go); Linux cross-compiled for arm64 and amd64, not run.
 
 ## TL;DR — both on one machine
 

@@ -1,6 +1,6 @@
 # Repo-less client install — design
 
-Date: 2026-12-02. Status: approved by the user in conversation; not yet planned or built.
+Date: 2026-12-02. Status: implemented (`install.sh`, `make install-client`); what has run on which platform is the platform status line in guide 13, "Install the wt client without the repo".
 
 ## Intent and why
 
