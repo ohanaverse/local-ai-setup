@@ -280,11 +280,12 @@ func syncDiffLine(l modeladmin.SyncLine) (mark, text string) {
 // syncDiffTooSmall is the line that stands in for the question when the
 // diff's changed lines, notes, shrink sentence and question cannot all be
 // drawn: rows is the terminal height that would show them.
-// syncDiffTooSmallShort is its short form, for a terminal too short for it.
 func syncDiffTooSmall(rows int) string {
 	return "This diff does not fit this window: enlarge it to review and approve (needs " + strconv.Itoa(rows) + " rows)."
 }
 
+// syncDiffTooSmallShort is syncDiffTooSmall's short form, for a terminal too
+// short for it.
 func syncDiffTooSmallShort(rows int) string {
 	return "Enlarge to review (needs " + strconv.Itoa(rows) + " rows)."
 }
