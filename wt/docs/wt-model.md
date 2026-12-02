@@ -1363,8 +1363,11 @@ tab shows `LiteLLM routes pending (sync on quit)` once it has written.
 The table: ALIAS, CTX
 (the window the alias declares, abbreviated like the Models tab's: its own `context_window`, else the smallest over its targets, a target with none stated counting at 262144 and marked `*` (`262k*`); `-` only when none can be worked out, such as a target the registry cannot use), TARGETS (`1:model,2:model`, lowest order tried first; CTX comes first so it shows before a long targets text), ROUTED (`yes`
 when LiteLLM's database has a row for it, `no`, `?` when the database was not
-read; a footer line says why: no proxy pair is set, naming `wt-model litellm
-set`, or the read failed, with its error) and SESSIONS (client sessions of the running
+read; a footer line says why: the proxy pair could not be loaded (an
+unparseable wt-model home `config.toml`, a dangling link, a key file others
+can read or one that cannot be read), with the load's error and its fix; the pair is
+incomplete, a url or a key missing, or no pair is set, each naming
+`wt-model litellm set`; or the read failed, with its error) and SESSIONS (client sessions of the running
 model server using it; `-` with no server, `?` when a running server's
 sessions could not be read). A narrow terminal first cuts TARGETS, down to 12
 columns, losing the end of long rows to an ellipsis, and only then gives up
