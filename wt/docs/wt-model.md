@@ -1368,7 +1368,9 @@ model server using it; `-` with no server, `?` when a running server's
 sessions could not be read). A narrow terminal first cuts TARGETS, down to 12
 columns, losing the end of long rows to an ellipsis, and only then gives up
 SESSIONS, then ROUTED, never ALIAS, CTX or TARGETS; TARGETS takes back
-whatever room the columns kept leave. Under the table is the selected alias's detail: its
+whatever room the columns kept leave. A table longer than the terminal is
+paged (`←`/`→`), and the line under it says which page shows (`page 1 of 2`);
+the targets screen's table does the same. Under the table is the selected alias's detail: its
 id, a redirect (`redirects to alias/new`), its targets whole, and, for an alias
 the registry cannot use, `unusable:` with the reason (`config.AliasFault`'s
 text).

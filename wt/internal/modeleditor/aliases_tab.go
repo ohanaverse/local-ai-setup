@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/list"
+	"github.com/charmbracelet/bubbles/paginator"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
@@ -274,7 +275,16 @@ func buildAliasesList(theme themes.Theme, views []modeladmin.AliasView, cells []
 	// short enough at 40 columns without it.
 	l.SetFilteringEnabled(false)
 	l.DisableQuitKeybindings()
+	labelPages(&l)
 	return l, cols, tW
+}
+
+// labelPages makes l's pager say "page N of M" in place of bubbles' dots, an
+// unlabeled "••" whose current page shows only in colour (#811). A list on
+// one page draws no pager either way.
+func labelPages(l *list.Model) {
+	l.Paginator.Type = paginator.Arabic
+	l.Paginator.ArabicFormat = "page %d of %d"
 }
 
 // selectedAlias is the row under the cursor.

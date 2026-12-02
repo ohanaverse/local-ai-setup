@@ -201,6 +201,7 @@ func buildTargetsList(theme themes.Theme, reviews []modeladmin.TargetReview, now
 	// No filter: an alias holds a handful of targets.
 	l.SetFilteringEnabled(false)
 	l.DisableQuitKeybindings()
+	labelPages(&l)
 	return l, cols, widths[tcModel]
 }
 

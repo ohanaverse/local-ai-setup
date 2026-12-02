@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1500,4 +1501,38 @@ func firstLineWith(view, s string) string {
 		}
 	}
 	return ""
+}
+
+// TestAliasesTablesLabelTheirPages pins the pager of the Aliases list and the
+// targets table (#811) at 40/80/120 columns by 12/24/50 rows: a table on
+// several pages says "page N of M", never the bare dots bubbles draws by
+// default (an unlabeled "••" at 40 columns, whose current page shows only in
+// colour), and one on a single page draws no pager at all.
+func TestAliasesTablesLabelTheirPages(t *testing.T) {
+	tm := newTabMachine(t, fitReviewRegistry)
+	for _, sz := range tabSizes {
+		w, h := sz[0], sz[1]
+		m := aliasEditor(t, tm, reviewMachine(), w, h)
+		check := func(name string, pages int) {
+			t.Helper()
+			view := ansi.Strip(m.View())
+			assertFits(t, name, m.View(), w, h)
+			if strings.Contains(view, "•") {
+				t.Errorf("%dx%d %s: unlabeled pager dots:\n%s", w, h, name, view)
+			}
+			want := "page 1 of " + strconv.Itoa(pages)
+			if pages > 1 && !strings.Contains(view, want) {
+				t.Errorf("%dx%d %s: want %q:\n%s", w, h, name, want, view)
+			}
+			if pages == 1 && strings.Contains(view, "page 1 of") {
+				t.Errorf("%dx%d %s: a single page needs no pager:\n%s", w, h, name, view)
+			}
+		}
+		check("list", m.aliases.list.Paginator.TotalPages)
+		m = openTargets(t, m, "alias/long")
+		check("targets", m.aliases.tg.list.Paginator.TotalPages)
+		if h == 12 && m.aliases.tg.list.Paginator.TotalPages < 2 {
+			t.Errorf("%dx%d: the fixture should page the targets table", w, h)
+		}
+	}
 }
