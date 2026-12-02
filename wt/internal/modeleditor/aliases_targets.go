@@ -488,23 +488,25 @@ func setTargetModelColumn(cols *tuilayout.Columns, w int) {
 }
 
 // fitTargets sizes the targets table to the room its frame leaves, as
-// fitAliases does the list: the columns that fit are chosen with MODEL at its
-// full width, and when the three that are never dropped are still wider than
-// the list, MODEL is cut to what is left (the detail shows the whole id).
+// fitAliases does the list: MODEL is cut to its floor (targetsMinModel)
+// before any column is dropped (#811), the columns that fit are chosen at
+// that width, and MODEL then takes back the room they leave, up to its full
+// width. A long id costs the other columns nothing while it can still be cut;
+// the detail shows it whole.
 func (m *model) fitTargets() {
 	al := &m.aliases
 	if m.tab != TabAliases || al.phase != aliasesTargets || m.width <= 0 || m.height <= 0 || !al.loaded || al.tg.cols == nil {
 		return
 	}
 	cols := al.tg.cols
-	setTargetModelColumn(cols, al.tg.modelWidth)
+	setTargetModelColumn(cols, min(al.tg.modelWidth, targetsMinModel))
 	tuilayout.FitTo(&al.tg.list, m.width, m.height, m.targetsFrames()...)
 	if len(al.tg.list.Items()) == 0 {
 		cols.Fit(al.tg.list.Width())
 	}
 	need := max(cols.Width(), utf8.RuneCountInString(cols.Header())+tuilayout.TitleRoom)
-	if over := need - al.tg.list.Width(); over > 0 {
-		setTargetModelColumn(cols, max(al.tg.modelWidth-over, targetsMinModel))
+	if spare := al.tg.list.Width() - need; spare > 0 {
+		setTargetModelColumn(cols, min(al.tg.modelWidth, cols.Widths[tcModel]+spare))
 	}
 	al.tg.list.Title = cols.Header()
 }

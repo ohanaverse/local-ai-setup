@@ -526,8 +526,8 @@ context_window = 262144
 // TestTargetsScreenFitsTheTerminal measures the screen at 40/80/120 columns
 // by 12/24/50 rows: never taller or wider than the terminal, ORD, MODEL and
 // TIER always there, a 90-character id cut in its row (its TIER cell still
-// shown) and whole in the detail, the below-window detail kept when the
-// WINDOW column is dropped, and an escape sequence in an id never drawn.
+// shown) and whole in the detail, the below-window detail kept whatever
+// columns are dropped, and an escape sequence in an id never drawn.
 func TestTargetsScreenFitsTheTerminal(t *testing.T) {
 	tm := newTabMachine(t, fitReviewRegistry)
 	for _, sz := range tabSizes {
@@ -572,8 +572,8 @@ func TestTargetsScreenFitsTheTerminal(t *testing.T) {
 		if !strings.Contains(flat(view), longTargetID) {
 			t.Errorf("%dx%d: the detail should show the whole id:\n%s", w, h, view)
 		}
-		if w == 40 && strings.Contains(header, "WINDOW") {
-			t.Errorf("40 columns should drop WINDOW: %q", header)
+		if w == 40 && strings.Contains(header, "PRICED") {
+			t.Errorf("40 columns should drop PRICED, the first to go: %q", header)
 		}
 		m = press(t, m, "down")
 		assertFits(t, name+", small selected", m.View(), w, h)
@@ -1368,5 +1368,60 @@ context_window = 262144`, 1)
 	m = selectTarget(t, press(t, m, "up", "up", "up", "up"), "openrouter/big")
 	if v := flatView(m.View()); strings.Contains(v, "names no registry model") {
 		t.Errorf("a known target must not say it names no registry model:\n%s", m.View())
+	}
+}
+
+// targetsHeader is the targets table's header line in view, "" when none.
+func targetsHeader(view string) string {
+	for _, l := range strings.Split(ansi.Strip(view), "\n") {
+		if strings.HasPrefix(l, "ORD") && strings.Contains(l, "MODEL") {
+			return l
+		}
+	}
+	return ""
+}
+
+// TestTargetsLongIDIsCutBeforeAColumnIsDropped pins the targets table's width
+// rule (#811) at 40/80/120 columns by 12/24/50 rows, scores missing: MODEL is
+// cut toward its floor before any column is dropped, so a 90-character id no
+// longer costs every row its CONF, IN/OUT, PRICED and WINDOW cells (with no
+// scores the table then showed no data at all), and MODEL takes back the room
+// the kept columns leave. The drop order stays PRICED, CONF, IN/OUT, WINDOW.
+func TestTargetsLongIDIsCutBeforeAColumnIsDropped(t *testing.T) {
+	tm := newTabMachine(t, fitReviewRegistry)
+	for _, sz := range tabSizes {
+		w, h := sz[0], sz[1]
+		am := reviewMachine()
+		am.joiner, am.scoresNote = nil, "no scores file"
+		m := aliasEditor(t, tm, am, w, h)
+		m = openTargets(t, m, "alias/long")
+		assertFits(t, "alias/long", m.View(), w, h)
+		header := targetsHeader(m.View())
+		want := []string{"ORD", "MODEL", "TIER", "CONF", "IN/OUT", "PRICED", "WINDOW"}
+		gone := []string{}
+		if w == 40 {
+			want, gone = []string{"ORD", "MODEL", "TIER", "WINDOW"}, []string{"PRICED", "CONF", "IN/OUT"}
+		}
+		for _, col := range want {
+			if !strings.Contains(header, col) {
+				t.Errorf("%dx%d: %s should be kept with MODEL cut: %q\n%s", w, h, col, header, m.View())
+			}
+		}
+		for _, col := range gone {
+			if strings.Contains(header, col) {
+				t.Errorf("%dx%d: %s should be dropped: %q", w, h, col, header)
+			}
+		}
+		// The long id's own row still carries data with no scores.
+		for _, row := range targetCells(t, m.View()) {
+			if row["ORD"] == "1" && (row["WINDOW"] != "262k" || w >= 80 && row["IN/OUT"] != "-/-") {
+				t.Errorf("%dx%d: the long id's row = %v, want WINDOW 262k (and IN/OUT -/- from 80 columns)\n%s", w, h, row, m.View())
+			}
+		}
+		// MODEL takes the room the kept columns leave: the header reaches
+		// the list's edge less the title's room.
+		if cols := m.aliases.tg.cols; cols.Widths[tcModel] <= targetsMinModel {
+			t.Errorf("%dx%d: MODEL is %d wide, want it widened past the floor into the spare room", w, h, cols.Widths[tcModel])
+		}
 	}
 }

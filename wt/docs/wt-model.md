@@ -1440,11 +1440,12 @@ window as the exact number of tokens and whether it is below the alias's, its pr
 stated, output, and whether a time-priced row applies), its pricing stamp with
 the date, and one `scores:` line when scores or the identity catalog are
 unavailable; for a target the registry has no model for, the line `names no
-registry model` stands in for the window, price and stamp. A narrow terminal gives up PRICED first, then CONF, then IN/OUT,
-then WINDOW; ORD, MODEL and TIER are kept, and MODEL is cut in the middle only
-when those three do not fit, as on the Models tab: the cell keeps the start of
-the id and its end, where two variants of one model differ (`-4bit`, `-6bit`),
-and the detail shows the id whole. A short terminal
+registry model` stands in for the window, price and stamp. A narrow terminal
+first cuts MODEL, down to 12 columns, and only then gives up PRICED, then CONF,
+then IN/OUT, then WINDOW; ORD, MODEL and TIER are kept, and MODEL takes back
+whatever room the columns kept leave. MODEL is cut in the middle, as on the
+Models tab: the cell keeps the start of the id and its end, where two variants
+of one model differ (`-4bit`, `-6bit`), and the detail shows the id whole. A short terminal
 gives up the blank lines, then the detail's parts (the alias line first, the
 selected target's id last), then the key hints.
 
