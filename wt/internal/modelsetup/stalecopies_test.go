@@ -602,6 +602,66 @@ func TestScanStaleSkippedLineWording(t *testing.T) {
 	})
 }
 
+// TestScanStaleHoldersComeNewestFirst pins that the files reported as holding
+// the old token keep the order the real walk visits them in, newest
+// modification time first with the path breaking a tie, not path order. It
+// matters because `token status --scan-transcripts` prints that list, and the
+// docs say it is newest first, so a change that sorted it by path (or
+// reordered it after the scan) would change what users see without a failing
+// test.
+func TestScanStaleHoldersComeNewestFirst(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	files := []struct {
+		rel string
+		age time.Duration
+	}{
+		{"a-old.jsonl", 30 * 24 * time.Hour},
+		{"b-tie.jsonl", 2 * time.Hour},
+		{"c-tie.jsonl", 2 * time.Hour},
+		{"y-clean-newest.jsonl", 0},
+		{"z-new.jsonl", time.Hour},
+	}
+	f := newFakeEnv(t)
+	for _, fl := range files {
+		p := filepath.Join(dir, fl.rel)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mt := base.Add(-fl.age)
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+		body := "has " + scanOld
+		if strings.Contains(fl.rel, "clean") {
+			body = "clean"
+		}
+		f.putScan(scanClaude+"/"+fl.rel, body, ScanRead)
+	}
+	env := f.Env()
+	env.Scan = errWalkScan{fakeScan{f}, func(root string, visit func(string) error) error {
+		if root != scanClaude {
+			return nil
+		}
+		// The real walk over real files, with each path mapped to the fake's.
+		return (osScan{}).Walk(context.Background(), dir, func(p string) error {
+			rel, _ := filepath.Rel(dir, p)
+			return visit(scanClaude + "/" + rel)
+		})
+	}}
+	r := ScanStale(context.Background(), env, scanState(), scanOld, ScanOptions{Transcripts: true})
+	var got []string
+	for _, p := range r.Holding {
+		if strings.HasPrefix(p, scanClaude+"/") {
+			got = append(got, strings.TrimPrefix(p, scanClaude+"/"))
+		}
+	}
+	want := []string{"z-new.jsonl", "b-tie.jsonl", "c-tie.jsonl", "a-old.jsonl"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Holding transcripts = %v, want newest first %v", got, want)
+	}
+}
+
 // TestOsScanWalkVisitsTheNewestFilesFirst pins the walk's order (#798): every
 // regular file under the root, newest modification time first across the
 // whole tree (so a recent session in an old project directory comes before an

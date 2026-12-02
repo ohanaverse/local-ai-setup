@@ -398,8 +398,11 @@ func absentOrFailed(err error) ScanStatus {
 // Walk visits the regular files under root, newest modification time first
 // across the whole tree (the path breaks a tie), so a time-bounded scan reads
 // the recent sessions, the likely holders, before the old ones. It lists the
-// tree first (one lstat per entry, the same cost a walk in directory order
-// pays as it goes), then visits. A directory it cannot read is left out, links,
+// tree first, then visits. Listing reads each directory once (the entry type
+// comes with the directory read) and costs one more lstat for every regular
+// file, for its modification time; the whole root is listed before any file is
+// read, so on a very large tree the time budget can run out in the listing,
+// before a single file is read. A directory it cannot read is left out, links,
 // FIFOs and devices are neither entered nor visited, and only an error from
 // visit or a cancelled or expired ctx stops it; ctx is observed at every
 // entry, directories included, in both passes.

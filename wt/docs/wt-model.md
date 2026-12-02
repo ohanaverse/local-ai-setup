@@ -1033,7 +1033,12 @@ directories can be large, and it is bounded by 20 seconds for all roots
 together, with no file-count cap: a large transcript directory is read to the
 end unless the time runs out. Each root is read newest file first (by
 modification time, across the whole root), so when the time runs out it is
-the oldest sessions that were not read. A root that hit the bound is printed as
+the oldest sessions that were not read. The files that hold the token are
+printed in that same order, newest first (the path breaks a tie), not in path
+order, so the list can change between runs as sessions are written. Before it
+reads any file the scan lists the whole root and takes each file's
+modification time, which counts against the same 20 seconds: on a very large
+tree the time can run out before any file is read. A root that hit the bound is printed as
 `not fully scanned: ROOT: stopped after the 20s time bound`, and a root with
 transcripts over 4 MiB (read at both ends, so a token appended late in a long
 session is still found; their middle is not read) adds one
