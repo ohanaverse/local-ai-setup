@@ -614,7 +614,7 @@ func TestRotateRecoveryProgressLineIsRecognised(t *testing.T) {
 		}, "to start it by hand: "},
 		{"old server outlasts the bootout", func(t *testing.T) *fakeEnv {
 			f := rotateFixture(t)
-			f.loadedAfterBootout, f.lingerPID = 1 << 20, 4242
+			f.loadedAfterBootout, f.lingerPID = 1<<20, 4242
 			return f
 		}, "launchctl print"},
 	} {
