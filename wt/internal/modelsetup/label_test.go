@@ -293,6 +293,9 @@ func TestABadLabelReachesNoLaunchdJob(t *testing.T) {
 	if st.Agent.Present {
 		t.Errorf("the real agent plist was read under a refused label: %+v", st.Agent)
 	}
+	if !st.Agent.LabelRefused || st.Agent.Label != "" {
+		t.Errorf("agent = %+v, want LabelRefused with no label", st.Agent)
+	}
 	if _, err := BuildPlan(st, Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}}); err == nil {
 		t.Errorf("a local plan was made under a refused label")
 	}

@@ -13,7 +13,11 @@ import (
 // WT_MODEL_LABEL scratch label, else the default), and a redirected HOME with
 // the default label adds one warning row naming WT_MODEL_LABEL. It matters
 // because the tab's start, stop and restart keys act on that label with no
-// plan to read first.
+// plan to read first. Under a refused WT_MODEL_LABEL the row says so in place
+// of a label: naming the default there would present the real agent as the
+// one in use. Under a refused WT_MODEL_LABEL the row says so in place
+// of a label: naming the default there would present the real agent as the
+// one in use.
 func TestSetupAgentLinesNameTheActiveLabel(t *testing.T) {
 	text := func(ls []editorkit.Line) string {
 		var b strings.Builder
@@ -36,5 +40,15 @@ func TestSetupAgentLinesNameTheActiveLabel(t *testing.T) {
 	last := ls[len(ls)-1]
 	if last.Tone != editorkit.ToneWarn || !strings.Contains(last.Text, "HOME is /tmp/scratch") || !strings.Contains(last.Text, modelsetup.LabelEnv) {
 		t.Errorf("redirect row = %+v, want a warning naming HOME and %s", last, modelsetup.LabelEnv)
+	}
+
+	// A refused label: the row names the refusal, never the real label.
+	st = modelsetup.State{Agent: modelsetup.AgentState{LabelRefused: true, Err: "WT_MODEL_LABEL=\"x\" is refused: it is empty"}}
+	ls = agentLines(st)
+	if got := ls[0].Text; !strings.HasPrefix(got, "("+modelsetup.LabelEnv+" refused)") || strings.Contains(got, modelsetup.AgentLabel) {
+		t.Errorf("refused label row = %q, want it to say %s was refused and not name %s", got, modelsetup.LabelEnv, modelsetup.AgentLabel)
+	}
+	if len(ls) < 2 || ls[1].Tone != editorkit.ToneBad || !strings.Contains(ls[1].Text, "is refused") {
+		t.Errorf("refused label rows = %+v, want the problem row kept", ls)
 	}
 }

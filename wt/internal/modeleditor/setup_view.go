@@ -152,7 +152,13 @@ func agentLines(st modelsetup.State) []editorkit.Line {
 			facts = append(facts, "not running")
 		}
 	}
-	lines := []editorkit.Line{{Label: "agent", Text: a.ServeLabel() + ": " + strings.Join(facts, ", "), Tone: editorkit.ToneNone}}
+	label := a.ServeLabel()
+	if a.LabelRefused {
+		// The refused label falls back to nothing: the row must not name the
+		// real agent as the one in use (#796).
+		label, facts = "("+modelsetup.LabelEnv+" refused)", []string{"nothing read or touched"}
+	}
+	lines := []editorkit.Line{{Label: "agent", Text: label + ": " + strings.Join(facts, ", "), Tone: editorkit.ToneNone}}
 	if a.Err != "" {
 		lines = append(lines, editorkit.Line{Label: "", Text: "problem: " + editorkit.Scrub(a.Err), Tone: editorkit.ToneBad})
 	}

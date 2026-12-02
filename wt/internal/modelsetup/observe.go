@@ -64,7 +64,11 @@ type PairState struct {
 type AgentState struct {
 	// Label is the LaunchAgent label observed (Env.Label: empty means
 	// AgentLabel; read it through ServeLabel).
-	Label            string
+	Label string
+	// LabelRefused is true when WT_MODEL_LABEL was refused (Env.LabelErr):
+	// no label is observed, and a screen must not name the default as the
+	// one in use. Err then carries the refusal.
+	LabelRefused     bool
 	PlistPath        string
 	Present, Managed bool
 	Job              LaunchdJob
@@ -469,6 +473,7 @@ func observeAgent(ctx context.Context, env Env, platform Platform) AgentState {
 	var ag AgentState
 	if env.LabelErr != nil {
 		// A refused label reads no plist: the default one is not this run's.
+		ag.LabelRefused = true
 		ag.Err = env.LabelErr.Error()
 		return ag
 	}
