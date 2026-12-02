@@ -1425,8 +1425,9 @@ removal or a move never shrinks it, and so never asks. Refused with nothing
 written: an add of a model the alias already holds, of a model that is not in
 the registry, of an alias or a native model, or a second local target; a
 removal or a move of a target the alias no longer holds; a move to an order
-below 1; and removing the last target (`no targets: write model[:order],
-model[:order]`, the writer's own wording; remove the alias with `d` instead).
+below 1; and removing the last target (`alias "alias/x": targets must hold at
+least one target`, from the writer's own check; remove the alias with `d`
+instead).
 An edit that leaves the list as it is says `no change: alias/x`.
 
 **The sync screens** (`s`) give one alias the targets of another. The first
@@ -1436,7 +1437,8 @@ the suggested one when there is one (an alias whose id names a fable or opus
 slot suggests `alias/open-pro`, a sonnet or haiku slot `alias/open-flash`) and
 the line says so. Keys: `↑`/`↓` (or `j`/`k`) move, `Enter` plans the sync from
 the alias under the cursor, `Esc` goes back to the list, `q` and `Ctrl+C` quit.
-The second screen is the plan as a diff and one question, `Apply? [y/N]`:
+The second screen is the plan as a diff and one question, `Apply? [y/N]`. An
+example, with placeholder model ids:
 
 ```
 = 1:model-a (kept)
@@ -1446,9 +1448,10 @@ The second screen is the plan as a diff and one question, `Apply? [y/N]`:
 - 2:model-e
 ```
 
-`=` is a target of the kept group, or one that stays at its order, `~` one that
-moves to another order (with its old one), `+` one that is added and `-` one
-that is removed, each as `order:model`; notes follow in dim text. `y` writes; every other key, `q` included, goes back to the
+`=` is a target of the kept group (marked `(kept)`) or one that stays at its
+order, `~` one that moves to another order (followed by `(was M)`, its old
+order), `+` one that is added and `-` one that is removed, each as
+`order:model`; notes follow in dim text. `y` writes; every other key, `q` included, goes back to the
 pick screen, and `Ctrl+C` quits. A sync that would leave the alias as it is
 says `no change: alias/x already matches alias/y` and goes back to the list.
 
