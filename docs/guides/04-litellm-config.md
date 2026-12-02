@@ -311,9 +311,9 @@ new PID: 65475
 
 ### 7. Aliases and priority groups — `wt-model alias`
 
-An alias is a registry id `alias/<name>` that a slot profile, pi or codex names like a model. It routes to one model, or to several in priority order (a group). `wt-model alias list` shows what exists, with each alias's targets, window, client sessions and whether LiteLLM has a row for it; `wt-model alias set alias/<name> --target ID[:ORDER] [--target ...]` creates one or replaces its whole target list (start with `--dry-run`); `wt-model alias rename` gives one a new id; `wt-model alias rm alias/<name>` removes it. Flags, exit codes and JSON: [wt/docs/wt-model.md](../../wt/docs/wt-model.md#wt-model-alias).
+An alias is a registry id `alias/<name>` that a slot profile, pi or codex names like a model. It routes to one model, or to several in priority order (a group). `wt-model alias list` shows what exists, with each alias's targets, window, client sessions and whether LiteLLM has a row for it; `wt-model alias show alias/<name> [--json]` reviews one alias's targets (identity, tier, confidence, prices, pricing date and each target's window against the alias's); `wt-model alias set alias/<name> --target ID[:ORDER] [--target ...]` creates one or replaces its whole target list (start with `--dry-run`); `wt-model alias target add|rm|mv` adds, removes or re-orders one target without restating the rest; `wt-model alias set alias/<name> --from alias/<other> [--keep-first ID[:ORDER]] [--order-offset N]` gives it another alias's list, shifted after the kept targets (it keeps its own window); `wt-model alias rename` gives one a new id; `wt-model alias rm alias/<name>` removes it. Flags, exit codes and JSON: [wt/docs/wt-model.md](../../wt/docs/wt-model.md#wt-model-alias).
 
-On a terminal, the Aliases tab of `wt-model model` reviews a group's targets (`t`: tier, prices, window per target; then `a` add, `x` remove, `m` move one) and syncs a group from another (`s`: pick the source, read the diff, `y`); [wt/docs/wt-model.md](../../wt/docs/wt-model.md#the-aliases-tab-wt-model-model).
+On a terminal, the Aliases tab of `wt-model model` does the same: it reviews a group's targets (`t`: tier, prices, window per target; then `a` add, `x` remove, `m` move one) and syncs a group from another (`s`: pick the source, read the diff, `y`); [wt/docs/wt-model.md](../../wt/docs/wt-model.md#the-aliases-tab-wt-model-model). Every one of these writes is a dry run first (`--dry-run` prints the resulting targets, the window, the database rows and the change against the live list), asks before a window gets smaller and runs one route sync.
 
 - **Rows.** Each alias becomes one LiteLLM **database** row per live target (a cloud target always, a local one while it runs), named by the alias id, with the target's own parameters and an `order` (lowest tried first). Alias rows are never written to `config.yaml`, so they cost no proxy restart; `wt-model litellm list` lists them as rows under the alias id with TARGET and ORDER filled in (those two columns appear only while an alias row is listed; the text table has no KIND column, and `--json` gives each row `"kind": "alias"`). They need the proxy pair (`wt-model litellm set`) and `store_model_in_db: true`.
 - **Several local targets.** An alias may name several local models (for example two oMLX or two Ollama models); a start of the alias starts each in turn and a stop is per model. Two local targets of one exclusive family (mtplx runs one model per process) are refused by `alias set`, naming both ids. See `wt-model alias set --help`.
@@ -345,6 +345,14 @@ wt-model alias set alias/open-flash --dry-run \
   --target ollama/glm-5.3-flash:cloud:1 --target ollama/mimo-v2.6-flash:cloud:1 \
   --target openrouter/z-ai/glm-5.3-flash:2 --target openrouter/xiaomi--mimo-v2.6-flash:2
 wt-model alias list            # TARGETS shows order:model, ROUTED shows yes
+```
+
+Build each claude group from its open group rather than restating the pools: `--from` copies the open group's tiers after the subscription model that `--keep-first` puts at order 1, and a later change to a pool is one `target` edit on the open group and the same `--from` again. Read the dry run's `changes:` block before running it without `--dry-run`, and review the result with `alias show`:
+
+```bash
+wt-model alias set alias/claude-sonnet --from alias/open-flash --keep-first <subscription-model-id> --dry-run
+wt-model alias target rm alias/open-pro <model-id> --dry-run   # drop one model from a pool
+wt-model alias show alias/claude-sonnet                        # identity, tier, prices and window per target
 ```
 
 To use the four claude groups as one launch, give them a slot profile (guide 06, section 10; `wt/docs/wt-agents/slot-profiles.md`):

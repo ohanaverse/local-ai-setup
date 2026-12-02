@@ -118,6 +118,19 @@ wt-model model list --json                          # identity_name and identity
 
 A row the catalog does not list is unmatched, which is not an error. Record one with `wt-model identity add` (your overlay, `~/.config/wt-model/identity.toml`; [00-config-map](00-config-map.md)). Reference: [wt-model.md](../../wt/docs/wt-model.md#wt-model-identity).
 
+### Aliases group models across families
+
+An alias (`alias/<name>`) is a registry id for one model or a priority group of them, and its targets may come from any family or provider; it is how a slot reaches "the pro pool" rather than one model. Judging a target takes the same facts this guide's keys feed: the identity (which rows are one model), the scores file's tier for that identity, the prices and the window. The commands that show and change them print live state, so run them rather than copying a snapshot:
+
+```bash
+wt-model alias list                                   # every alias: targets, window, sessions, routed
+wt-model alias show alias/<name>                      # one alias: identity, tier, prices, window per target
+wt-model alias target add alias/<name> <id>[:ORDER] --dry-run   # add one target (also rm and mv)
+wt-model alias set alias/<name> --from alias/<other> --dry-run  # take another alias's list
+```
+
+Every write starts with `--dry-run`. Flags and rules: [04-litellm-config](04-litellm-config.md) §7 and [wt-model.md](../../wt/docs/wt-model.md#wt-model-alias).
+
 ## Verification
 
 Display-name check — read the `[[families]]` entries back from `registry.toml`, where Step 2 put the name:
