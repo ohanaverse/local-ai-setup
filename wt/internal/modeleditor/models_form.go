@@ -657,6 +657,9 @@ func (m *model) applyModelSaved(msg modelSavedMsg) tea.Cmd {
 		m.refuseHeldQuit()
 		var field int
 		f.err, field = f.refusalText(msg.err)
+		// The refusal can name registry text (an id): made printable,
+		// keeping the line breaks of an errors.Join.
+		f.err = visibleLines(f.err)
 		if field >= 0 && f.editable(field) {
 			f.cursor = field
 			m.focusModelField()
@@ -677,7 +680,8 @@ func (m *model) applyModelSaved(msg modelSavedMsg) tea.Cmd {
 		verb = "no change to "
 	}
 	// Each note on a line of its own.
-	mt.status = strings.Join(append([]string{verb + msg.id}, msg.notes...), "\n")
+	// Made printable (visibleLines): the id and the notes are registry text.
+	mt.status = visibleLines(strings.Join(append([]string{verb + msg.id}, msg.notes...), "\n"))
 	mt.phase, mt.form = modelsList, nil
 	m.registryChanged = m.registryChanged || msg.changed
 	if msg.changed {
@@ -781,7 +785,7 @@ func (m *model) modelFormLayout() modelFormLayout {
 	case modelFormRegister:
 		title = "Register " + modeladmin.DeriveID(f.value(mfProvider), f.value(mfName))
 	case modelFormEdit:
-		title = "Edit " + f.id
+		title = "Edit " + visible(f.id)
 	}
 	switch {
 	case f.saving && m.quitPending:
