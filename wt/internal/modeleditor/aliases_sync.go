@@ -38,6 +38,10 @@ type syncScreen struct {
 	req  modeladmin.AliasRequest
 	diff modeladmin.SyncDiff
 	wc   modeladmin.WindowChange
+	// override is modeladmin.AliasOverrideNote for the resolved request ("" for
+	// none): the alias keeps its own window, which may be above a new
+	// target's, and the diff says so before y.
+	override string
 }
 
 // noSyncSource is the status for an alias no other alias can be synced into.
@@ -108,6 +112,9 @@ func (m *model) planSync(src string) {
 	}
 	al.sync.src, al.sync.req, al.sync.diff = src, req, diff
 	al.sync.wc = modeladmin.AliasWindowChange(al.cfg, resolved)
+	// The note is worked out over the resolved request: the Edit request's
+	// own Targets are empty.
+	al.sync.override = modeladmin.AliasOverrideNote(al.cfg, resolved)
 	al.phase = aliasesSyncDiff
 }
 
@@ -314,7 +321,10 @@ func (m *model) syncDiffLayout() (msg string, approvable bool) {
 		}
 	}
 	var notes []string
-	for _, n := range al.sync.diff.Notes {
+	for _, n := range append(slices.Clone(al.sync.diff.Notes), al.sync.override) {
+		if n == "" {
+			continue
+		}
 		for _, line := range wrap(visible(n)) {
 			notes = append(notes, dim.Render(line))
 		}

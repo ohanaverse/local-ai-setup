@@ -1598,7 +1598,10 @@ example, with placeholder model ids:
 `=` is a target of the kept group (marked `(kept)`) or one that stays at its
 order, `~` one that moves to another order (followed by `(was M)`, its old
 order), `+` one that is added and `-` one that is removed, each as
-`order:model`; notes follow in dim text. `y` writes; every other key, `q` included, goes back to the
+`order:model`; notes follow in dim text, above the question: the plan's own
+and, when the alias's own window is above what a target after the sync can
+hold, the override note the form and `a` show before `y` (`alias/x: 200,000 is
+above target m at 131,072; a session may compact too late on it`). `y` writes; every other key, `q` included, goes back to the
 pick screen, and `Ctrl+C` quits. A terminal too short for the whole diff gives
 up the blank lines, then only the `=` lines (and then the title), behind one
 line that counts them (`… 3 unchanged lines not shown …`, or `… title + 3
@@ -1622,7 +1625,9 @@ The rule of a sync (`modeladmin.SyncFrom`):
 - It keeps the alias's own `context_window` (it is never sent), so the window
   changes only through the targets; a sync that makes the alias's window
   smaller shows the shrink question's sentence on the diff screen, and `y`
-  approves it.
+  approves it. A kept window above a target's after the sync draws the
+  override note on the diff, before `y` (worked out over the list the sync
+  writes).
 - It notes `nothing is kept from a Claude subscription model` when the kept
   group holds no Claude subscription model.
 - At write time the same edit runs again under the registry lock over the

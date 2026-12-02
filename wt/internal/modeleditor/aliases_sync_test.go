@@ -629,6 +629,9 @@ func assertChangesShown(t *testing.T, m *model, w, h int) {
 	if m.aliases.sync.wc.Shrinks && !strings.Contains(v, shrinkSentence(m)) {
 		t.Errorf("%dx%d: the question is asked but the shrink sentence is not whole:\n%s", w, h, m.View())
 	}
+	if note := m.aliases.sync.override; note != "" && !strings.Contains(v, flat(note)) {
+		t.Errorf("%dx%d: the question is asked but the override note is not whole:\n%s", w, h, m.View())
+	}
 }
 
 // TestSyncScreensFitTheTerminal checks the pick and the diff screens at every
@@ -871,16 +874,29 @@ func TestSyncDiffCutsOnlyUnchangedLines(t *testing.T) {
 // it asks, and one row less does not), does not ask
 // "Apply? [y/N]", and y writes nothing and starts no write; any other key goes
 // back to the pick screen. The same diff in a larger window is asked as usual.
-// A person must never approve lines they could not see.
+// A person must never approve lines they could not see. The note fixture
+// (the tall alias with its own window 200000, kept above openrouter/small's
+// 131072) counts the override note among those lines (#812).
 func TestSyncDiffTooSmallForItsChangesHoldsY(t *testing.T) {
-	for _, sz := range [][2]int{{40, 12}, {80, 12}} {
-		w, h := sz[0], sz[1]
-		tm := newTabMachine(t, tallSyncRegistry)
+	tallNote := strings.Replace(tallSyncRegistry, "    { model = \"openrouter/big\", order = 4 },\n]\n", "    { model = \"openrouter/big\", order = 4 },\n]\ncontext_window = 200000\n", 1)
+	if tallNote == tallSyncRegistry {
+		t.Fatal("fixture: the tall alias's targets not found")
+	}
+	for _, c := range []struct {
+		reg  string
+		w, h int
+		note bool
+	}{{tallSyncRegistry, 40, 12, false}, {tallSyncRegistry, 80, 12, false}, {tallNote, 40, 12, true}} {
+		w, h := c.w, c.h
+		tm := newTabMachine(t, c.reg)
 		m := aliasEditor(t, tm, defaultAliasMachine(), w, h)
 		if m.aliases.loadErr != "" {
 			t.Fatalf("fixture: %s", m.aliases.loadErr)
 		}
 		m = openDiff(t, m, tallSyncAlias, "alias/src-six")
+		if got := m.aliases.sync.override != ""; got != c.note {
+			t.Fatalf("%dx%d: fixture: override note = %q, want one: %v", w, h, m.aliases.sync.override, c.note)
+		}
 		v := m.View()
 		assertFits(t, "too-small diff", v, w, h)
 		plain := flat(ansi.Strip(v))
@@ -909,7 +925,7 @@ func TestSyncDiffTooSmallForItsChangesHoldsY(t *testing.T) {
 		if cmd != nil || m.aliases.writing || m.aliases.phase != aliasesSyncDiff {
 			t.Errorf("%dx%d: y on a diff that does not fit: cmd = %v, writing = %v, phase = %d", w, h, cmd != nil, m.aliases.writing, m.aliases.phase)
 		}
-		if tm.text(t) != tallSyncRegistry || m.registryChanged {
+		if tm.text(t) != c.reg || m.registryChanged {
 			t.Errorf("%dx%d: y wrote a diff the person could not see", w, h)
 		}
 		m = press(t, m, "n")
@@ -933,5 +949,70 @@ func TestSyncDiffTooSmallForItsChangesHoldsY(t *testing.T) {
 	m = press(t, m, "y")
 	if got, want := storedTargets(t, tm, tallSyncAlias), "claude-opus-5-5:1, ollama/b:2, ollama/c:2, small:3"; got != want {
 		t.Errorf("80x24: stored = %q, want %q (status %q)", got, want, m.aliases.status)
+	}
+}
+
+// overrideNote is the override note a sync of claude-opus from open-flash
+// leaves: the alias keeps its own 200000, above openrouter/small's 131072.
+const overrideNote = "alias/claude-opus: 200,000 is above target openrouter/small at 131,072; a session may compact too late on it"
+
+// TestSyncDiffShowsTheOverrideNoteBeforeY pins the override note on the diff
+// (#812): a sync keeps the alias's own window, so a source whose target holds
+// less (claude-opus at 200000 from open-flash's 131072) draws the note above
+// the question, worked out over the resolved request, before anything is
+// written; a sync whose window is at or below the derived one draws none. The
+// person approves the sync, so the warning belongs before y, not only in the
+// status after it.
+func TestSyncDiffShowsTheOverrideNoteBeforeY(t *testing.T) {
+	tm := newTabMachine(t, syncTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openDiff(t, m, "alias/claude-opus", "alias/open-flash")
+	v := flatView(m.View())
+	note, q := strings.Index(v, overrideNote), strings.Index(v, "Apply? [y/N]")
+	if note < 0 || q < 0 || note > q {
+		t.Errorf("the note should be drawn above the question (note at %d, question at %d):\n%s", note, q, m.View())
+	}
+	if tm.text(t) != syncTabRegistry {
+		t.Fatal("nothing may be written before y")
+	}
+	if m.aliases.sync.wc.Shrinks {
+		t.Error("fixture: the sync keeps the alias's own window and must not shrink it")
+	}
+	// Below the derived window (262144 over open-pro's targets): no note.
+	m = press(t, m, "n", "esc")
+	m = openDiff(t, m, "alias/claude-opus", "alias/open-pro")
+	if v := flatView(m.View()); strings.Contains(v, "is above") || m.aliases.sync.override != "" {
+		t.Errorf("a window below the derived one draws no note:\n%s", m.View())
+	}
+	// At the derived window (131072 over open-flash's target): no note.
+	at := strings.Replace(syncTabRegistry, "context_window = 200000", "context_window = 131072", 1)
+	tm = newTabMachine(t, at)
+	m = aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openDiff(t, m, "alias/claude-opus", "alias/open-flash")
+	if v := flatView(m.View()); strings.Contains(v, "is above") || m.aliases.sync.override != "" {
+		t.Errorf("a window at the derived one draws no note:\n%s", m.View())
+	}
+}
+
+// TestSyncDiffOverrideNoteFits pins the note as a line the cut never takes:
+// at 40x12 and 80x24 the diff with the note fits the terminal, asks the
+// question, and draws every changed line and the note whole (assertChangesShown).
+// A note cut away under the question would be approved unseen.
+func TestSyncDiffOverrideNoteFits(t *testing.T) {
+	for _, sz := range [][2]int{{40, 12}, {80, 24}} {
+		w, h := sz[0], sz[1]
+		tm := newTabMachine(t, syncTabRegistry)
+		m := aliasEditor(t, tm, defaultAliasMachine(), w, h)
+		m = openDiff(t, m, "alias/claude-opus", "alias/open-flash")
+		v := m.View()
+		assertFits(t, "diff with the override note", v, w, h)
+		plain := flat(ansi.Strip(v))
+		if !strings.Contains(plain, "Apply?[y/N]") {
+			t.Errorf("%dx%d: the question must stay on screen:\n%s", w, h, v)
+		}
+		if !strings.Contains(plain, flat(overrideNote)) {
+			t.Errorf("%dx%d: the note is not whole:\n%s", w, h, v)
+		}
+		assertChangesShown(t, m, w, h)
 	}
 }
