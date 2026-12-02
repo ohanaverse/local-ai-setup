@@ -123,6 +123,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyModelRemoved(msg)
 	case modelSavedMsg:
 		return m, m.applyModelSaved(msg)
+	case modelShrinkAskMsg:
+		m.applyModelShrinkAsk(msg)
+		return m, nil
 	case aliasesLoadedMsg:
 		m.applyAliases(msg)
 		return m, nil

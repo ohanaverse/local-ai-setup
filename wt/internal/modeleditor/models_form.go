@@ -1,6 +1,7 @@
 package modeleditor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -450,10 +451,22 @@ func (m *model) saveModelFormCmd() tea.Cmd {
 	}
 	if f.mode == modelFormEdit {
 		id := f.id
-		return func() tea.Msg {
-			changed, err := modeladmin.Edit(id, fields)
-			return modelSavedMsg{id: id, changed: changed, err: err}
+		// A window that makes an alias's window smaller asks first (#808),
+		// as the Aliases tab's form does for its own window. The question
+		// needs the sessions, read in the command; nothing is written until
+		// y, so a quit meanwhile has no write to wait for.
+		if shrinks := modeladmin.ModelWindowShrinks(cfg, id, window); len(shrinks) > 0 {
+			m.models.writing = false
+			sessions := m.opts.Aliases.withDefaults().Sessions
+			return func() tea.Msg {
+				counts, err := sessions(context.Background())
+				if err != nil {
+					counts = nil // unread: the sentences give no count
+				}
+				return modelShrinkAskMsg{id: id, fields: fields, shrinks: shrinks, sessions: counts}
+			}
 		}
+		return editModelCmd(id, fields, nil)
 	}
 	req := modeladmin.AddRequest{ProviderID: f.value(mfProvider), ModelName: f.value(mfName), Fields: fields}
 	return func() tea.Msg {
@@ -483,6 +496,80 @@ func (m *model) saveModelFormCmd() tea.Cmd {
 		}
 		return modelSavedMsg{id: res.ID, changed: true, notes: append(notes, res.Warnings...)}
 	}
+}
+
+// modelShrinkAskMsg is an edit whose window would make alias windows
+// smaller (#808): the shrinks the question names and the running server's
+// client sessions per alias (nil: unknown).
+type modelShrinkAskMsg struct {
+	id       string
+	fields   modeladmin.Fields
+	shrinks  []modeladmin.AliasShrink
+	sessions map[string]int
+}
+
+// editModelCmd writes an edit in a command. A window edit carries the shrink
+// guard (modeladmin.ModelShrinkGuard): under the registry lock any shrink
+// other than the approved ones (none when nothing was asked) is refused with
+// "rerun", not written, so a registry changed since the tab read it cannot
+// slip a shrink past the question.
+func editModelCmd(id string, fields modeladmin.Fields, approved []modeladmin.AliasShrink) tea.Cmd {
+	var guard func(*config.Config) error
+	if fields.ContextWindow != nil {
+		guard = modeladmin.ModelShrinkGuard(id, fields.ContextWindow, false, approved)
+	}
+	return func() tea.Msg {
+		changed, err := modeladmin.EditGuarded(id, fields, guard)
+		return modelSavedMsg{id: id, changed: changed, err: err}
+	}
+}
+
+// applyModelShrinkAsk shows the shrink question over the form that asked
+// for it. A quit typed while the sessions were read has already ended the
+// program, so there is none to hold here.
+func (m *model) applyModelShrinkAsk(msg modelShrinkAskMsg) {
+	mt := &m.models
+	if mt.form == nil || mt.phase != modelsForm {
+		return
+	}
+	mt.form.saving = false
+	mt.ask, mt.phase = &msg, modelsConfirm
+}
+
+// updateModelShrink handles the shrink question: only y writes, with the
+// shrinks it showed as the approved ones; every other key goes back to the
+// form with nothing written.
+func (m *model) updateModelShrink(msg tea.Msg) (tea.Model, tea.Cmd) {
+	key, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+	mt := &m.models
+	ask := mt.ask
+	switch key.String() {
+	case "ctrl+c":
+		return m.quit()
+	case "y", "Y":
+		if ask != nil && mt.form != nil {
+			mt.ask, mt.phase = nil, modelsForm
+			mt.form.saving, mt.form.err, mt.writing = true, "", true
+			return m, editModelCmd(ask.id, ask.fields, ask.shrinks)
+		}
+	}
+	mt.ask, mt.phase = nil, modelsForm
+	return m, nil
+}
+
+// modelShrinkView is the shrink question with the screen to itself: the
+// alias commands' sentence for each alias, then the ask.
+func (m *model) modelShrinkView() string {
+	ask := m.models.ask
+	if ask == nil {
+		return tabBar(m.theme, TabModels)
+	}
+	q := modeladmin.ModelShrinkQuestion(visible(ask.id), modeladmin.ModelShrinkSentences(ask.shrinks, ask.sessions, visible), "Save it anyway? [y/N]")
+	dim := lipgloss.NewStyle().Foreground(m.theme.Token(themes.TokenDim))
+	return tuilayout.MessageAlone(tabBar(m.theme, TabModels), editorkit.WrapIndented(q, m.width), editorkit.FitHints(m.width, aliasesPromptHints), m.width, m.height, dim)
 }
 
 // saveErrorText is a refused save as the form words it: the error, and for a
