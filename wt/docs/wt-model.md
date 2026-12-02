@@ -1388,14 +1388,17 @@ them when a time-priced row also applies at some hours), PRICED (how long ago
 `pricing_updated_at` was stamped, in whole days, or hours under a day; `-` with
 no stamp) and WINDOW (the model's window, `*` when it is the default; a `!`
 after it when it is below the alias's window). A target the registry has no
-model for shows `-` in every column but ORD and MODEL. The detail under the
+model for shows `-` in TIER, CONF, PRICED and WINDOW and `-/-` in IN/OUT. The
+detail under the
 table carries the selected target's whole id, tier label and confidence, its
 window and whether it is below the alias's, its prices (input, cache when
 stated, output, and whether a time-priced row applies), its pricing stamp with
 the date, and one `scores:` line when scores or the identity catalog are
 unavailable. A narrow terminal gives up PRICED first, then CONF, then IN/OUT,
 then WINDOW; ORD, MODEL and TIER are kept, and MODEL is cut in the middle only
-when those three do not fit (the detail shows the id whole). A short terminal
+when those three do not fit, as on the Models tab: the cell keeps the start of
+the id and its end, where two variants of one model differ (`-4bit`, `-6bit`),
+and the detail shows the id whole. A short terminal
 gives up the blank lines, then the detail's parts, then the key hints.
 
 | Key | Does |
@@ -1410,7 +1413,9 @@ gives up the blank lines, then the detail's parts, then the key hints.
 | `q`, `Ctrl+C` | quit; held until a write in flight has reported |
 
 The prompt takes `Enter` to save and `Esc` to cancel; a refusal is shown under
-the input and the prompt stays open. After a write the targets screen stays
+the input and the prompt stays open. `Enter` waits while a read is out (a
+refused write reads again), and the prompt closes when that read finds the
+alias gone. After a write the targets screen stays
 open with the cursor on the same target (or the one that followed a removed
 one). While a write is out only `q` and `Ctrl+C` act.
 
@@ -1423,7 +1428,11 @@ change another program made to the alias's other targets (`modeladmin.AddTarget`
 add that makes the alias's window smaller asks the window question above; a
 removal or a move never shrinks it, and so never asks. Refused with nothing
 written: an add of a model the alias already holds, of a model that is not in
-the registry, of an alias or a native model, or a second local target; a
+the registry, of an alias or a native model, or of a local target of an
+Exclusive-tenancy family (one model at a time, such as mtplx) when the alias
+already holds a local target of that family (`config.AliasFault`; several
+local targets are fine otherwise, and so are several of a Pool or Shared
+provider such as oMLX or Ollama); a
 removal or a move of a target the alias no longer holds; a move to an order
 below 1; and removing the last target (`alias "alias/x": targets must hold at
 least one target`, from the writer's own check; remove the alias with `d`
@@ -1452,7 +1461,15 @@ example, with placeholder model ids:
 order, `~` one that moves to another order (followed by `(was M)`, its old
 order), `+` one that is added and `-` one that is removed, each as
 `order:model`; notes follow in dim text. `y` writes; every other key, `q` included, goes back to the
-pick screen, and `Ctrl+C` quits. A sync that would leave the alias as it is
+pick screen, and `Ctrl+C` quits. A terminal too short for the whole diff gives
+up the blank lines, then only the `=` lines (and then the title), behind one
+line that counts them (`… 3 unchanged lines not shown …`, or `… title + 3
+unchanged lines not shown …`); the `+`, `-` and `~` lines, the notes, the
+shrink sentence and the question are never cut. When even those do not fit,
+the question is replaced by `This diff does not fit this window: enlarge it to
+review and approve (needs N rows).`, the hint line by `any key but y back ·
+ctrl+c quit`, and `y` writes nothing until the window is large enough (the
+screen asks again as soon as it is); any other key still goes back. A sync that would leave the alias as it is
 says `no change: alias/x already matches alias/y` and goes back to the list.
 
 The rule of a sync (`modeladmin.SyncFrom`):
@@ -1471,10 +1488,15 @@ The rule of a sync (`modeladmin.SyncFrom`):
 - It notes `nothing is kept from a Claude subscription model` when the kept
   group holds no Claude subscription model.
 - At write time the same edit runs again under the registry lock over the
-  source as it is then; when the list that produces differs from the approved
-  diff, the write is refused with `alias <id> changed since the diff was made;
-  nothing was changed`, the tab goes back to the list with that in its status
-  and reads again, and you plan it again from what is stored.
+  source as it is then; when the alias's own list is not the one the diff was
+  made from (`AliasRequest.ApprovedFrom`: a target another program added to
+  the tail a sync drops would otherwise be removed with no `-` line ever
+  shown), or the list the edit produces differs from the approved diff
+  (`AliasRequest.Approved`), the write is refused with `alias <id> changed
+  since the diff was made; nothing was changed`, the tab goes back to the list
+  with that in its status and reads again, and you plan it again from what is
+  stored. A stale read can therefore not revert another program's change by a
+  sync either.
 
 A source that is missing, a redirect, malformed or without targets, a sync of
 an alias from itself and a destination with no target to keep are refused in the
