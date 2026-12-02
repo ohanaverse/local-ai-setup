@@ -32,7 +32,7 @@ func TestModelFormWindowShrinkAsksFirst(t *testing.T) {
 	tm := newTabMachine(t, aliasTabRegistry)
 	m := typeText(t, shrinkEditor(t, tm, map[string]int{"alias/pair": 2}, "openrouter/small"), "32768")
 	m = keys(t, m, "ctrl+s")
-	want := "Changing openrouter/small's context window makes 1 alias window(s) smaller: alias/pair's context window would go from 131072 to 32768 tokens; 2 client session(s) use it and keep the window they launched with Save it anyway? [y/N]"
+	want := "Changing openrouter/small's context window makes 1 alias window(s) smaller: alias/pair's context window would go from 131,072 to 32,768 tokens; 2 client session(s) use it and keep the window they launched with Save it anyway? [y/N]"
 	if m.models.phase != modelsConfirm || !strings.Contains(flatView(m.View()), want) {
 		t.Fatalf("want the question %q, view:\n%s", want, m.View())
 	}
@@ -98,7 +98,7 @@ func TestModelFormWindowShrinkGuardRefusesAChange(t *testing.T) {
 		t.Error("a refused re-check should re-read the registry so the tab's config catches up")
 	}
 	m = keys(t, m, "ctrl+s")
-	want := "alias/pair's context window would go from 100000 to 32768 tokens"
+	want := "alias/pair's context window would go from 100,000 to 32,768 tokens"
 	if m.models.phase != modelsConfirm || !strings.Contains(flatView(m.View()), want) {
 		t.Fatalf("the rerun should ask with the registry's numbers %q, view:\n%s", want, m.View())
 	}
@@ -124,7 +124,7 @@ func TestModelFormWindowShrinkJudgesTheRegistryNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	m = keys(t, m, "ctrl+s")
-	want := "alias/pair's context window would go from 100000 to 32768 tokens"
+	want := "alias/pair's context window would go from 100,000 to 32,768 tokens"
 	if m.models.phase != modelsConfirm || !strings.Contains(flatView(m.View()), want) {
 		t.Fatalf("want the question with the registry's numbers %q, view:\n%s", want, m.View())
 	}
@@ -146,7 +146,7 @@ targets = [
 		t.Fatal(err)
 	}
 	m = keys(t, m, "ctrl+s")
-	want = "alias/late's context window would go from 262144* to 1000 tokens" // * the default
+	want = "alias/late's context window would go from 262,144* to 1,000 tokens" // * the default
 	if m.models.phase != modelsConfirm || !strings.Contains(flatView(m.View()), want) {
 		t.Fatalf("an alias added since the tab read the registry should be asked about (%q); phase %d, view:\n%s", want, m.models.phase, m.View())
 	}

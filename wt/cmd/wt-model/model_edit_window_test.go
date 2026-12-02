@@ -45,9 +45,9 @@ func TestModelEditShrinkRefusedWithoutTheFlag(t *testing.T) {
 		t.Fatal("a refused edit changed the registry")
 	}
 	for _, s := range []string{
-		"wt-model: note: alias/pair's context window would go from 131072",
-		"to 32768 tokens; 2 client session(s) use it",
-		"wt-model: note: alias/to-pair's context window would go from 131072",
+		"wt-model: note: alias/pair's context window would go from 131,072",
+		"to 32,768 tokens; 2 client session(s) use it",
+		"wt-model: note: alias/to-pair's context window would go from 131,072",
 	} {
 		if !strings.Contains(errOut, s) {
 			t.Errorf("stderr lacks %q:\n%s", s, errOut)

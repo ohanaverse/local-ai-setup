@@ -395,7 +395,7 @@ window they launched with):
 
 ```text
 Changing openrouter/small's context window makes 1 alias window(s) smaller:
-  alias/pair's context window would go from 131072 to 32768 tokens; 2 client session(s) use it and keep the window they launched with
+  alias/pair's context window would go from 131,072 to 32,768 tokens; 2 client session(s) use it and keep the window they launched with
 Change it anyway? [y/N]
 ```
 
