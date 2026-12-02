@@ -199,6 +199,16 @@ func ObserveService(ctx context.Context, env Env, o ServiceObserve) ServiceState
 // record's path, then the local default. Observe and ObserveService share it so
 // the Setup tab's rotate key and the rotate plan cannot choose different files.
 func serviceTokenPath(agent AgentState, recordToken, configHome string) string {
+	if path := namedServiceTokenPath(agent, recordToken); path != "" {
+		return path
+	}
+	return DefaultLocalTokenPath(configHome)
+}
+
+// namedServiceTokenPath is serviceTokenPath without the local default: the
+// served file as the plist, the loaded job or the runtime record names it, ""
+// when none does.
+func namedServiceTokenPath(agent AgentState, recordToken string) string {
 	path := agent.TokenFile
 	// A hand-written plist is only kickstarted, which re-runs the loaded
 	// job's arguments: the token file the new server reads is the job's.
@@ -209,9 +219,6 @@ func serviceTokenPath(agent AgentState, recordToken, configHome string) string {
 	}
 	if path == "" {
 		path = recordToken
-	}
-	if path == "" {
-		path = DefaultLocalTokenPath(configHome)
 	}
 	return path
 }

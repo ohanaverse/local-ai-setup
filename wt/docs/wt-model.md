@@ -1107,8 +1107,10 @@ cannot act at that moment). No such line is shown when the check was not made
 or the server did not answer (the server-check row says why): in remote or
 native mode, under `WT_MODEL_TOKEN` or `WT_MODEL_URL`, for a loose or missing
 token file, and when the session's token file (`WT_MODEL_TOKEN_FILE` or
-`[model-server] token_file`) names another path than the LaunchAgent's
-`--token-file`. That last case is a stale *copy*: its 401 is a reason to
+`[model-server] token_file`) names another path than the file the server
+loaded: the LaunchAgent's `--token-file`, else the `token_file` of serve's
+runtime record (`serve.json`) on a host with no plist naming one (with
+neither, the ping is all there is). That last case is a stale *copy*: its 401 is a reason to
 update the copy, not to restart the server. The tab's `T` key runs the same
 rotation plan; [wt-model-server.md](wt-model-server.md#wt-model-setup) has its
 local-agent and served-file rules.
