@@ -183,9 +183,14 @@ type Env struct {
 	// the real one.
 	LabelErr error
 	// RealHome is this user's home as the account database names it,
-	// whatever HOME says. It is asked only to warn when HOME or
-	// XDG_CONFIG_HOME is redirected while the label is still AgentLabel.
-	// Nil is not asked (no warning).
+	// whatever HOME says. It is asked only to warn: that HOME or
+	// XDG_CONFIG_HOME is redirected while the label is still AgentLabel
+	// (any plan that acts on the agent), and, under any label, that a plan
+	// step touching the LiteLLM job (never redirected) runs in a redirected
+	// HOME, XDG_CONFIG_HOME or LiteLLM plist path. Nil is not asked (no
+	// warning); an answer with an error or no home reads as "cannot rule a
+	// redirect out" and warns, except errUnderTest (a test binary's real
+	// seam), which is not asked either.
 	RealHome func() (string, error)
 }
 

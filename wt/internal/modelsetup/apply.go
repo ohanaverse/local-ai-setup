@@ -547,21 +547,25 @@ func Control(ctx context.Context, env Env, a ControlAction) error {
 		if err != nil || home == "" {
 			return fmt.Errorf("start: the home directory is not known")
 		}
-		// launchd names the job from the plist's own Label, so only a plist
-		// whose Label is this run's may be loaded: a copy of the real
-		// agent's plist saved under a scratch name would load the real job.
-		// (A hand-written plist without wt's marker may still be started.)
 		path := filepath.Join(home, "Library", "LaunchAgents", env.ServeLabel()+".plist")
-		data, err := env.FS.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("start: cannot read %s: %w", path, err)
-		}
-		pl, err := ParseAgentPlist(data, env.ServeLabel())
-		if err != nil {
-			return fmt.Errorf("start: %s: %w", path, err)
-		}
-		if pl.Label != env.ServeLabel() {
-			return fmt.Errorf("start: %s has the Label %q, not %s, so loading it would not start this agent; nothing was started", path, pl.Label, env.ServeLabel())
+		if env.ServeLabel() != AgentLabel {
+			// launchd names the job from the plist's own Label, so under a
+			// scratch label only a plist carrying that Label may be loaded: a
+			// copy of the real agent's plist saved under the scratch name
+			// would load the real job. (Observe marks it too, so plans refuse;
+			// this is the thin second check for a plist changed since.) The
+			// default label's plist is loaded as found, as it always was.
+			data, err := env.FS.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("start: cannot read %s: %w", path, err)
+			}
+			pl, err := ParseAgentPlist(data, env.ServeLabel())
+			if err != nil {
+				return fmt.Errorf("start: %s: %w", path, err)
+			}
+			if why := labelMismatch(pl, env.ServeLabel(), path); why != "" {
+				return fmt.Errorf("start: %s; nothing was started", why)
+			}
 		}
 		return env.Launchd.Bootstrap(ctx, path)
 	case ControlStop:

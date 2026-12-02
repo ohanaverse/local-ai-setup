@@ -245,8 +245,10 @@ func buildPlan(st State, want Desired) (Plan, error) {
 
 // labelNotes says, once each, which label a plan that acts on wt's agent
 // uses when WT_MODEL_LABEL names another, and that a redirected HOME or
-// XDG_CONFIG_HOME still reaches the real agent (#796). A plan with no agent
-// step says neither. A step that touches the LiteLLM job (its kickstart, its
+// XDG_CONFIG_HOME still reaches the real agent (#796); a plan with no agent
+// step says neither. A step that touches the LiteLLM job gets its own note
+// (liteLLMRedirectNote) under any label, because that job's label is never
+// redirected. A step that touches the LiteLLM job (its kickstart, its
 // bootstrap) gets liteLLMRedirectNote when HOME is moved, whatever the label:
 // WT_MODEL_LABEL never redirects that job.
 func (p *Plan) labelNotes(ag AgentState) {
@@ -301,6 +303,9 @@ func planLocal(st State, want Desired) (Plan, error) {
 	}
 	if st.Host.Home == "" || st.Host.ConfigHome == "" {
 		reasons = append(reasons, reason("the home directory is not known", "set HOME"))
+	}
+	if st.Agent.LabelMismatch != "" {
+		reasons = append(reasons, reason(st.Agent.LabelMismatch, "move it aside or remove it yourself, or unset "+LabelEnv))
 	}
 
 	// Listen address.

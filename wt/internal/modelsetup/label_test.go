@@ -77,7 +77,10 @@ func TestResolveLabel(t *testing.T) {
 			continue
 		}
 		msg := err.Error()
-		if strings.HasPrefix(name, "default in") && !strings.Contains(msg, "only in case") {
+		// A case variant of the default, namespace included, is the same file
+		// on a case-insensitive volume, so it is refused by that rule first;
+		// "namespace in upper case" is another file and the namespace rule's.
+		if (strings.HasPrefix(name, "default in") || name == "namespace in mixed case") && !strings.Contains(msg, "only in case") {
 			t.Errorf("%s: error %q does not say the value differs only in case", name, msg)
 		}
 		if !strings.Contains(msg, LabelEnv) || !strings.HasSuffix(msg, "unset it, or name a scratch label such as "+lbScratch) {
@@ -270,13 +273,16 @@ func TestScratchLabelReachesEveryLaunchdCall(t *testing.T) {
 	}
 }
 
-// TestControlStartBootstrapsOnlyAPlistOfItsOwnLabel pins that start loads a
-// plist only when its own Label is the one this run acts on: launchd names the
-// job from the plist's Label, so a copy of the real agent's plist saved under
-// the scratch file name (or one that is unreadable or not there) must never be
-// bootstrapped; a hand-written plist without wt's marker but with the right
-// Label still starts. It matters because
-// that bootstrap would load the real local.wt-model.serve from a scratch run.
+// TestControlStartBootstrapsOnlyAPlistOfItsOwnLabel pins that, under a
+// scratch label, start loads a plist only when its own Label is that label.
+// launchd names the job from the plist's Label, so a copy of the real agent's
+// plist saved under the scratch file name must never be bootstrapped. The
+// plist is read here because the label cannot be judged otherwise: one that
+// is unreadable or missing is refused too, and a hand-written plist without
+// wt's marker but with the right Label still starts. Under the default label
+// start never reads the plist, as it always did: a binary plist, or one with
+// another Label, is bootstrapped as found. It matters because the scratch
+// rule must not take a start away from the default label.
 func TestControlStartBootstrapsOnlyAPlistOfItsOwnLabel(t *testing.T) {
 	ctx := context.Background()
 	scratchSpec := AgentSpec{Label: lbScratch, Binary: plBinary, Listen: DefaultListen, TokenFile: plLocalTok, Path: plPATH, Home: plHome}
@@ -314,12 +320,64 @@ func TestControlStartBootstrapsOnlyAPlistOfItsOwnLabel(t *testing.T) {
 			}
 		}
 	}
-	// The default label keeps the same rule: a plist under another label is
-	// not started.
-	f := newFakeEnv(t)
-	f.putFile(plAgentPath, string(RenderAgentPlist(scratchSpec)), 0o644)
-	if err := Control(ctx, f.Env(), ControlStart); err == nil {
-		t.Errorf("a default-label start loaded a plist whose Label is %s", lbScratch)
+	// The default label loads whatever is there, unread.
+	for name, content := range map[string]string{
+		"binary plist":          "bplist00",
+		"hand-written, another": string(RenderAgentPlist(scratchSpec)),
+	} {
+		f := newFakeEnv(t)
+		f.putFile(plAgentPath, content, 0o644)
+		if err := Control(ctx, f.Env(), ControlStart); err != nil || !f.called("Launchd.Bootstrap "+plAgentPath) {
+			t.Errorf("default label, %s: err %v calls %q, want the bootstrap", name, err, launchdCalls(f))
+		}
+	}
+}
+
+// TestAForeignLabelPlistRefusesEveryPlanThatWouldLoadIt pins the observe-time
+// guard: a plist saved under the scratch label's file name but carrying the
+// real agent's Label (so launchd would load the real job from it) is marked
+// by Observe (AgentState.LabelMismatch), and then the setup plan, the restart
+// plan and the Setup tab's start all refuse with that reason, whatever the
+// job's state, while the same copy under the default label is judged as
+// before (no mismatch: it is the default's own file). It matters because the
+// bootstrap steps of those plans, not only start, would otherwise load the
+// real local.wt-model.serve from a scratch run.
+func TestAForeignLabelPlistRefusesEveryPlanThatWouldLoadIt(t *testing.T) {
+	ctx := context.Background()
+	for _, loaded := range []bool{false, true} {
+		f := applyServiceFake(t)
+		f.label = lbScratch
+		f.env["PATH"] = plPATH
+		f.files[plBinary], f.modes[plBinary] = []byte("bin"), 0o755
+		delete(f.files, plAgentPath)
+		f.putFile(lbScratchPlist, string(RenderAgentPlist(plSpec())), 0o644) // the real Label inside
+		f.jobs[lbScratch] = LaunchdJob{Loaded: loaded, Running: loaded, PID: 4123}
+		delete(f.jobs, AgentLabel)
+		env := scratchEnv(f)
+
+		st := Observe(ctx, env, ObserveOptions{ListenPort: 8788})
+		if !strings.Contains(st.Agent.LabelMismatch, AgentLabel) || !strings.Contains(st.Agent.LabelMismatch, lbScratch) {
+			t.Fatalf("loaded=%t: LabelMismatch = %q, want it to name both labels", loaded, st.Agent.LabelMismatch)
+		}
+		_, err := BuildPlan(st, Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}, AdminWant: AdminWant{Listen: "127.0.0.1:8788"}})
+		if err == nil || !strings.Contains(err.Error(), st.Agent.LabelMismatch) {
+			t.Errorf("loaded=%t: the setup plan was not refused for it: %v", loaded, err)
+		}
+		_, err = BuildServicePlan(ObserveService(ctx, env, ServiceObserve{}), ServiceWant{Op: OpRestart})
+		if err == nil || !strings.Contains(err.Error(), st.Agent.LabelMismatch) {
+			t.Errorf("loaded=%t: the restart plan was not refused for it: %v", loaded, err)
+		}
+		f.jobs[lbScratch] = LaunchdJob{}
+		if err := Control(ctx, env, ControlStart); err == nil || !strings.Contains(err.Error(), lbScratch) {
+			t.Errorf("loaded=%t: start was not refused for it: %v", loaded, err)
+		}
+	}
+
+	// The default label never marks a mismatch.
+	f := applyServiceFake(t)
+	f.putFile(plAgentPath, string(RenderAgentPlist(AgentSpec{Label: lbScratch, Binary: plBinary, Listen: DefaultListen, TokenFile: plLocalTok, Path: plPATH, Home: plHome})), 0o644)
+	if st := Observe(ctx, f.Env(), ObserveOptions{}); st.Agent.LabelMismatch != "" {
+		t.Errorf("default label: LabelMismatch = %q, want none", st.Agent.LabelMismatch)
 	}
 }
 
@@ -469,11 +527,37 @@ func TestRedirectedHomeWithTheDefaultLabelWarns(t *testing.T) {
 	if st := Observe(ctx, f.Env(), ObserveOptions{}); st.Agent.Redirect != "" {
 		t.Errorf("a nil RealHome seam still judged the home: %q", st.Agent.Redirect)
 	}
-	// A RealHome that fails is not a redirect either.
-	env := f.Env()
-	env.RealHome = func() (string, error) { return "", errors.New("no such user") }
-	if st := Observe(ctx, env, ObserveOptions{}); st.Agent.Redirect != "" {
-		t.Errorf("a failed RealHome read as a redirect: %q", st.Agent.Redirect)
+	// A RealHome that fails cannot rule a redirect out: it warns, with
+	// every kind of answer it can give, and under a scratch label only the
+	// LiteLLM clause is set. A test binary's own refusal is not asked.
+	for name, answer := range map[string]func() (string, error){
+		"an error": func() (string, error) { return "", errors.New("no such user") },
+		"no home":  func() (string, error) { return "", nil },
+		"errUnder": func() (string, error) { return "", errUnderTest },
+	} {
+		env := f.Env()
+		env.RealHome = answer
+		st := Observe(ctx, env, ObserveOptions{})
+		if name == "errUnder" {
+			if st.Agent.HomeMoved != "" || st.Agent.Redirect != "" {
+				t.Errorf("%s: warned: %+v", name, st.Agent)
+			}
+			continue
+		}
+		if st.Agent.HomeMoved != realHomeCannotBeKnown || st.Agent.Redirect != realHomeCannotBeKnown {
+			t.Errorf("%s: HomeMoved %q Redirect %q, want %q", name, st.Agent.HomeMoved, st.Agent.Redirect, realHomeCannotBeKnown)
+		}
+		env.Label = lbScratch
+		if st := Observe(ctx, env, ObserveOptions{}); st.Agent.HomeMoved != realHomeCannotBeKnown || st.Agent.Redirect != "" {
+			t.Errorf("%s, scratch label: HomeMoved %q Redirect %q", name, st.Agent.HomeMoved, st.Agent.Redirect)
+		}
+		// The LiteLLM note of a create or rotate plan carries it.
+		ps := rotateState()
+		ps.Agent.HomeMoved = st.Agent.HomeMoved
+		p := mustPlan(t, ps, Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}, AdminWant: AdminWant{LiteLLM: LiteLLMRotateKey}})
+		if !strings.Contains(p.Format(), realHomeCannotBeKnown) {
+			t.Errorf("%s: the rotate plan does not carry the unknown-home note:\n%s", name, p.Format())
+		}
 	}
 }
 
@@ -543,11 +627,14 @@ func TestRedirectedHomeWarnsOnEveryLiteLLMJobStep(t *testing.T) {
 // (a leading ~ expanded like the rest of the code does), both under the
 // default and a scratch label, and nothing for a real home; and that the
 // LiteLLM note of a create or rotate plan built from that state fires on
-// exactly those cases, the XDG-only one saying the new key lands in the
-// scratch pair while the real proxy restarts. It matters because the LiteLLM
-// job's plist is never XDG-relative but its key, pair and backups are, so an
-// XDG-only scratch run restarts the real proxy with a key the real wt-model
-// pair never receives, and because a regression in observeAgent would
+// exactly those cases, the XDG-only one saying a rotation restarts the real
+// proxy while the new key lands in the scratch pair, and a WT_LITELLM_PLIST
+// elsewhere naming the plist. A user whose permanent config home is
+// XDG_CONFIG_HOME (the agent's token already under it) gets no note. It
+// matters because the LiteLLM job's plist is never XDG-relative but its key,
+// pair and backups are, so an XDG-only scratch run restarts the real proxy
+// with a key the real wt-model pair never receives; a permanent XDG user must
+// not be told that on every run; and a regression in observeAgent would
 // otherwise pass the tests that set the state by hand.
 func TestObserveJudgesTheMovedHomeForTheLiteLLMNote(t *testing.T) {
 	ctx := context.Background()
@@ -558,12 +645,19 @@ func TestObserveJudgesTheMovedHomeForTheLiteLLMNote(t *testing.T) {
 		label        string
 		homeMoved    bool
 		configMoved  bool
+		tokHome      string // config home the agent plist's token lives under ("" keeps plHome/.config)
+		litePlist    string // WT_LITELLM_PLIST's path ("" keeps the default)
+		liteMoved    bool
 		noteContains string
 	}{
 		{name: "HOME moved, default label", home: "/tmp/scratch", homeMoved: true, noteContains: "HOME is /tmp/scratch"},
 		{name: "HOME moved, scratch label", home: "/tmp/scratch", label: lbScratch, homeMoved: true, noteContains: "HOME is /tmp/scratch"},
 		{name: "XDG only, default label", home: real, xdg: "/tmp/scratch/.config", configMoved: true, noteContains: "lands in the scratch"},
 		{name: "XDG only, scratch label", home: real, xdg: "/tmp/scratch/.config", label: lbScratch, configMoved: true, noteContains: "lands in the scratch"},
+		{name: "XDG scratch, agent set up elsewhere", home: real, xdg: "/tmp/scratch/.config", tokHome: real + "/.config", configMoved: true, noteContains: "lands in the scratch"},
+		{name: "XDG permanent: the agent lives under it", home: real, xdg: real + "/cfg", tokHome: real + "/cfg"},
+		{name: "WT_LITELLM_PLIST elsewhere", home: real, litePlist: "/tmp/scratch/litellm.plist", liteMoved: true, noteContains: "the LiteLLM plist is /tmp/scratch/litellm.plist"},
+		{name: "WT_LITELLM_PLIST at the default", home: real, litePlist: real + "/Library/LaunchAgents/local.litellm.proxy.plist"},
 		{name: "XDG ~/.config is the default", home: real, xdg: "~/.config"},
 		{name: "XDG at the default", home: real, xdg: real + "/.config/"},
 		{name: "real home", home: real},
@@ -574,6 +668,12 @@ func TestObserveJudgesTheMovedHomeForTheLiteLLMNote(t *testing.T) {
 		if c.xdg != "" {
 			f.env["XDG_CONFIG_HOME"] = c.xdg
 		}
+		if c.tokHome != "" {
+			tok := c.tokHome + "/wt-model/server.token"
+			f.putFile(tok, "TOKEN-VALUE\n", 0o600)
+			f.putFile(c.home+"/Library/LaunchAgents/"+AgentLabel+".plist", string(RenderAgentPlist(AgentSpec{Binary: plBinary, Listen: DefaultListen, TokenFile: tok, Path: plPATH, Home: c.home})), 0o600)
+		}
+		f.plistPath = c.litePlist
 		env := f.Env()
 		env.RealHome = func() (string, error) { return real, nil }
 		env.Label = c.label
@@ -584,12 +684,15 @@ func TestObserveJudgesTheMovedHomeForTheLiteLLMNote(t *testing.T) {
 		if got := st.Agent.ConfigMoved != ""; got != c.configMoved {
 			t.Errorf("%s: ConfigMoved = %q, want set=%t", c.name, st.Agent.ConfigMoved, c.configMoved)
 		}
+		if got := st.Agent.LiteLLMPlistMoved != ""; got != c.liteMoved {
+			t.Errorf("%s: LiteLLMPlistMoved = %q, want set=%t", c.name, st.Agent.LiteLLMPlistMoved, c.liteMoved)
+		}
 		for _, act := range []LiteLLMAction{LiteLLMCreate, LiteLLMRotateKey} {
 			ps := createState()
 			if act == LiteLLMRotateKey {
 				ps = rotateState()
 			}
-			ps.Agent.HomeMoved, ps.Agent.ConfigMoved = st.Agent.HomeMoved, st.Agent.ConfigMoved
+			ps.Agent.HomeMoved, ps.Agent.ConfigMoved, ps.Agent.LiteLLMPlistMoved = st.Agent.HomeMoved, st.Agent.ConfigMoved, st.Agent.LiteLLMPlistMoved
 			p := mustPlan(t, ps, Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}, AdminWant: AdminWant{LiteLLM: act}})
 			var notes int
 			for _, n := range p.Notes {
@@ -600,7 +703,7 @@ func TestObserveJudgesTheMovedHomeForTheLiteLLMNote(t *testing.T) {
 					}
 				}
 			}
-			if want := c.homeMoved || c.configMoved; (notes == 1) != want || notes > 1 {
+			if want := c.homeMoved || c.configMoved || c.liteMoved; (notes == 1) != want || notes > 1 {
 				t.Errorf("%s/%s: %d LiteLLM notes, want one=%t:\n%s", c.name, act, notes, want, p.Format())
 			}
 		}
@@ -611,8 +714,9 @@ func TestObserveJudgesTheMovedHomeForTheLiteLLMNote(t *testing.T) {
 // be read (unset) still says, under the default label, that stop and restart
 // would address the real agent: with no home the plist path is unknown, so
 // the HOME comparison cannot run, and silence would read as safe. A scratch
-// label says nothing. It matters because x and R boot out or kick the real
-// job by label alone.
+// label says nothing. The restart and setup plans built on that fact carry
+// the warning text. It matters because x and R boot out or kick the real job
+// by label alone.
 func TestUnknownHomeWithTheDefaultLabelWarns(t *testing.T) {
 	ctx := context.Background()
 	for _, label := range []string{"", lbScratch} {
@@ -626,8 +730,25 @@ func TestUnknownHomeWithTheDefaultLabelWarns(t *testing.T) {
 		if has != (label == "") {
 			t.Errorf("label %q: Redirect = %q", label, st.Agent.Redirect)
 		}
-		if label == "" && !strings.Contains(labelRedirectNote(st.Agent), "act on this machine's own model server") {
-			t.Errorf("the warning text does not say the steps act on the real server: %q", labelRedirectNote(st.Agent))
+		if label != "" {
+			continue
+		}
+		// Plans built on that observed fact (the observed home itself gives
+		// no plist to plan from, so it is carried onto a ready state) say so.
+		ss := baseServiceState()
+		ss.Agent.Redirect = st.Agent.Redirect
+		sp := mustServicePlan(t, ss, restartWant())
+		var advice string
+		for _, a := range sp.Advice {
+			advice += a.Text + "\n"
+		}
+		fs := freshState()
+		fs.Agent.Redirect = st.Agent.Redirect
+		p := mustPlan(t, fs, Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}})
+		for what, text := range map[string]string{"restart": advice, "setup": p.Format()} {
+			if !strings.Contains(text, "HOME is not set") || !strings.Contains(text, "act on this machine's own model server") {
+				t.Errorf("%s plan from an unknown HOME lacks the warning:\n%s", what, text)
+			}
 		}
 	}
 }
