@@ -176,7 +176,14 @@ the same last clause:
   From `WT_MODEL_TOKEN_FILE` it names that variable as the source; from the
   literal `WT_MODEL_TOKEN` it says `from WT_MODEL_TOKEN — unset it to use the
   token file under [model-server], or set it to the server's current token`.
-  A host command, which knows no source, keeps the old bare text.
+  The heartbeat's note names the same source in its check clause (`check
+  token_file under [model-server] in config.toml, which names PATH`, `check
+  PATH, the file WT_MODEL_TOKEN_FILE names`, or `check WT_MODEL_TOKEN: unset
+  it ...`). The Mode tab's check of a typed token file says `from PATH (the
+  token file entered)`, and the Setup tab's local check, which reads
+  wt-model's own token file, says `from PATH (wt-model's own token file)` with
+  the `wt-model token status`/`wt-model restart` recovery. A host command, and
+  a check of a pasted token, know no source and keep the old bare text.
 - A `ca_file` that cannot be used, before any request: one that is not a
   readable regular file (or is larger than 1 MiB), `ca_file <path> holds no
   PEM certificate`, `ca_file <path> holds a private key: copy only the
