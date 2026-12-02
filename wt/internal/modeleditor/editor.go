@@ -124,8 +124,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case modelSavedMsg:
 		return m, m.applyModelSaved(msg)
 	case modelShrinkAskMsg:
-		m.applyModelShrinkAsk(msg)
-		return m, nil
+		return m, m.applyModelShrinkAsk(msg)
 	case aliasesLoadedMsg:
 		m.applyAliases(msg)
 		return m, nil
@@ -180,7 +179,9 @@ func (m *model) quit() (tea.Model, tea.Cmd) {
 // change, and the caller would skip the route sync it owes, or would drop an
 // apply's result unread. So the quit is recorded and shown on the tab of the
 // write it waits for, and applyModelRemoved, applyModelSaved,
-// applyAliasSaved, applyAliasRemoved or finishSetupWrite, whichever the write reports to, issues it. That tab says
+// applyModelShrinkAsk (a save that stopped at its shrink question, nothing
+// written), applyAliasSaved, applyAliasRemoved or finishSetupWrite, whichever
+// the write reports to, issues it. That tab says
 // the quit is waiting. A probe or an observation in flight holds nothing up.
 func (m *model) leave() (tea.Model, tea.Cmd) {
 	switch {

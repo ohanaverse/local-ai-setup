@@ -1,6 +1,7 @@
 package modeladmin
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,6 +66,13 @@ func ModelShrinkSentences(shrinks []AliasShrink, sessions map[string]int, show f
 	return out
 }
 
+// ErrWindowChanged is what ModelShrinkGuard's refusal wraps: the registry
+// changed between the question and the write, so the edit would shrink an
+// alias window nobody approved. A caller that keeps its own copy of the
+// registry (the Models tab) reads it again on this error, so the rerun the
+// refusal asks for is judged on the registry as it is now.
+var ErrWindowChanged = errors.New("the window changed since the check; nothing was changed, rerun")
+
 // ModelShrinkGuard is the shrink check of a model edit run again inside the
 // registry write (#808), as ShrinkGuard is for an alias write: the question
 // was asked over a registry read before the lock, so a concurrent change
@@ -90,8 +98,8 @@ func ModelShrinkGuard(id string, window *int, acceptSmaller bool, approved []Ali
 			} else if len(approved) == 0 {
 				was = "nothing was approved"
 			}
-			return fmt.Errorf("%s's context window would now go from %s to %s tokens (%s); the window changed since the check; nothing was changed, rerun",
-				s.ID, WindowText(s.Old), WindowText(s.New), was)
+			return fmt.Errorf("%s's context window would now go from %s to %s tokens (%s); %w",
+				s.ID, WindowText(s.Old), WindowText(s.New), was, ErrWindowChanged)
 		}
 		return nil
 	}

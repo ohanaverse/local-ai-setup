@@ -451,22 +451,35 @@ func (m *model) saveModelFormCmd() tea.Cmd {
 	}
 	if f.mode == modelFormEdit {
 		id := f.id
+		if window == nil {
+			return editModelCmd(id, fields, nil)
+		}
 		// A window that makes an alias's window smaller asks first (#808),
-		// as the Aliases tab's form does for its own window. The question
-		// needs the sessions, read in the command; nothing is written until
-		// y, so a quit meanwhile has no write to wait for.
-		if shrinks := modeladmin.ModelWindowShrinks(cfg, id, window); len(shrinks) > 0 {
-			m.models.writing = false
-			sessions := m.opts.Aliases.withDefaults().Sessions
-			return func() tea.Msg {
+		// as the Aliases tab's form does for its own window. The shrinks are
+		// judged in the command over the registry as it is now
+		// (modeladmin.RegistryWindowShrinks, the read the CLI's question and
+		// the write's guard judge), never over the tab's copy (m.models.cfg),
+		// which is as old as the last probe: judged there, the question named
+		// a stale window, y met the guard's refusal on every rerun, and a
+		// shrink the copy did not have sent the write with nothing approved.
+		// Until the command answers it counts as a write in flight, so a quit
+		// meanwhile waits for it (leave): applyModelShrinkAsk issues it when
+		// the question comes back with nothing written.
+		sessions := m.opts.Aliases.withDefaults().Sessions
+		return func() tea.Msg {
+			shrinks, err := modeladmin.RegistryWindowShrinks(id, window)
+			if err == nil && len(shrinks) > 0 {
 				counts, err := sessions(context.Background())
 				if err != nil {
 					counts = nil // unread: the sentences give no count
 				}
 				return modelShrinkAskMsg{id: id, fields: fields, shrinks: shrinks, sessions: counts}
 			}
+			// No shrink, or a registry that could not be read: the write
+			// reads it again under the lock and says what is wrong with it,
+			// and its guard, with nothing approved, refuses any shrink.
+			return editModel(id, fields, nil)
 		}
-		return editModelCmd(id, fields, nil)
 	}
 	req := modeladmin.AddRequest{ProviderID: f.value(mfProvider), ModelName: f.value(mfName), Fields: fields}
 	return func() tea.Msg {
@@ -514,26 +527,37 @@ type modelShrinkAskMsg struct {
 // "rerun", not written, so a registry changed since the tab read it cannot
 // slip a shrink past the question.
 func editModelCmd(id string, fields modeladmin.Fields, approved []modeladmin.AliasShrink) tea.Cmd {
+	return func() tea.Msg { return editModel(id, fields, approved) }
+}
+
+// editModel is editModelCmd's write, for a command that has already done
+// its own reading (saveModelFormCmd's shrink check).
+func editModel(id string, fields modeladmin.Fields, approved []modeladmin.AliasShrink) modelSavedMsg {
 	var guard func(*config.Config) error
 	if fields.ContextWindow != nil {
 		guard = modeladmin.ModelShrinkGuard(id, fields.ContextWindow, false, approved)
 	}
-	return func() tea.Msg {
-		changed, err := modeladmin.EditGuarded(id, fields, guard)
-		return modelSavedMsg{id: id, changed: changed, err: err}
-	}
+	changed, err := modeladmin.EditGuarded(id, fields, guard)
+	return modelSavedMsg{id: id, changed: changed, err: err}
 }
 
 // applyModelShrinkAsk shows the shrink question over the form that asked
-// for it. A quit typed while the sessions were read has already ended the
-// program, so there is none to hold here.
-func (m *model) applyModelShrinkAsk(msg modelShrinkAskMsg) {
+// for it. Nothing has been written, so the save is no longer in flight; a
+// quit held for it (leave) ends the program now instead of asking.
+func (m *model) applyModelShrinkAsk(msg modelShrinkAskMsg) tea.Cmd {
 	mt := &m.models
+	mt.writing = false
+	if m.quitPending {
+		m.quitPending = false
+		_, cmd := m.quit()
+		return cmd
+	}
 	if mt.form == nil || mt.phase != modelsForm {
-		return
+		return nil
 	}
 	mt.form.saving = false
 	mt.ask, mt.phase = &msg, modelsConfirm
+	return nil
 }
 
 // updateModelShrink handles the shrink question: only y writes, with the
@@ -636,6 +660,12 @@ func (m *model) applyModelSaved(msg modelSavedMsg) tea.Cmd {
 		if field >= 0 && f.editable(field) {
 			f.cursor = field
 			m.focusModelField()
+		}
+		if errors.Is(msg.err, modeladmin.ErrWindowChanged) {
+			// The registry changed under the tab (#808): read it again so
+			// the list behind the form shows it, as the rerun's question,
+			// judged on the file itself, does.
+			return m.probeCmd()
 		}
 		return nil
 	}

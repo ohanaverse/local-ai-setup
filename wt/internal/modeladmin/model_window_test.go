@@ -1,6 +1,7 @@
 package modeladmin
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -117,7 +118,8 @@ func TestModelWindowShrinksSkipsNativeAndSubscription(t *testing.T) {
 // TestModelShrinkGuard pins the in-lock re-check of a model edit (#808): with
 // acceptSmaller it passes; with the exact shrinks approved it passes; a shrink
 // that was not approved, or approved at another pair, is refused with the
-// "changed since the check, rerun" wording and nothing is written. Without it
+// "changed since the check, rerun" wording (wrapping ErrWindowChanged, which
+// the Models tab reads the registry again on) and nothing is written. Without it
 // a registry change between the question and the write could shrink an alias
 // the person was never asked about.
 func TestModelShrinkGuard(t *testing.T) {
@@ -135,8 +137,8 @@ func TestModelShrinkGuard(t *testing.T) {
 	}
 	err := ModelShrinkGuard("openrouter/small", intp(32768), false, nil)(cfg)
 	if err == nil || !strings.Contains(err.Error(), "alias/pair's context window would now go from 131072 to 32768 tokens (nothing was approved)") ||
-		!strings.Contains(err.Error(), "changed since the check; nothing was changed, rerun") {
-		t.Errorf("unapproved: err = %v, want the re-check refusal", err)
+		!strings.Contains(err.Error(), "changed since the check; nothing was changed, rerun") || !errors.Is(err, ErrWindowChanged) {
+		t.Errorf("unapproved: err = %v, want the re-check refusal wrapping ErrWindowChanged", err)
 	}
 	// Approved over a registry where pair derived 262144: the pair moved.
 	stale := []AliasShrink{{ID: "alias/pair", WindowChange: WindowChange{Old: 262144, New: 32768, Had: true, Shrinks: true}}, approved[1]}

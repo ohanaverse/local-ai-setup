@@ -1375,12 +1375,15 @@ choice, and a window typed before switching to a native provider is not written.
 
 An edit whose Context makes an alias's window smaller (the rule of
 [`model edit --context-window`](#wt-model-model-edit-id-flags)) asks before it
-writes, as the Aliases tab's form does for an alias's window: `Ctrl+S` shows
-one sentence per alias, with the client sessions using it when the model server
+writes, as the Aliases tab's form does for an alias's window: `Ctrl+S` reads
+the registry file as it is then (not the tab's last read of it) and shows one
+sentence per alias, with the client sessions using it when the model server
 answers, and `Save it anyway? [y/N]`. Only `y` writes; any other key goes back
 to the form with nothing written. The write checks again under the registry
 lock and a shrink other than the one shown is refused on the form with the
-command's `... the window changed since the check; nothing was changed, rerun`.
+command's `... the window changed since the check; nothing was changed, rerun`;
+the tab then reads the registry again, and the rerun is `Ctrl+S` from the same
+form, which asks with the windows as they are now.
 
 | Key | Does |
 |---|---|
