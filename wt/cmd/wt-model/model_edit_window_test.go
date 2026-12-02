@@ -93,7 +93,7 @@ func TestModelEditShrinkAsksOnATerminal(t *testing.T) {
 	questions = nil
 	for _, args := range [][]string{
 		{"openrouter/small", "--context-window", "500000"},
-		{"openrouter/small", "--context-window", "500000"},
+		{"openrouter/small", "--context-window", "500000"}, // the same window again
 		{"openrouter/small", "--context-window", "0"},
 		{"openrouter/unknown", "--context-window", "1000"},
 		{"openrouter/big", "--family", "g"},

@@ -96,22 +96,28 @@ func TestModelWindowShrinksClearingCanShrink(t *testing.T) {
 	}
 }
 
-// TestModelWindowShrinksSkipsNativeAndSubscription pins that a native or a
-// claude-subscription model is never judged: neither can be an alias target
-// and neither has a window an alias reads, so nothing is asked for them.
-func TestModelWindowShrinksSkipsNativeAndSubscription(t *testing.T) {
+// TestModelWindowShrinksSkipsNativeAndJudgesSubscription pins that a native
+// model is never judged (no alias can target one, and it has no window an
+// alias reads), while a claude-subscription model is: the Claude slot aliases
+// target it, so lowering its window below the other targets shrinks the alias.
+// Clearing a subscription window asks nothing (the write refuses it).
+func TestModelWindowShrinksSkipsNativeAndJudgesSubscription(t *testing.T) {
 	scratchRegistry(t, modelWindowRegistry)
 	cfg := loadCfg(t)
 	cfg.Models = append(cfg.Models,
 		config.Model{ID: "claude/native", ProviderID: "claude", Native: true},
 		config.Model{ID: "claude-subscription/opus", ProviderID: config.SubscriptionProvider, ContextWindow: 200000})
-	// An alias naming them by hand: a registry the writer refuses, but the
-	// function must still not ask.
-	cfg.Aliases = append(cfg.Aliases, config.Alias{ID: "alias/odd", Targets: targets("claude/native", 1, "claude-subscription/opus", 2)})
-	for _, id := range []string{"claude/native", "claude-subscription/opus"} {
-		if got := ModelWindowShrinks(cfg, id, intp(1000)); len(got) != 0 {
-			t.Errorf("%s: %s, want no shrink", id, shrinkIDs(got))
-		}
+	cfg.Aliases = append(cfg.Aliases,
+		config.Alias{ID: "alias/odd", Targets: targets("claude/native", 1)},
+		config.Alias{ID: "alias/claude", Targets: targets("claude-subscription/opus", 1, "openrouter/big", 2)})
+	if got := ModelWindowShrinks(cfg, "claude/native", intp(1000)); len(got) != 0 {
+		t.Errorf("native: %s, want no shrink", shrinkIDs(got))
+	}
+	if got, want := shrinkIDs(ModelWindowShrinks(cfg, "claude-subscription/opus", intp(100000))), "alias/claude 200000>100000"; got != want {
+		t.Errorf("subscription lowered: %s, want %s", got, want)
+	}
+	if got := ModelWindowShrinks(cfg, "claude-subscription/opus", intp(0)); len(got) != 0 {
+		t.Errorf("subscription cleared: %s, want none (the write refuses it)", shrinkIDs(got))
 	}
 }
 

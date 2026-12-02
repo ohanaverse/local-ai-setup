@@ -31,8 +31,11 @@ func ModelWindowShrinks(cfg *config.Config, id string, window *int) []AliasShrin
 		return nil
 	}
 	i := config.IndexModelByID(cfg.Models, id)
-	if i < 0 || cfg.Models[i].Native || config.IsSubscriptionProvider(cfg.Models[i].ProviderID) {
+	if i < 0 || cfg.Models[i].Native {
 		return nil
+	}
+	if config.IsSubscriptionProvider(cfg.Models[i].ProviderID) && *window <= 0 {
+		return nil // Edit refuses clearing a subscription model's window
 	}
 	after := *cfg
 	after.Models = slices.Clone(cfg.Models)

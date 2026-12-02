@@ -408,8 +408,8 @@ you approved (another program changed a window since the question) is refused
 with `<alias>'s context window would now go from X to Y tokens (...); the
 window changed since the check; nothing was changed, rerun` (exit 1). An edit
 that raises the window, leaves it as it is, or changes a model no alias targets
-asks nothing. A native or claude-subscription model is never asked about: no
-alias can target one.
+asks nothing. A native model is never asked about (no alias can target one); a
+claude-subscription model is, like any other that an alias targets.
 
 ### A model's context window
 
