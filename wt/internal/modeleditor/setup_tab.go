@@ -786,6 +786,7 @@ func (m *model) setupRotateApplyCmd() tea.Cmd {
 	st := &m.setup
 	if why := m.setupRotateBlocked(); why != "" {
 		st.phase, st.status = setupView, why
+		st.rotate, st.rotateText = modelsetup.ServicePlan{}, ""
 		return nil
 	}
 	st.phase, st.busy, st.writing, st.status, st.pending = setupApplying, true, true, "rotating the token…", false
@@ -804,10 +805,15 @@ func (m *model) setupRotateApplyCmd() tea.Cmd {
 // pre-write refusal, then the names of the copies that still hold the old
 // token (names only) and what the tab
 // did not check. It never formats a token: only the engine's names and
-// fingerprint reach it.
+// fingerprint reach it. A progress line that is the recovery (the engine
+// prints it early, before its Ctrl-C shield drops) is left out: the result
+// screen shows the recovery in its own block above this text.
 func setupRotateResult(res modelsetup.ServiceResult, progress []string) (text string, notes []string) {
 	var lines []string
 	for _, l := range progress {
+		if res.Recovery != "" && l == res.Recovery {
+			continue
+		}
 		lines = append(lines, editorkit.Scrub(l))
 	}
 	ok := res.Err == nil && res.Failed == nil

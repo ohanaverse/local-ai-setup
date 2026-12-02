@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -2293,6 +2294,88 @@ func TestSetupTabRotateFailureNamesWhatChanged(t *testing.T) {
 				t.Errorf("result text %q repeats the unchanged claim %d times", m.setup.result.Text, got)
 			}
 		})
+	}
+}
+
+// TestSetupTabRotateResultShapesWithoutAnError pins the two result shapes the
+// engine does not make today but the result screen must still word well (#801):
+// Done steps with neither Err nor Failed reads as a finished rotation (the
+// fingerprint, the restarted server, the stale-copy report), and Failed set with
+// Err nil reads as an unfinished one, never "<nil>". It matters because the
+// screen is the user's only account of a token change, and a synthetic shape
+// must not claim the wrong outcome.
+func TestSetupTabRotateResultShapesWithoutAnError(t *testing.T) {
+	done := rotateResultFixture()
+	done.Err, done.Failed = nil, nil
+	text, notes := setupRotateResult(done, nil)
+	for _, want := range []string{"token rotated: fingerprint " + done.NewFingerprint, "wt-model restarted: pid 4242"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Done steps, no error: text %q lacks %q", text, want)
+		}
+	}
+	if strings.Contains(text, "did not finish") || strings.Contains(text, "not rotated") {
+		t.Errorf("Done steps, no error: text %q reads as a failure", text)
+	}
+	if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "still holding the old token") }) {
+		t.Errorf("Done steps, no error: notes %q carry no stale-copy outcome", notes)
+	}
+
+	failed := modelsetup.ServiceResult{Failed: &modelsetup.Step{Kind: modelsetup.StepRotateToken}}
+	text, _ = setupRotateResult(failed, nil)
+	if want := "token not rotated: the rotation did not finish; nothing was changed"; !strings.Contains(text, want) {
+		t.Errorf("Failed set, Err nil: text %q, want %q", text, want)
+	}
+	if strings.Contains(text, "<nil>") || strings.Contains(text, "token rotated") {
+		t.Errorf("Failed set, Err nil: text %q", text)
+	}
+}
+
+// TestSetupTabRotateResultDoesNotRepeatTheRecovery pins that the recovery the
+// engine also reports as a progress line (a reload whose bootstrap failed
+// prints it before its Ctrl-C shield drops) is shown once, in the result
+// screen's top block, not again in the text under it (#801). It matters
+// because the recovery is the part that must be read, and a repeat of it reads
+// as a second, different instruction.
+func TestSetupTabRotateResultDoesNotRepeatTheRecovery(t *testing.T) {
+	const recovery = "to start it by hand: launchctl bootstrap gui/501 /Users/user_name/Library/LaunchAgents/local.wt-model.serve.plist"
+	res := modelsetup.ServiceResult{
+		Err: errors.New("bootstrap: exit status 5"), Failed: &modelsetup.Step{Kind: modelsetup.StepBootstrap},
+		Changed: true, Recovery: recovery,
+	}
+	sm := &setupMachine{
+		states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture(), rotateResult: res,
+		rotateProgress: []string{"rotating the token", "bootout wt-model", "bootstrap wt-model", recovery},
+	}
+	m := keys(t, setupEditor(t, sm, 140, 40), "T", "y")
+	if m.setup.result == nil || m.setup.result.Recovery != recovery {
+		t.Fatalf("result %+v, want the recovery on top", m.setup.result)
+	}
+	if strings.Contains(m.setup.result.Text, recovery) {
+		t.Errorf("result text %q repeats the recovery shown above it", m.setup.result.Text)
+	}
+	if !strings.Contains(m.setup.result.Text, "bootstrap wt-model") {
+		t.Errorf("result text %q lost the other progress lines", m.setup.result.Text)
+	}
+}
+
+// TestSetupTabRotateBlockedAtApplyDropsThePlan pins that a confirmed T whose
+// apply is refused because the state moved on (here the mode is no longer
+// local) clears the cached plan and its text, as an apply, esc and n do
+// (#801). It matters because a plan nothing displays must not outlive its
+// question: no later key may apply it.
+func TestSetupTabRotateBlockedAtApplyDropsThePlan(t *testing.T) {
+	sm := &setupMachine{states: []modelsetup.State{fullState()}, rotatePlan: rotatePlanFixture()}
+	m := keys(t, setupEditor(t, sm, 140, 40), "T")
+	if m.setup.phase != setupConfirm || m.setup.rotateText == "" {
+		t.Fatalf("T did not reach its confirm: phase %v", m.setup.phase)
+	}
+	m.setup.want.Mode = modelmode.ModeNative
+	m = keys(t, m, "y")
+	if sm.rotateApplies != 0 || m.setup.phase != setupView || !strings.Contains(m.setup.status, "choose local first") {
+		t.Fatalf("y applied %d times, phase %v, status %q", sm.rotateApplies, m.setup.phase, m.setup.status)
+	}
+	if len(m.setup.rotate.Steps) != 0 || m.setup.rotate.Op != "" || m.setup.rotateText != "" {
+		t.Errorf("a refused apply kept the plan: rotate %+v, text %q", m.setup.rotate, m.setup.rotateText)
 	}
 }
 
