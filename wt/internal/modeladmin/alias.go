@@ -31,15 +31,6 @@ type AliasRequest struct {
 	// existing override), 0 clears it, a positive n sets it. It is judged
 	// by CheckAlias (a whole number from 1 up to math.MaxInt32, or 0).
 	ContextWindow *int
-	// WindowFrom, when set and ContextWindow is nil, names the alias whose
-	// window override the request copies (`alias set --from`, #806):
-	// ResolveRequest reads that alias, through a redirect to the alias it
-	// names, from the document it is given (under the lock, the fresh one)
-	// and fills ContextWindow with its own context_window, 0 (clear) when it
-	// has none, so the clone's window is the source's: an override where the
-	// source has one, else derived from the targets. A source that cannot be
-	// one (missing, malformed) is refused in CloneFrom's words.
-	WindowFrom string
 	// KeepTargets marks a window-only set (`alias set <alias> --context-window
 	// N` with no --target): the request leaves the targets of an alias that
 	// exists as they are. Targets is then filled by KeepStoredTargets, which

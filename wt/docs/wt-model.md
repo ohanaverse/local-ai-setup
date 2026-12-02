@@ -665,23 +665,18 @@ A src that is a redirect gives the targets of the alias it redirects to, as
 `alias list` shows them; a src that is missing, malformed or without targets,
 and an alias set from itself (directly or through a redirect to it), are
 refused, exit 1. `--from` is exclusive with `--target`, and `--order-offset`
-and `--keep-first` need `--from` (usage errors, exit 1). The window is src's,
-as the targets are: src's own `context_window` is written as the alias's, and
-a src with none removes the alias's own, so its window is derived from its
-targets as src's is (a redirect src gives the window of the alias it
-redirects to). `--context-window N` given with `--from` wins over src's (0
-removes the override). A clone that makes the window smaller asks as any set
-does. An alias that exists is edited under the registry lock over src as it
-is then, its window included; one that does not is created from src's
-targets as read, its window read again under the lock. The dry run prints the same blocks as `target`'s, and both
+and `--keep-first` need `--from` (usage errors, exit 1). The alias keeps its
+own `context_window`: the source's is never copied, and `--context-window N`
+sets or (with 0) removes one as in any set. An alias that exists is edited
+under the registry lock over src as it is then; one that does not is created
+from src as read. The dry run prints the same blocks as `target`'s, and both
 the dry run and the write print one stderr note for each Claude subscription
 model the new list drops: `wt-model: note: alias/x drops Claude subscription
 model <id> (--keep-first <id>:1 keeps it)`. The window rule, `no change`, the
-single write and route sync and the exit codes are `set`'s. When src holds a
-`context_window` (or `--context-window` names one), `--from` writes that key
-to the alias, so the install gate above applies: an older `wt-model` freezes
-an alias holding it, so install this build on every machine that reads the
-registry and restart serve first. A src with no override writes no new key.
+single write and route sync and the exit codes are `set`'s. Like any set
+naming no new key, `--from` writes nothing an older `wt-model` does not read;
+the install gate above applies only when `--context-window` writes an
+override.
 
 `list --toml` prints the existing aliases as `[[aliases]]` tables in exactly the
 shape `apply` reads, and nothing else (it asks neither the model server nor the
@@ -1638,8 +1633,7 @@ tab, move to a `claude-*` alias, press `t` to review its targets, `Esc`, press
 The same operations have CLI verbs ([`wt-model alias`](#wt-model-alias)):
 `alias show` is the review, `alias target add|rm|mv` the per-target edits and
 `alias set --from` a clone of another alias's list; the tab's sync keeps the
-alias's lowest group, which `set --from --keep-first` states explicitly, and
-keeps the alias's own window, where `set --from` takes the source's.
+alias's lowest group, which `set --from --keep-first` states explicitly.
 
 **Remove guard.** `d` refuses, with no prompt, while a client session of the
 running server uses the alias (`not removed: alias/x is used by N client
