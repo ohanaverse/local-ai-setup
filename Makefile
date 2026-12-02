@@ -106,8 +106,14 @@ SKILL_SRC := .claude/skills/wt-repo-cleanup/SKILL.md
 
 # The client-only install (what install.sh calls): wt, wt-session, the *-wt shims and the skill,
 # never wt-model, llmbench or modeltiers. PREFIX is where the binaries go; AGENTS the skill hosts.
-PREFIX ?= $(HOME)/.local/bin
-AGENTS ?= claude pi codex
+# Both are read from the command line only: a PREFIX or AGENTS exported in the environment (common
+# names) must not redirect the install or change which agents `make install-all` writes skills for.
+ifneq ($(origin PREFIX),command line)
+PREFIX := $(HOME)/.local/bin
+endif
+ifneq ($(origin AGENTS),command line)
+AGENTS := claude pi codex
+endif
 
 install-skill-claude: ## Install wt-repo-cleanup for Claude Code (~/.claude/skills)
 	@rm -rf $(HOME)/.claude/skills/repo-cleanup $(HOME)/.claude/skills/wt-repo-cleanup

@@ -17,7 +17,7 @@ A session machine or VM needs only the client, and it needs no checkout of this 
 curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash
 # with flags:
 curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash -s -- --ref <commit> --prefix ~/bin
-# Homebrew's form works too:
+# Homebrew's form works too, but if curl fails it runs an empty script and exits 0: look for "Installed the wt client"
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh)"
 ```
 

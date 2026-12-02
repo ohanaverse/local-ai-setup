@@ -189,6 +189,11 @@ sha256_of() {
 # no TC behind.
 fetch_go() {
     local need=$1 tc=$2 base file parent want got
+    # Go 1.21 and later name a release go1.N.P: a two-part go line (go 1.26) means go1.26.0.
+    case "$need" in
+        (*.*.*) ;;
+        (*) need=$need.0 ;;
+    esac
     base=${LOCAL_AI_GO_BASE:-https://dl.google.com/go}
     file="go$need.$OS-$ARCH.tar.gz"
     parent=$(dirname "$tc")
@@ -295,6 +300,7 @@ report() {
     printf '\nNext steps for a session machine:\n'
     printf '  1. Run: wt config   and pick the Mode tab'"'"'s "remote".\n'
     printf '  2. Import the model server'"'"'s token: on the model host run  wt-model token copy-to --url http://<host>:8787 <this machine>\n'
+    printf '     (add --remote-wt %s/wt: ssh'"'"'s non-login PATH on this machine may not include %s)\n' "$LOCAL_AI_PREFIX" "$LOCAL_AI_PREFIX"
     printf '     or copy the host'"'"'s token file to ~/.config/agent-wt/remote-model-server.token (mode 0600).\n'
     printf '     Guide: https://github.com/ohanaverse/local-ai-setup/blob/%s/docs/guides/13-deployment-use-cases.md\n' "$LOCAL_AI_REF"
 }
@@ -334,6 +340,7 @@ main() {
             (--help|-h) usage; exit 0 ;;
             (--ref|--prefix|--src|--agents)
                 if [ $# -lt 2 ]; then die "$1 needs a value (see --help)"; fi
+                case "$2" in (--*) die "$1 needs a value, got the option $2 (see --help)" ;; esac
                 case "$1" in
                     (--ref) LOCAL_AI_REF=$2 ;;
                     (--prefix) LOCAL_AI_PREFIX=$2 ;;
