@@ -445,8 +445,11 @@ would still never be used (its value is neither shown nor deleted).
 
 1. **The input is framed before anything is read into a plan**: exactly one
    newline-terminated line (an EOF without the newline is a truncation), at
-   most 4 KiB read, printable ASCII with no spaces. Every refusal names the
-   rule and never an input byte. A terminal is refused before its contents are
+   most 4 KiB read counting the newline (4095 printable bytes plus the newline
+   is the longest accepted), printable ASCII with no spaces. Every refusal names
+   the rule and never an input byte; a read that fails (a `--from-file` path
+   that is a directory, say) is refused as `the input could not be read`, never
+   with the reader's own error text. A terminal is refused before its contents are
    read on every input form: bare stdin, `--from-file -`, or a `--from-file PATH`
    whose opened handle is a terminal (including `/dev/stdin`, `/dev/fd/0` and
    `/dev/tty`). The opened-handle check is an ioctl, so `/dev/null` and pipes
