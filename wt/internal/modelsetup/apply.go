@@ -210,10 +210,16 @@ func applyStep(ctx context.Context, env Env, p Plan, s Step, r *Result, run *app
 		}
 		return err
 	case StepBootstrap:
+		liteLLMJob := s.Path != "" && s.Path == run.plist
+		if !liteLLMJob {
+			if why := agentLabelChanged(env, s.Path); why != "" {
+				return labelChangedError(why, "nothing was loaded")
+			}
+		}
 		if err := env.Launchd.Bootstrap(ctx, s.Path); err != nil {
 			return err
 		}
-		if s.Path != "" && s.Path == run.plist {
+		if liteLLMJob {
 			return nil // the LiteLLM agent; its wait step follows
 		}
 		run.wtRestarted = run.pairSet
@@ -730,6 +736,36 @@ func agentPlistOurs(env Env, path string) (present bool, err error) {
 		return true, fmt.Errorf("%s is not marked \"managed by wt\" with the label %s (it changed since the plan), so wt neither overwrites nor removes it; nothing was written or removed: check again", path, env.ServeLabel())
 	}
 	return true, nil
+}
+
+// agentLabelChanged re-reads wt's LaunchAgent plist at path right before a
+// bootstrap of it (#822) and says why it must not be loaded, or "". launchd
+// names the job from the plist's own Label, so under a scratch label a plist
+// rewritten since the plan with another Label (the real agent's, say) would
+// load that job. Observe marks such a plist and plans refuse; this is the
+// check for one changed between the plan and the bootstrap. The default
+// label's plist is loaded as found, unread, as it always was (Control start
+// does the same).
+func agentLabelChanged(env Env, path string) string {
+	label := env.ServeLabel()
+	if label == AgentLabel {
+		return ""
+	}
+	data, err := env.FS.ReadFile(path)
+	if err != nil {
+		return "cannot read " + path + ": " + err.Error()
+	}
+	pl, err := ParseAgentPlist(data, label)
+	if err != nil {
+		return path + ": " + err.Error()
+	}
+	return labelMismatch(pl, label, path)
+}
+
+// labelChangedError is the refusal of a bootstrap step agentLabelChanged
+// stopped; tail says what was left as it was.
+func labelChangedError(why, tail string) error {
+	return fmt.Errorf("%s (it changed since the plan), so wt does not load it; %s: check again", why, tail)
 }
 
 // PlistReadError words an error from reading the LiteLLM plist without its
