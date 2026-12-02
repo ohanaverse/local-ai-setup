@@ -1,4 +1,4 @@
-.PHONY: help lint lint-shell lint-skills check-links test-all test-python test-wt-static test-go-sharded pre-pr install install-all install-skills test-install-skills update-tools install-skill-claude install-skill-pi install-skill-codex uninstall-skill-claude uninstall-skill-pi uninstall-skill-codex
+.PHONY: help lint lint-shell lint-skills check-links test-all test-python test-wt-static test-go-sharded pre-pr install install-all install-client install-skills test-install-skills test-install-client update-tools install-skill-claude install-skill-pi install-skill-codex uninstall-skill-claude uninstall-skill-pi uninstall-skill-codex
 
 .DEFAULT_GOAL := help
 
@@ -12,6 +12,7 @@ SHELL_SCRIPTS := \
 	bin/check-config-dirs-untouched \
 	bin/pre-pr \
 	bin/test-install-skills \
+	bin/test-install-client \
 	bin/update/* \
 	bin/update-tools \
 	benchmarks/qwen3.8-benchmark \
@@ -56,6 +57,7 @@ check-links: ## Validate repo-relative links in tracked *.md
 # Aggregate local verification across all monorepo components (mirrors CI).
 test-all: lint ## CI-equivalent: lint + llmbench + modeltiers + wt
 	@$(MAKE) --no-print-directory test-install-skills
+	@$(MAKE) --no-print-directory test-install-client
 	@$(MAKE) --no-print-directory test-go-sharded
 	@$(MAKE) --no-print-directory test-python
 	@$(MAKE) --no-print-directory test-wt-static
@@ -77,6 +79,9 @@ test-go-sharded: ## Tests of bin/go-test-sharded (a fixture Go module; needs go)
 test-install-skills: ## Check install-skills installs only for agents on PATH (scratch HOME)
 	@bin/test-install-skills
 
+test-install-client: ## Check install-client installs the client only, never wt-model (scratch tree, HOME and PATH)
+	@bin/test-install-client
+
 pre-pr: ## Run before a PR: lint, Python and sharded Go tests at once in a clean scratch HOME + wt check + config-dir check (CI is off; ARGS=--serial for the old order)
 	@bin/pre-pr $(ARGS)
 
@@ -92,6 +97,11 @@ update-tools: ## Update every tool the wt stack runs (see bin/update-tools)
 # each agent host. The other wt-* skills are repo-local. Each install replaces the old
 # repo-cleanup copy (from the retired standalone repo) and any earlier wt-repo-cleanup.
 SKILL_SRC := .claude/skills/wt-repo-cleanup/SKILL.md
+
+# The client-only install (what install.sh calls): wt, wt-session, the *-wt shims and the skill,
+# never wt-model, llmbench or modeltiers. PREFIX is where the binaries go; AGENTS the skill hosts.
+PREFIX ?= $(HOME)/.local/bin
+AGENTS ?= claude pi codex
 
 install-skill-claude: ## Install wt-repo-cleanup for Claude Code (~/.claude/skills)
 	@rm -rf $(HOME)/.claude/skills/repo-cleanup $(HOME)/.claude/skills/wt-repo-cleanup
@@ -117,9 +127,13 @@ install-all: install ## Install everything: make install, then the wt-repo-clean
 	@$(MAKE) --no-print-directory install-skills
 	@echo "next: this installs no model server. On a machine that serves models, run 'wt-model setup' (Setup tab: choose local, then a); a session machine uses 'wt config' (Mode tab)."
 
-install-skills: ## Install wt-repo-cleanup for each of claude, pi and codex found on PATH
+install-client: ## Install only the wt client (wt, wt-session, shims) to PREFIX plus the skill for AGENTS found on PATH; never wt-model
+	$(MAKE) -C wt install-client BINDIR="$(PREFIX)"
+	@$(MAKE) --no-print-directory install-skills AGENTS="$(AGENTS)"
+
+install-skills: ## Install wt-repo-cleanup for each of AGENTS (default claude, pi and codex) found on PATH
 	@installed=""; skipped=""; \
-	for a in claude pi codex; do \
+	for a in $(AGENTS); do \
 		if command -v $$a > /dev/null 2>&1; then \
 			$(MAKE) --no-print-directory install-skill-$$a || exit 1; \
 			installed="$$installed $$a"; \
