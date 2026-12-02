@@ -73,6 +73,10 @@ func (e *UnauthorizedError) CheckHint() string {
 		return "check " + Clean(e.TokenFile) + ", the file WT_MODEL_TOKEN_FILE names"
 	case e.Source == TokenSourceEnvLiteral:
 		return "check WT_MODEL_TOKEN: unset it to use the token file under [model-server], or set it to the server's current token"
+	// The next two arms are not reached by the session heartbeat, whose
+	// endpoint (modelclient.ResolveEndpoint) sets only the Config, EnvFile or
+	// EnvLiteral sources. They serve other callers (the Setup tab's check and
+	// a typed token) and are tested directly, so they are not dead by accident.
 	case e.Source == TokenSourceLocal && e.TokenFile != "":
 		return "check " + Clean(e.TokenFile) + ", wt-model's own token file"
 	case e.Source == TokenSourceEntered && e.TokenFile != "":

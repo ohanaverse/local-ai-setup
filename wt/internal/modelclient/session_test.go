@@ -375,6 +375,11 @@ func TestHeartbeatUnauthorizedNamesTheTokenSource(t *testing.T) {
 			if len(ns) != 1 || !strings.Contains(ns[0], c.want) || (c.not != "" && strings.Contains(ns[0], c.not)) {
 				t.Errorf("notes = %q, want %q", ns, c.want)
 			}
+			// A literal WT_MODEL_TOKEN overrides a token file, so the note must
+			// not also send that user to `wt token import` (one instruction).
+			if c.src == modelping.TokenSourceEnvLiteral && (len(ns) != 1 || strings.Contains(ns[0], "wt token import") || !strings.Contains(ns[0], "restart wt once WT_MODEL_TOKEN is fixed")) {
+				t.Errorf("literal note = %q, want no wt token import and one restart instruction", ns)
+			}
 			if tok := cl.ep.Token; tok == "" || (len(ns) == 1 && strings.Contains(ns[0], tok)) {
 				t.Errorf("the token is empty or appears in the note")
 			}

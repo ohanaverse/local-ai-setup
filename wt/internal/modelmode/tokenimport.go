@@ -41,8 +41,9 @@ func (e *ImportInputError) Error() string { return "the token input was refused:
 // (Long); no newline (empty input is Empty, else NoNewline, a cut-short read);
 // bytes after the first newline (OneLine); an empty line (Empty); any byte
 // outside 0x21-0x7e (Chars, which excludes spaces, tabs, carriage returns and
-// non-ASCII). A failed read is Read, whatever the reader said. The error is &ImportInputError{Rule: ...} carrying one of the
-// ImportRule constants. A refusal returns the empty Secret.
+// non-ASCII). A failed read is Read, whatever the reader said. The error is
+// &ImportInputError{Rule: ...} carrying one of the ImportRule constants. A
+// refusal returns the empty Secret.
 //
 // The limit is "at most ImportMaxBytes bytes including the newline": 4095
 // printable bytes plus a newline is accepted, 4096 plus a newline is Long, and
