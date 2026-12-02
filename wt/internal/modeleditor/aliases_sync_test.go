@@ -475,7 +475,7 @@ func TestSyncShrinkAddsTheSentence(t *testing.T) {
 	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
 	m = openDiff(t, m, "alias/claude-sonnet", "alias/open-flash")
 	v := flatView(m.View())
-	for _, want := range []string{"alias/claude-sonnet's context window would go from 262144 to 131072 tokens", "+ 2:openrouter/small", "- 2:openrouter/big", "Apply? [y/N]"} {
+	for _, want := range []string{"alias/claude-sonnet's context window would go from 262,144 to 131,072 tokens", "+ 2:openrouter/small", "- 2:openrouter/big", "Apply? [y/N]"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("the diff lacks %q:\n%s", want, m.View())
 		}

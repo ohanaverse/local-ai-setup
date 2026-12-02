@@ -546,8 +546,12 @@ colon is the order, split off only when what is left is a registry model id
 (#691: `ollama/qwen3:8` with no such model is refused as typed, `--target
 ollama/qwen3:8: not a registry model`, not read as order 8). It prints `set alias: <id>` or `no change: <id>`. A set
 that makes the alias's window smaller asks
-y/N (default No) and names the client sessions using the alias (they keep the
-window they launched with); `--accept-smaller-window` answers yes. Without a
+y/N (default No), in the sentence `alias/x's context window would go from
+262,144 to 131,072 tokens; N client session(s) use it and keep the window they
+launched with. Set it anyway?` (digits grouped, as in the override note; a `*`
+after a window resting on the default; `alias target add` and `alias apply`,
+which lists one such sentence per alias, say the same);
+`--accept-smaller-window` answers yes. Without a
 terminal it refuses: `approval missing: pass --accept-smaller-window (there is
 no terminal to ask); nothing was changed`, exit 3. The window decision is
 checked again inside the registry write (#689): the write recomputes the old
@@ -1499,7 +1503,8 @@ form, with nothing written. A save that changes nothing says `no change`. A
 save that makes the alias's window smaller
 asks first, in the command's sentence: `alias/x's context window would go from
 X to Y tokens; N client session(s) use it and keep the window they launched
-with. Set it anyway? [y/N]` (a window resting on the default carries a `*`, as in
+with. Set it anyway? [y/N]` (X and Y with their digits grouped, `262,144`, as
+in the override note; a window resting on the default carries a `*`, as in
 the dry run and the CTX column). Only `y` writes; any other key goes back to the
 form. The write checks the request again under the registry lock, so a model
 another program removed since the tab read the registry is refused on the form.
