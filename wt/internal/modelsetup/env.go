@@ -209,7 +209,8 @@ const labelMax = 128
 // local.wt-model.serve.test), at most 128 characters. So an empty value,
 // the LiteLLM proxy's label (local.litellm.proxy), any other job's label
 // (homebrew.*, com.apple.*), and anything holding a slash, whitespace, a
-// control character or an empty segment are refused: the label goes
+// control character or an empty segment are refused, as is a case variant of
+// AgentLabel (its plist file may be the real one): the label goes
 // straight into launchctl print, bootout and kickstart gui/<uid>/<label>,
 // and must never address another job or a path.
 func ResolveLabel(lookup func(string) (string, bool)) (string, error) {
@@ -235,6 +236,13 @@ func ResolveLabel(lookup func(string) (string, bool)) (string, error) {
 	}
 	if v == AgentLabel {
 		return v, nil
+	}
+	// A case variant of the default names the same plist file on a
+	// case-insensitive volume (APFS by default): a scratch run would read,
+	// and a plan bootstrap, the real agent's plist. (A variant of the
+	// namespace prefix is refused below, as outside it.)
+	if strings.EqualFold(v, AgentLabel) {
+		return refuse("it differs from " + AgentLabel + " only in case, so on a case-insensitive volume its plist file would be the real agent's")
 	}
 	rest, ok := strings.CutPrefix(v, labelNamespace)
 	if !ok {

@@ -29,8 +29,10 @@ func lookupOf(vars map[string]string) func(string) (string, bool) {
 // TestResolveLabel pins WT_MODEL_LABEL's rule (#796): unset keeps AgentLabel
 // (an empty override), a label in wt-model's own namespace is taken, and
 // everything that could address another launchd job or a path is refused
-// with the variable named: it matters because the label goes straight into
-// launchctl bootout, kickstart and print.
+// with the variable named, a case variant of the default included: it matters
+// because the label goes straight into launchctl bootout, kickstart and print,
+// and on a case-insensitive volume a case variant names the real agent's plist
+// file.
 func TestResolveLabel(t *testing.T) {
 	if got, err := ResolveLabel(lookupOf(nil)); err != nil || got != "" {
 		t.Errorf("unset: %q, %v; want no override", got, err)
@@ -60,6 +62,11 @@ func TestResolveLabel(t *testing.T) {
 		"a sibling":         "local.wt-modelx.serve",
 		"non-ASCII":         "local.wt-model.caf\u00e9",
 		"too long":          "local.wt-model." + strings.Repeat("x", 200),
+		// On a case-insensitive volume these name the real agent's plist file.
+		"default in upper case":   "local.wt-model.SERVE",
+		"default in mixed case":   "local.wt-model.Serve",
+		"namespace in mixed case": "local.WT-model.serve",
+		"namespace in upper case": "LOCAL.WT-MODEL.scratch",
 	}
 	for name, v := range bad {
 		got, err := ResolveLabel(lookupOf(map[string]string{LabelEnv: v}))
@@ -68,6 +75,9 @@ func TestResolveLabel(t *testing.T) {
 			continue
 		}
 		msg := err.Error()
+		if strings.HasPrefix(name, "default in") && !strings.Contains(msg, "only in case") {
+			t.Errorf("%s: error %q does not say the value differs only in case", name, msg)
+		}
 		if !strings.Contains(msg, LabelEnv) || !strings.HasSuffix(msg, "unset it, or name a scratch label such as "+lbScratch) {
 			t.Errorf("%s: error %q does not name %s and the way out", name, msg, LabelEnv)
 		}
