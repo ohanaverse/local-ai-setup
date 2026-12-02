@@ -93,6 +93,11 @@ type modelForm struct {
 	// loader read as malformed: the Context field repairs it (a number sets
 	// it, 0 removes it), so a refusal about it is no reason to open the file.
 	windowMalformed bool
+	// otherMalformed is true when the row has a fault besides its window (a
+	// malformed fetch, draft, serve_args or cost.time_prices row): setting
+	// Context repairs only the window, so the form does not promise that it
+	// clears the refusal.
+	otherMalformed bool
 	// nativeProviders are the providers whose models are native; an add
 	// decides native from the provider chosen at the moment.
 	nativeProviders map[string]bool
@@ -248,6 +253,11 @@ func (m *model) openModelForm(row *modeladmin.Row) {
 			}
 			f.native = mdl.Native
 			f.windowMalformed = mdl.ContextWindow < 0
+			for _, p := range row.Malformed {
+				if !strings.HasPrefix(p, "context_window ") {
+					f.otherMalformed = true
+				}
+			}
 		}
 	}
 	for field := range f.text {
@@ -500,11 +510,11 @@ func saveErrorText(err error, malformed bool) string {
 // form, because the command's text sends the user the wrong way: a
 // claude-subscription model's missing window names a flag, and a row whose
 // context_window is malformed names the file, though the Context field
-// repairs it.
+// repairs it (said only when the window is the row's one fault).
 func (f *modelForm) refusalText(err error) (text string, field int) {
 	var fe *modeladmin.FieldError
 	switch {
-	case f.windowMalformed && errors.Is(err, config.ErrRegistryInvalid) && strings.Contains(err.Error(), "context_window"):
+	case f.windowMalformed && !f.otherMalformed && errors.Is(err, config.ErrRegistryInvalid) && strings.Contains(err.Error(), "context_window"):
 		return err.Error() + " (set Context, or enter 0 to remove it)", mfContext
 	case errors.As(err, &fe) && fe.Field == modeladmin.FieldContextWindow && fe.Msg == modeladmin.SubscriptionWindowRefusal:
 		return "a claude-subscription model needs a context window (Claude Code's window for it)", mfContext

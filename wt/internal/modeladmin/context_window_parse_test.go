@@ -51,7 +51,7 @@ func TestParseContextWindowRefusesAnImplausiblyLargeNumber(t *testing.T) {
 	for _, text := range []string{"1048577", "2147483647", "2147483648", "99999999999999999999"} {
 		_, _, err := ParseContextWindow(text)
 		var fe *FieldError
-		if !errors.As(err, &fe) || fe.Field != FieldContextWindow || fe.Msg != "context window must be at most 1048576 tokens" {
+		if !errors.As(err, &fe) || fe.Field != FieldContextWindow || fe.Msg != "context window must be at most 1048576 tokens here; a larger window is set with `wt-model model edit --context-window`" {
 			t.Errorf("ParseContextWindow(%q) error = %v; want the ceiling sentence on %s", text, err, FieldContextWindow)
 		}
 	}

@@ -206,7 +206,7 @@ func ParseContextWindow(text string) (tokens int, given bool, err error) {
 	n, perr := strconv.ParseUint(text, 10, 64)
 	switch {
 	case errors.Is(perr, strconv.ErrRange) || perr == nil && n > MaxContextWindow:
-		return 0, false, fieldErr(FieldContextWindow, "context window must be at most %d tokens", MaxContextWindow)
+		return 0, false, fieldErr(FieldContextWindow, "context window must be at most %d tokens here; a larger window is set with `wt-model model edit --context-window`", MaxContextWindow)
 	case perr != nil:
 		return 0, false, fieldErr(FieldContextWindow, "context window must be a whole number of tokens from 1; 0 clears it")
 	}

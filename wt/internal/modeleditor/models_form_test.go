@@ -1269,6 +1269,24 @@ func TestModelFormMalformedWindowIsRepairedInTheForm(t *testing.T) {
 	}
 }
 
+// TestModelFormWindowHintIsNotPromisedWhenAnotherFaultRemains verifies the
+// "set Context, or enter 0" hint is said only when the window is the row's one
+// fault: a row whose fetch is also malformed is refused again after Context is
+// repaired, so the hint would send the user in circles. The refusal is then
+// the writer's own, naming the file, with the cursor left where it was.
+func TestModelFormWindowHintIsNotPromisedWhenAnotherFaultRemains(t *testing.T) {
+	tm := newTabMachine(t, tabMalformedRegistry+"context_window = \"big\"\n")
+	m := keys(t, selectModel(t, modelsEditor(t, tm, 120, 40), "omlx/Gone-4bit"), "enter")
+	m = keys(t, typeText(t, moveTo(t, m, mfTags), "code"), "ctrl+s")
+	f := m.models.form
+	if f == nil || !f.otherMalformed || !f.windowMalformed {
+		t.Fatalf("form = %v; want a form that knows the window is not the only fault", formSummary(f))
+	}
+	if strings.Contains(f.err, "set Context") {
+		t.Errorf("the refusal promises Context repairs it though the fetch is also malformed: %q", f.err)
+	}
+}
+
 // TestModelFormSubscriptionContextRefusalIsFormWorded verifies emptying the
 // Context of a claude-subscription model is refused in the form's words (a
 // context window, not the CLI's --context-window flag), with the cursor on
