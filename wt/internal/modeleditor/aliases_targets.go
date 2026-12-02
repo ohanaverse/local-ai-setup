@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/list"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/editorkit"
@@ -18,8 +19,11 @@ import (
 
 // The Aliases tab's targets screen (#806): one alias's targets (al.targetsID)
 // as a table, with the tier, the prices and the window an operator weighs
-// when ordering or replacing a target. It is read-only here: a, x and m are
-// in its hints for the edits, which come with the prompt.
+// when ordering or replacing a target, and its per-target edits: a adds a
+// target and m moves one to another order, each through a one-line prompt
+// (aliasesPrompt); x removes the selected target with no prompt. Each edit is
+// an AliasRequest.Edit, so the writer applies it to the targets it finds
+// under the registry lock, never to this screen's read.
 
 // The targets screen's columns, left to right.
 const (
@@ -193,21 +197,38 @@ func (m *model) selectedTarget() (modeladmin.TargetReview, bool) {
 }
 
 // buildTargets builds the targets table of al.targetsID from the last read,
-// keeping the cursor on the same model when it is still a target.
+// keeping the cursor on the same model when it is still a target; when it is
+// gone (x removed it), on the first of the rows that followed it that is still
+// there, else on the last row.
 func (m *model) buildTargets() {
 	al := &m.aliases
-	keep := ""
+	keep, after := "", []string(nil)
 	if r, ok := m.selectedTarget(); ok {
 		keep = r.Model
+		for _, it := range al.tg.list.Items()[al.tg.list.Index()+1:] {
+			after = append(after, it.(targetRow).review.Model)
+		}
 	}
 	reviews := modeladmin.TargetReviews(al.cfg, al.targetsID, al.joiner)
 	al.tg.list, al.tg.cols, al.tg.modelWidth = buildTargetsList(m.theme, reviews, m.aliasesNow())
-	for i, it := range al.tg.list.Items() {
-		if it.(targetRow).review.Model == keep {
-			al.tg.list.Select(i)
+	items := al.tg.list.Items()
+	at := func(model string) int {
+		return slices.IndexFunc(items, func(it list.Item) bool { return it.(targetRow).review.Model == model })
+	}
+	if keep == "" || len(items) == 0 {
+		return
+	}
+	i := at(keep)
+	for _, next := range after {
+		if i >= 0 {
 			break
 		}
+		i = at(next)
 	}
+	if i < 0 {
+		i = len(items) - 1
+	}
+	al.tg.list.Select(i)
 }
 
 // openTargets opens the targets screen of the alias under the list's cursor,
@@ -513,13 +534,206 @@ func (m *model) updateTargets(msg tea.Msg) (tea.Model, tea.Cmd) {
 		al.status = aliasesReading
 		return m, m.loadAliasesCmd()
 	case "a", "x", "m":
-		// The edits come with the prompt; until then only the busy note.
 		if al.busy {
 			m.noteAliasesBusy()
+			return m, nil
+		}
+		r, ok := m.selectedTarget()
+		switch {
+		case key.String() == "a":
+			m.openTargetPrompt(false, "")
+		case !ok:
+		case key.String() == "m":
+			m.openTargetPrompt(true, r.Model)
+		default:
+			return m, m.editTarget(modeladmin.RemoveTarget(r.Model), aliasesTargets)
 		}
 		return m, nil
 	}
 	var cmd tea.Cmd
 	al.tg.list, cmd = al.tg.list.Update(msg)
+	return m, cmd
+}
+
+// editTarget checks one per-target edit of al.targetsID over the tab's last
+// read and starts its write, or says why not, or asks the shrink question.
+// from is the screen it was asked from: aliasesPrompt (a, m), whose error line
+// takes a refusal, or aliasesTargets (x), whose status does. Every check runs
+// on ResolveRequest's result (the request's own Targets are never read); the
+// write gets the unresolved request, so the writer applies the edit again to
+// what it finds under the lock. A refusal is worded for the tab
+// (formSaveError), never naming a flag.
+func (m *model) editTarget(edit modeladmin.AliasEdit, from aliasesPhase) tea.Cmd {
+	al := &m.aliases
+	id := al.targetsID
+	req := modeladmin.AliasRequest{ID: id, Edit: edit}
+	refuse := func(err error) tea.Cmd {
+		text := visible(formSaveError(err))
+		if from == aliasesPrompt {
+			al.promptErr = text
+		} else {
+			al.status = text
+		}
+		return nil
+	}
+	resolved, err := modeladmin.ResolveRequest(al.cfg, req)
+	if err != nil {
+		return refuse(err)
+	}
+	if err := modeladmin.CheckAlias(al.cfg, resolved); err != nil {
+		return refuse(err)
+	}
+	if modeladmin.AliasTargetsEqual(al.cfg, id, resolved.Targets) {
+		al.phase, al.prompt, al.promptErr = aliasesTargets, nil, ""
+		al.status = "no change: " + visible(id)
+		return nil
+	}
+	wc := modeladmin.AliasWindowChange(al.cfg, resolved)
+	if wc.Shrinks {
+		al.pending, al.wc, al.confirmBack, al.phase = req, wc, aliasesTargets, aliasesConfirm
+		al.prompt, al.promptErr = nil, ""
+		return nil
+	}
+	return m.startAliasWrite(req, wc, from)
+}
+
+// targetPrompt is the one-line prompt over the targets screen: a target to
+// add (model[:order]), or the order to move model to.
+type targetPrompt struct {
+	move  bool
+	model string
+	input textinput.Model
+}
+
+// openTargetPrompt opens the add prompt, or, with move, the move prompt for
+// model.
+func (m *model) openTargetPrompt(move bool, model string) {
+	al := &m.aliases
+	placeholder := "model[:order]"
+	if move {
+		placeholder = "order"
+	}
+	p := &targetPrompt{move: move, model: model, input: editorkit.NewTextInput("", placeholder)}
+	p.input.Focus()
+	al.prompt, al.promptErr, al.phase = p, "", aliasesPrompt
+	m.resizeTargetPrompt()
+}
+
+func (m *model) resizeTargetPrompt() {
+	if p := m.aliases.prompt; p != nil {
+		// The prompt's "> " and the cursor's column beside the text.
+		p.input.Width = max(m.width-lipgloss.Width(p.input.Prompt)-1, 3)
+	}
+}
+
+// submitTargetPrompt runs the prompt's edit. An order that is not a whole
+// number goes to MoveTarget as 0, so its refusal is the one wording.
+func (m *model) submitTargetPrompt() tea.Cmd {
+	al := &m.aliases
+	p := al.prompt
+	al.promptErr = ""
+	text := strings.TrimSpace(p.input.Value())
+	if p.move {
+		n, err := strconv.Atoi(text)
+		if err != nil {
+			n = 0
+		}
+		return m.editTarget(modeladmin.MoveTarget(p.model, n), aliasesPrompt)
+	}
+	return m.editTarget(modeladmin.AddTarget(text), aliasesPrompt)
+}
+
+// targetPromptHints are the prompt's key hints, fullest first.
+var targetPromptHints = []string{
+	"enter save · esc cancel",
+	"enter · esc",
+}
+
+const targetPromptErrorHint = "press a key to go back to the prompt"
+
+// targetPromptRender draws the prompt: the tab bar, the title, the input
+// line, its help, the error line and the hints. A short terminal gives up the
+// blank lines, then the help; an error too long to share the screen has it
+// to itself, and the next key only brings the prompt back (alone).
+func (m *model) targetPromptRender() (view string, alone bool) {
+	al := &m.aliases
+	p := al.prompt
+	width := max(m.width, 1)
+	dim := lipgloss.NewStyle().Foreground(m.theme.Token(themes.TokenDim))
+	title, help := "Add a target to "+visible(al.targetsID), "model[:order]; no order joins the last group"
+	if p.move {
+		title, help = "Move "+visible(p.model)+" to order", "a whole number from 1"
+	}
+	switch {
+	case al.writing && m.quitPending:
+		title += "  (saving, then quitting...)"
+	case al.writing:
+		title += "  (saving...)"
+	}
+	head := tabBar(m.theme, TabAliases) + "\n" + editorkit.WrapText(title, width) + "\n"
+	input := tuilayout.Clip(p.input.View(), width) + "\n"
+	errBlock := ""
+	if al.promptErr != "" {
+		errBlock = themes.ErrorStyle(m.theme).Render(editorkit.WrapText(al.promptErr, width)) + "\n"
+	}
+	hints := dim.Render(editorkit.FitHints(m.width, targetPromptHints))
+	helpLine := dim.Render(editorkit.WrapText(help, width)) + "\n"
+	build := func(gap, help string) string {
+		return head + gap + input + help + errBlock + gap + hints
+	}
+	for _, v := range []string{build("\n", helpLine), build("", helpLine), build("", "")} {
+		if m.height <= 0 || lipgloss.Height(v) <= m.height {
+			return v, false
+		}
+	}
+	if al.promptErr != "" {
+		return tuilayout.MessageAlone(tabBar(m.theme, TabAliases), editorkit.WrapText(al.promptErr, width), targetPromptErrorHint, width, m.height, dim), true
+	}
+	return build("", ""), false
+}
+
+// targetPromptView renders the prompt; with none open (a phase set without
+// one), the targets screen.
+func (m *model) targetPromptView() string {
+	if m.aliases.prompt == nil || m.width <= 0 || m.height <= 0 {
+		return m.targetsView()
+	}
+	v, _ := m.targetPromptRender()
+	return v
+}
+
+// updateTargetPrompt handles a message while the prompt shows: enter submits,
+// esc cancels back to the targets screen, ctrl+c quits (held while a write is
+// out), and every other key is text (q too). While a write is out only
+// ctrl+c acts.
+func (m *model) updateTargetPrompt(msg tea.Msg) (tea.Model, tea.Cmd) {
+	al := &m.aliases
+	if al.prompt == nil {
+		al.phase = aliasesTargets
+		return m.updateTargets(msg)
+	}
+	k, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+	if k.Type == tea.KeyCtrlC {
+		return m.quit()
+	}
+	if al.writing {
+		return m, nil
+	}
+	if _, alone := m.targetPromptRender(); alone {
+		al.promptErr = ""
+		return m, nil
+	}
+	switch k.Type {
+	case tea.KeyEsc:
+		al.phase, al.prompt, al.promptErr = aliasesTargets, nil, ""
+		return m, nil
+	case tea.KeyEnter:
+		return m, m.submitTargetPrompt()
+	}
+	var cmd tea.Cmd
+	al.prompt.input, cmd = al.prompt.input.Update(k)
 	return m, cmd
 }

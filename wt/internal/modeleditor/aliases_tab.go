@@ -67,12 +67,12 @@ const (
 	aliasesForm                 // add / edit
 	aliasesConfirm              // the shrink question over a save
 	aliasesRemove               // the remove prompt
-	// The screens about one alias (al.targetsID). The targets screen is
-	// aliases_targets.go; until the others are built no key opens them, and
-	// a tab left in one draws the list and its next message takes it back
-	// there (aliasesPlaceholder).
+	// The screens about one alias (al.targetsID). The targets screen and its
+	// prompt are aliases_targets.go; until the sync screens are built no key
+	// opens them, and a tab left in one draws the list and its next message
+	// takes it back there (aliasesPlaceholder).
 	aliasesTargets  // its targets, reviewed
-	aliasesPrompt   // one line of input over the targets screen
+	aliasesPrompt   // one line of input over the targets screen (add, move)
 	aliasesSyncPick // the alias to sync it from
 	aliasesSyncDiff // the sync's diff and its question
 )
@@ -81,7 +81,7 @@ const (
 // tab draws the list for it and goes back there on its next message.
 func aliasesPlaceholder(p aliasesPhase) bool {
 	switch p {
-	case aliasesPrompt, aliasesSyncPick, aliasesSyncDiff:
+	case aliasesSyncPick, aliasesSyncDiff:
 		return true
 	}
 	return false
@@ -140,6 +140,9 @@ type aliasesTab struct {
 	// promptErr is the prompt's error line: a refusal of the write the
 	// prompt started is shown there, the prompt still open.
 	promptErr string
+	// prompt is the add or move prompt over the targets screen; nil until a
+	// or m opens one.
+	prompt *targetPrompt
 }
 
 // aliasesLoadedMsg carries one read of everything the tab shows.
@@ -508,6 +511,8 @@ func (m *model) aliasesView() string {
 		return m.aliasFormView()
 	case aliasesTargets:
 		return m.targetsView()
+	case aliasesPrompt:
+		return m.targetPromptView()
 	}
 	if m.width <= 0 || m.height <= 0 {
 		return tabBar(m.theme, TabAliases)
@@ -577,6 +582,8 @@ func (m *model) updateAliases(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateAliasRemove(msg)
 	case aliasesTargets:
 		return m.updateTargets(msg)
+	case aliasesPrompt:
+		return m.updateTargetPrompt(msg)
 	}
 	if aliasesPlaceholder(al.phase) {
 		// No screen of its own yet: back to the list, which takes the message.
@@ -706,10 +713,11 @@ func (m *model) updateAliasConfirm(msg tea.Msg) (tea.Model, tea.Cmd) {
 // (modeladmin.ShrinkGuard), so a shrink other than the one wc says was asked
 // about (or any shrink, when none was) is refused, not written. from is the
 // screen the write starts from and stays on meanwhile, so a refusal is read
-// there (applyAliasSaved); the form is marked saving. The override note is
-// worked out over the resolved request (an Edit request's own Targets are
-// never read); a request that cannot be resolved is refused at once, the same
-// way, with nothing written.
+// there (applyAliasSaved); the form is marked saving (the prompt reads
+// al.writing) and the targets screen says so in its status. The override
+// note is worked out over the resolved request (an Edit request's own Targets
+// are never read); a request that cannot be resolved is refused at once, the
+// same way, with nothing written.
 func (m *model) startAliasWrite(req modeladmin.AliasRequest, wc modeladmin.WindowChange, from aliasesPhase) tea.Cmd {
 	al := &m.aliases
 	req.Guard = modeladmin.ShrinkGuard(req, false, wc.Shrinks, wc.Old, wc.New)
@@ -718,8 +726,11 @@ func (m *model) startAliasWrite(req modeladmin.AliasRequest, wc modeladmin.Windo
 		return m.applyAliasSaved(aliasSavedMsg{id: req.ID, err: err, from: from})
 	}
 	note := modeladmin.AliasOverrideNote(al.cfg, resolved)
-	if from == aliasesForm && al.form != nil {
+	switch {
+	case from == aliasesForm && al.form != nil:
 		al.form.saving, al.form.err = true, ""
+	case from == aliasesTargets:
+		al.status = "saving " + visible(req.ID) + "..."
 	}
 	al.busy, al.writing = true, true
 	return func() tea.Msg {

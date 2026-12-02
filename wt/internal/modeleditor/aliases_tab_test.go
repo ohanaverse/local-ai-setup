@@ -142,17 +142,18 @@ func defaultAliasMachine() *aliasMachine {
 }
 
 // press delivers keys: a command is run only for the keys that start one
-// (a typed character in a form returns a cursor blink that sleeps).
+// (a typed character in a form or the targets prompt returns a cursor blink
+// that sleeps).
 func press(t *testing.T, m *model, ks ...string) *model {
 	t.Helper()
 	for _, k := range ks {
-		inForm := m.tab == TabAliases && m.aliases.phase == aliasesForm
+		inForm := m.tab == TabAliases && (m.aliases.phase == aliasesForm || m.aliases.phase == aliasesPrompt)
 		if inForm && k != "ctrl+s" && k != "enter" {
 			next, _ := m.Update(keyMsg(k))
 			m = next.(*model)
 			continue
 		}
-		if inForm && k == "enter" && m.aliases.form.cursor == afID {
+		if inForm && k == "enter" && m.aliases.phase == aliasesForm && m.aliases.form.cursor == afID {
 			next, _ := m.Update(keyMsg(k))
 			m = next.(*model)
 			continue
@@ -1223,10 +1224,11 @@ func TestAliasTabWriteResolvesAnEditBeforeReadingIt(t *testing.T) {
 // TestAliasesTabPlaceholderPhasesFallBackToTheList pins what the phases the
 // later screens use do before those screens exist: no key opens them, but a
 // tab left in one must draw and take keys without panicking, back on the
-// list. (The targets screen has its own: aliases_targets_test.go.)
+// list. (The targets screen and its prompt have their own:
+// aliases_targets_test.go.)
 func TestAliasesTabPlaceholderPhasesFallBackToTheList(t *testing.T) {
 	tm := newTabMachine(t, aliasTabRegistry)
-	for _, p := range []aliasesPhase{aliasesPrompt, aliasesSyncPick, aliasesSyncDiff} {
+	for _, p := range []aliasesPhase{aliasesSyncPick, aliasesSyncDiff} {
 		for _, sz := range [][2]int{{40, 12}, {80, 24}, {120, 50}} {
 			m := aliasEditor(t, tm, defaultAliasMachine(), sz[0], sz[1])
 			m.aliases.phase, m.aliases.targetsID = p, "alias/main"

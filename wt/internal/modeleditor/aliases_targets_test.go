@@ -1,6 +1,7 @@
 package modeleditor
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -348,8 +349,9 @@ targets = [{ model = "openrouter/big", weight = 2 }]
 
 // TestTargetsScreenKeysMoveEscAndQuit pins the screen's keys: up and down
 // (and j/k) move the selected target, esc goes back to the list on the same
-// alias, q quits, tab switches tab, a/x/m change nothing yet, and while a
-// write is out only q and ctrl+c act (the quit is held until it reports).
+// alias, q quits, tab switches tab, and while a write is out only q and
+// ctrl+c act (the quit is held until it reports). a, x and m have tests of
+// their own (TestTarget*).
 func TestTargetsScreenKeysMoveEscAndQuit(t *testing.T) {
 	tm := newTabMachine(t, aliasReviewRegistry)
 	m := aliasEditor(t, tm, reviewMachine(), 120, 24)
@@ -375,10 +377,6 @@ func TestTargetsScreenKeysMoveEscAndQuit(t *testing.T) {
 	m = press(t, m, "k", "up")
 	if sel() != "openrouter/big" {
 		t.Errorf("k, up: %q", sel())
-	}
-	m = press(t, m, "a", "x", "m")
-	if m.aliases.phase != aliasesTargets || tm.text(t) != aliasReviewRegistry {
-		t.Errorf("a, x and m must change nothing yet: phase = %d", m.aliases.phase)
 	}
 	m = press(t, m, "esc")
 	if m.aliases.phase != aliasesList || m.aliases.targetsID != "" {
@@ -564,5 +562,482 @@ func TestTargetsScreenFitsTheTerminal(t *testing.T) {
 		m.aliases.status = strings.Repeat("not saved: a long refusal ", 30)
 		m = send(t, m, tea.WindowSizeMsg{Width: w, Height: h})
 		assertFits(t, name+", long status", m.View(), w, h)
+	}
+}
+
+// storedTargets is alias id's targets as the registry file holds them now,
+// read fresh: "model:order" pairs in file order, an omitted order read as the
+// target's position, the "openrouter/" prefix left out.
+func storedTargets(t *testing.T, tm *tabMachine, id string) string {
+	t.Helper()
+	cfg, err := tm.deps().Load()
+	if cfg == nil {
+		t.Fatalf("load: %v", err)
+	}
+	a, ok := cfg.AliasByID(id)
+	if !ok {
+		return "<no alias>"
+	}
+	parts := make([]string, 0, len(a.Targets))
+	for i, tg := range a.Targets {
+		order := tg.Order
+		if order < 1 {
+			order = i + 1
+		}
+		parts = append(parts, strings.TrimPrefix(tg.Model, "openrouter/")+":"+strconv.Itoa(order))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// selectTarget moves the targets screen's cursor onto model.
+func selectTarget(t *testing.T, m *model, model string) *model {
+	t.Helper()
+	for i := 0; i < 10; i++ {
+		if r, ok := m.selectedTarget(); ok && r.Model == model {
+			return m
+		}
+		m = press(t, m, "down")
+	}
+	t.Fatalf("target %s not on the screen:\n%s", model, m.View())
+	return m
+}
+
+// promptAndEnter opens the prompt with key (a or m), types text and presses
+// enter, running whatever the enter starts.
+func promptAndEnter(t *testing.T, m *model, key, text string) *model {
+	t.Helper()
+	m = press(t, m, key)
+	if m.aliases.phase != aliasesPrompt {
+		t.Fatalf("%s should open the prompt: phase = %d\n%s", key, m.aliases.phase, m.View())
+	}
+	m = typeAlias(t, m, text)
+	return press(t, m, "enter")
+}
+
+// TestTargetAddJoinsTheLastGroupAndWrites pins a on the targets screen: the
+// prompt names the alias and the syntax, a model with no order joins the
+// highest order the alias holds, the write lands in the registry with the
+// change recorded for the caller's route sync, and the screen stays open.
+// That is the per-target add the tab exists for.
+func TestTargetAddJoinsTheLastGroupAndWrites(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = press(t, m, "a")
+	if m.aliases.phase != aliasesPrompt {
+		t.Fatalf("a should open the prompt: phase = %d", m.aliases.phase)
+	}
+	v := ansi.Strip(m.View())
+	for _, want := range []string{"Add a target to alias/pair", "model[:order]; no order joins the last group"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, v)
+		}
+	}
+	m = typeAlias(t, m, "openrouter/unknown")
+	m = press(t, m, "enter")
+	if m.aliases.phase != aliasesTargets || !strings.Contains(m.aliases.status, "set alias/pair") || !m.registryChanged {
+		t.Fatalf("phase = %d, status = %q, registryChanged = %v; want the targets screen and set alias/pair", m.aliases.phase, m.aliases.status, m.registryChanged)
+	}
+	if got := storedTargets(t, tm, "alias/pair"); got != "big:1, small:2, unknown:2" {
+		t.Errorf("stored = %q, want big:1, small:2, unknown:2", got)
+	}
+	if cells := targetCells(t, m.View()); cells["openrouter/unknown"]["ORD"] != "2" {
+		t.Errorf("the screen should show the new target in order 2: %v\n%s", cells, m.View())
+	}
+}
+
+// TestTargetAddWithOrderAndRefusals pins the add prompt's other paths: an
+// order puts the target in that group; q is text, not a quit; a model the
+// alias holds, one the registry lacks and a native model are each refused on
+// the prompt's own line in the writer's words (never --target), the prompt
+// still open and nothing written; esc goes back to the screen.
+func TestTargetAddWithOrderAndRefusals(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = promptAndEnter(t, m, "a", "openrouter/unknown:1")
+	if got := storedTargets(t, tm, "alias/pair"); got != "big:1, unknown:1, small:2" {
+		t.Errorf("stored = %q, want big:1, unknown:1, small:2", got)
+	}
+	m = press(t, m, "a")
+	m = typeAlias(t, m, "q")
+	if m.aliases.phase != aliasesPrompt || m.aliases.prompt.input.Value() != "q" {
+		t.Fatalf("q in the prompt is text: phase = %d", m.aliases.phase)
+	}
+	m = press(t, m, "esc")
+	if m.aliases.phase != aliasesTargets {
+		t.Fatalf("esc should cancel back to the targets screen: phase = %d", m.aliases.phase)
+	}
+	before := tm.text(t)
+	for spec, want := range map[string]string{
+		"openrouter/big":    "target openrouter/big is already in alias/pair",
+		"openrouter/nope":   "names no model",
+		"claude/native-one": "is a native model",
+	} {
+		m = promptAndEnter(t, m, "a", spec)
+		if m.aliases.phase != aliasesPrompt {
+			t.Errorf("%s: the prompt should stay open, phase = %d", spec, m.aliases.phase)
+		}
+		if e := m.aliases.promptErr; !strings.Contains(e, want) || strings.Contains(e, "--target") {
+			t.Errorf("%s: prompt error = %q, want %q and no flag", spec, e, want)
+		}
+		if v := flatView(m.View()); !strings.Contains(v, flatView(want)) || strings.Contains(v, "--target") {
+			t.Errorf("%s: the refusal should be on the prompt:\n%s", spec, m.View())
+		}
+		m = press(t, m, "esc")
+	}
+	if tm.text(t) != before {
+		t.Error("the refusals should have written nothing")
+	}
+}
+
+// TestTargetRemoveWritesWithoutAPrompt pins x: the selected target goes at
+// once, no question, the screen stays open with the cursor on the next row.
+func TestTargetRemoveWritesWithoutAPrompt(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = promptAndEnter(t, m, "a", "openrouter/unknown:3")
+	m = selectTarget(t, m, "openrouter/small")
+	m = press(t, m, "x")
+	if m.aliases.phase != aliasesTargets || !strings.Contains(m.aliases.status, "set alias/pair") {
+		t.Fatalf("x should write at once and stay: phase = %d, status = %q", m.aliases.phase, m.aliases.status)
+	}
+	if got := storedTargets(t, tm, "alias/pair"); got != "big:1, unknown:3" {
+		t.Errorf("stored = %q, want big:1, unknown:3", got)
+	}
+	if r, _ := m.selectedTarget(); r.Model != "openrouter/unknown" {
+		t.Errorf("after x the cursor should be on the next row, got %q", r.Model)
+	}
+	// The last row removed: the cursor is on the row now last.
+	m = press(t, m, "x")
+	if r, _ := m.selectedTarget(); r.Model != "openrouter/big" || storedTargets(t, tm, "alias/pair") != "big:1" {
+		t.Errorf("cursor %q, stored %q; want big, big:1", r.Model, storedTargets(t, tm, "alias/pair"))
+	}
+}
+
+// TestTargetRemoveTheLastTargetIsRefused pins x on an alias's only target:
+// the writer's own words (an alias needs at least one target) on the targets
+// screen, the registry unchanged. The tab must not write an alias with no
+// targets.
+func TestTargetRemoveTheLastTargetIsRefused(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/main")
+	m = press(t, m, "x")
+	if m.aliases.phase != aliasesTargets || !strings.Contains(m.aliases.status, "at least one target") {
+		t.Errorf("phase = %d, status = %q; want the refusal on the targets screen", m.aliases.phase, m.aliases.status)
+	}
+	if !strings.Contains(flatView(m.View()), flatView("at least one target")) {
+		t.Errorf("the refusal should be on screen:\n%s", m.View())
+	}
+	if tm.text(t) != aliasTabRegistry || m.registryChanged {
+		t.Error("nothing should be written")
+	}
+}
+
+// TestTargetMoveReGroupsAndAllowsAGap pins m: the prompt names the target and
+// asks for a whole number; small to 3 leaves a gap after 1, small to 1 joins
+// big's group, the cursor stays on small; the same order again is no change;
+// a word is refused in MoveTarget's words on the prompt.
+func TestTargetMoveReGroupsAndAllowsAGap(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = selectTarget(t, m, "openrouter/small")
+	m = press(t, m, "m")
+	v := ansi.Strip(m.View())
+	for _, want := range []string{"Move openrouter/small to order", "a whole number from 1"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the move prompt lacks %q:\n%s", want, v)
+		}
+	}
+	m = typeAlias(t, m, "3")
+	m = press(t, m, "enter")
+	if got := storedTargets(t, tm, "alias/pair"); got != "big:1, small:3" {
+		t.Errorf("stored = %q, want big:1, small:3", got)
+	}
+	if r, _ := m.selectedTarget(); m.aliases.phase != aliasesTargets || r.Model != "openrouter/small" {
+		t.Errorf("phase = %d, cursor on %q; want the screen on small", m.aliases.phase, r.Model)
+	}
+	m = promptAndEnter(t, m, "m", "1")
+	if got := storedTargets(t, tm, "alias/pair"); got != "big:1, small:1" {
+		t.Errorf("stored = %q, want big:1, small:1", got)
+	}
+	before := tm.text(t)
+	m = promptAndEnter(t, m, "m", "1")
+	if m.aliases.phase != aliasesTargets || m.aliases.status != "no change: alias/pair" || tm.text(t) != before {
+		t.Errorf("the same order: phase = %d, status = %q; want no change", m.aliases.phase, m.aliases.status)
+	}
+	m = promptAndEnter(t, m, "m", "two")
+	if m.aliases.phase != aliasesPrompt || !strings.Contains(m.aliases.promptErr, "an order must be a whole number from 1") || tm.text(t) != before {
+		t.Errorf("a word: phase = %d, promptErr = %q", m.aliases.phase, m.aliases.promptErr)
+	}
+}
+
+// TestTargetAddAsksTheShrinkQuestionAndNReturnsToTheScreen pins the shrink
+// question over an add: alias/main at 262144 given openrouter/small (131072)
+// asks first in the command's sentence; n goes back to the targets screen with
+// nothing written; y writes both targets. Without it a per-target add could
+// shrink a live alias's window unasked.
+func TestTargetAddAsksTheShrinkQuestionAndNReturnsToTheScreen(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/main")
+	m = promptAndEnter(t, m, "a", "openrouter/small")
+	if m.aliases.phase != aliasesConfirm || m.aliases.confirmBack != aliasesTargets {
+		t.Fatalf("want the shrink question from the targets screen: phase = %d, confirmBack = %d", m.aliases.phase, m.aliases.confirmBack)
+	}
+	if v := flatView(m.View()); !strings.Contains(v, flatView("would go from 262144 to 131072 tokens")) || !strings.Contains(v, "Set it anyway? [y/N]") {
+		t.Errorf("the question:\n%s", m.View())
+	}
+	m = press(t, m, "n")
+	if m.aliases.phase != aliasesTargets || tm.text(t) != aliasTabRegistry || m.registryChanged {
+		t.Fatalf("n should go back to the targets screen with nothing written: phase = %d", m.aliases.phase)
+	}
+	m = promptAndEnter(t, m, "a", "openrouter/small")
+	m = press(t, m, "y")
+	if m.aliases.phase != aliasesTargets || !m.registryChanged {
+		t.Fatalf("y should write and stay on the targets screen: phase = %d", m.aliases.phase)
+	}
+	if got := storedTargets(t, tm, "alias/main"); got != "big:1, small:1" {
+		t.Errorf("stored = %q, want big:1, small:1", got)
+	}
+}
+
+// TestTargetRemoveAndMoveNeverAskTheShrinkQuestion pins that x and m write at
+// once: removing a target or changing its order can never make the window
+// smaller, so a question there would only be noise.
+func TestTargetRemoveAndMoveNeverAskTheShrinkQuestion(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = press(t, m, "x")
+	if m.aliases.phase != aliasesTargets || storedTargets(t, tm, "alias/pair") != "small:2" {
+		t.Errorf("x on big: phase = %d, stored %q", m.aliases.phase, storedTargets(t, tm, "alias/pair"))
+	}
+	m = promptAndEnter(t, m, "m", "1")
+	if m.aliases.phase != aliasesTargets || storedTargets(t, tm, "alias/pair") != "small:1" {
+		t.Errorf("m of small: phase = %d, stored %q", m.aliases.phase, storedTargets(t, tm, "alias/pair"))
+	}
+}
+
+// TestTargetEditAppliesToTheFreshListNotTheCachedOne pins the Edit request:
+// another program adds openrouter/unknown to alias/pair after the tab's read,
+// and x on small must remove small from the list the writer finds under the
+// lock, keeping the other program's addition. A write of the cached list
+// would silently undo it.
+func TestTargetEditAppliesToTheFreshListNotTheCachedOne(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	changed := strings.Replace(aliasTabRegistry, "    { model = \"openrouter/small\", order = 2 },\n]",
+		"    { model = \"openrouter/small\", order = 2 },\n    { model = \"openrouter/unknown\", order = 3 },\n]", 1)
+	if changed == aliasTabRegistry {
+		t.Fatal("fixture: alias/pair's targets not found")
+	}
+	writeFileT(t, tm.registry, changed)
+	m = selectTarget(t, m, "openrouter/small")
+	m = press(t, m, "x")
+	if got := storedTargets(t, tm, "alias/pair"); got != "big:1, unknown:3" {
+		t.Errorf("stored = %q, want big:1, unknown:3 (the other program's addition kept)", got)
+	}
+	if !m.registryChanged || m.aliases.phase != aliasesTargets {
+		t.Errorf("registryChanged = %v, phase = %d", m.registryChanged, m.aliases.phase)
+	}
+}
+
+// TestTargetEditOnAMalformedAliasIsRefused pins the refusal of a per-target
+// edit to an alias that is malformed, in the tab's words: the writer's
+// remedy names --target, which the tab has not got, so the text must say how
+// to repair it here. Both ways it happens: the alias went malformed in the
+// file after the read (the writer refuses under the lock), and the tab's own
+// read already shows it malformed (the client-side check refuses, for x on
+// the status and for a and m on the prompt).
+func TestTargetEditOnAMalformedAliasIsRefused(t *testing.T) {
+	const fault = "targets = [{ model = \"openrouter/big\", weight = 2 }]\n"
+	pairTargets := "targets = [\n    { model = \"openrouter/big\", order = 1 },\n    { model = \"openrouter/small\", order = 2 },\n]\n"
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 140, 24)
+	m = openTargets(t, m, "alias/pair")
+	broken := strings.Replace(aliasTabRegistry, "id = \"alias/pair\"\n"+pairTargets, "id = \"alias/pair\"\n"+fault, 1)
+	if broken == aliasTabRegistry {
+		t.Fatal("fixture: alias/pair not found")
+	}
+	writeFileT(t, tm.registry, broken)
+	m = press(t, m, "x")
+	if st := m.aliases.status; !strings.Contains(st, "open it with enter to repair it") || strings.Contains(st, "--target") {
+		t.Errorf("lock-time refusal: status = %q, want the tab's words", st)
+	}
+	if tm.text(t) != broken || m.registryChanged {
+		t.Error("lock-time refusal: nothing should be written")
+	}
+
+	// The tab's read already holds the malformed alias.
+	tm = newTabMachine(t, broken)
+	m = aliasEditor(t, tm, defaultAliasMachine(), 140, 24)
+	al := &m.aliases
+	al.phase, al.targetsID = aliasesTargets, "alias/pair"
+	m.buildTargets()
+	m = send(t, m, tea.WindowSizeMsg{Width: 140, Height: 24})
+	m = press(t, m, "x")
+	if st := m.aliases.status; !strings.Contains(st, "open it with enter to repair it") || strings.Contains(st, "--target") {
+		t.Errorf("x: status = %q, want the tab's words", st)
+	}
+	if strings.Contains(m.View(), "--target") {
+		t.Errorf("x: the view names --target:\n%s", m.View())
+	}
+	for _, c := range []struct{ key, text string }{{"a", "openrouter/small"}, {"m", "2"}} {
+		m = promptAndEnter(t, m, c.key, c.text)
+		if e := m.aliases.promptErr; m.aliases.phase != aliasesPrompt || !strings.Contains(e, "open it with enter to repair it") || strings.Contains(e, "--target") {
+			t.Errorf("%s: phase = %d, promptErr = %q; want the tab's words on the prompt", c.key, m.aliases.phase, e)
+		}
+		if strings.Contains(m.View(), "--target") {
+			t.Errorf("%s: the view names --target:\n%s", c.key, m.View())
+		}
+		m = press(t, m, "esc")
+	}
+	if tm.text(t) != broken || m.registryChanged {
+		t.Error("client-side refusals: nothing should be written")
+	}
+}
+
+// TestTargetEditQuitWaitsForTheWrite pins the held quit for a per-target
+// write: q after x (and ctrl+c from the prompt) waits for the write to
+// report, says so, and then quits with the change recorded. A quit before the
+// report would skip the caller's route sync for a registry that changed.
+func TestTargetEditQuitWaitsForTheWrite(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, &aliasMachine{}, 80, 24)
+	m = openTargets(t, m, "alias/pair")
+	next, write := m.Update(keyMsg("x"))
+	m = next.(*model)
+	if write == nil || !m.aliases.writing {
+		t.Fatal("x should start the write")
+	}
+	next, cmd := m.Update(keyMsg("q"))
+	m = next.(*model)
+	if cmd != nil || !m.quitPending || !strings.Contains(flatView(m.View()), flatView("quitting when the registry write is done")) {
+		t.Fatalf("the quit should be held:\n%s", m.View())
+	}
+	next, cmd = m.Update(write())
+	m = next.(*model)
+	if !isQuit(cmd) || !m.registryChanged {
+		t.Errorf("the held quit should be issued once the write reported (registryChanged = %v)", m.registryChanged)
+	}
+
+	// ctrl+c from the prompt; esc while the write is out is ignored.
+	tm = newTabMachine(t, aliasTabRegistry)
+	m = aliasEditor(t, tm, &aliasMachine{}, 80, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = press(t, m, "a")
+	m = typeAlias(t, m, "openrouter/unknown")
+	next, write = m.Update(keyMsg("enter"))
+	m = next.(*model)
+	if write == nil || !m.aliases.writing || m.aliases.phase != aliasesPrompt {
+		t.Fatalf("enter should start the write from the prompt: phase = %d", m.aliases.phase)
+	}
+	next, _ = m.Update(keyMsg("esc"))
+	m = next.(*model)
+	if m.aliases.phase != aliasesPrompt {
+		t.Errorf("esc while writing should be ignored, phase = %d", m.aliases.phase)
+	}
+	next, cmd = m.Update(keyMsg("ctrl+c"))
+	m = next.(*model)
+	if cmd != nil || !m.quitPending || !strings.Contains(flatView(m.View()), flatView("saving, then quitting")) {
+		t.Fatalf("ctrl+c should be held:\n%s", m.View())
+	}
+	next, cmd = m.Update(write())
+	m = next.(*model)
+	if !isQuit(cmd) || !m.registryChanged {
+		t.Error("the held quit should be issued after the write")
+	}
+}
+
+// TestTargetKeysWhileAWriteIsInFlightWriteNothing pins that the screen's keys
+// start no second write while one is out: x, then j, x, a and m before the
+// first write reports write nothing more, and the screen says a write is
+// under way. Two writes racing from one stale read would remove a target the
+// operator never chose.
+func TestTargetKeysWhileAWriteIsInFlightWriteNothing(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = press(t, m, "a")
+	m = typeAlias(t, m, "openrouter/unknown:3")
+	m = press(t, m, "enter")
+	m = selectTarget(t, m, "openrouter/big")
+	next, write := m.Update(keyMsg("x"))
+	m = next.(*model)
+	if write == nil {
+		t.Fatal("x should start a write")
+	}
+	for _, k := range []string{"j", "x", "a", "m"} {
+		next, cmd := m.Update(keyMsg(k))
+		m = next.(*model)
+		if cmd != nil {
+			t.Errorf("%s while writing started a command", k)
+		}
+	}
+	if m.aliases.phase != aliasesTargets {
+		t.Errorf("a and m while writing must not open the prompt: phase = %d", m.aliases.phase)
+	}
+	if v := flatView(m.View()); !strings.Contains(v, flatView("saving alias/pair...")) {
+		t.Errorf("the screen should say the write is under way:\n%s", m.View())
+	}
+	m = send(t, m, write())
+	if got := storedTargets(t, tm, "alias/pair"); got != "small:2, unknown:3" {
+		t.Errorf("stored = %q, want only the first removal (small:2, unknown:3)", got)
+	}
+}
+
+// TestTargetPromptFitsTheTerminal measures the prompt at 40/80/120 columns by
+// 12/24/50 rows: the add prompt empty, with long text typed and with a
+// refusal; the move prompt for a 90-character id and for an id carrying a
+// terminal escape, which is never drawn. A prompt taller or wider than the
+// terminal loses its title or its input line.
+func TestTargetPromptFitsTheTerminal(t *testing.T) {
+	tm := newTabMachine(t, fitReviewRegistry)
+	for _, sz := range tabSizes {
+		w, h := sz[0], sz[1]
+		m := aliasEditor(t, tm, reviewMachine(), w, h)
+		m = openTargets(t, m, "alias/long")
+		m = press(t, m, "a")
+		assertFits(t, "add prompt", m.View(), w, h)
+		m = typeAlias(t, m, strings.Repeat("openrouter/nope", 8))
+		assertFits(t, "add prompt, long text", m.View(), w, h)
+		m = press(t, m, "enter")
+		if m.aliases.promptErr == "" {
+			t.Errorf("%dx%d: want a refusal on the prompt", w, h)
+		}
+		assertFits(t, "add prompt, refusal", m.View(), w, h)
+		if !strings.Contains(flatView(m.View()), "namesnomodel") && !strings.Contains(flatView(m.View()), "names no model") {
+			t.Errorf("%dx%d: the refusal should be on screen:\n%s", w, h, m.View())
+		}
+		m = press(t, m, "esc")
+		if m.aliases.phase == aliasesPrompt {
+			// A refusal with the screen to itself: the key brought the prompt
+			// back, and esc now cancels it.
+			m = press(t, m, "esc")
+		}
+		m = selectTarget(t, m, longTargetID)
+		m = press(t, m, "m")
+		assertFits(t, "move prompt, long id", m.View(), w, h)
+		if !strings.Contains(flat(ansi.Strip(m.View())), longTargetID) {
+			t.Errorf("%dx%d: the move prompt should name the whole id:\n%s", w, h, m.View())
+		}
+		m = press(t, m, "esc")
+		m = selectTarget(t, m, "openrouter/evil\x1b[31m")
+		m = press(t, m, "m")
+		assertFits(t, "move prompt, escape id", m.View(), w, h)
+		if strings.Contains(m.View(), "\x1b[31m") {
+			t.Errorf("%dx%d: an escape in an id reached the view: %q", w, h, m.View())
+		}
+		m = typeAlias(t, m, "x")
+		m = press(t, m, "enter")
+		assertFits(t, "move prompt, refusal", m.View(), w, h)
+		if strings.Contains(m.View(), "\x1b[31m") {
+			t.Errorf("%dx%d: an escape in an id reached the view: %q", w, h, m.View())
+		}
 	}
 }

@@ -96,6 +96,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.resizeModelForm()
 		m.resizeAliasForm()
+		m.resizeTargetPrompt()
 		m.resizeSetupInputs()
 	case loadedMsg:
 		m.ready = true
