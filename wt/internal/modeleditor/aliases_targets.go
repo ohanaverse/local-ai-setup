@@ -73,7 +73,7 @@ func (r targetRow) TableColumns() *tuilayout.Columns { return r.cols }
 func (r targetRow) Title() string {
 	cells := slices.Clone(r.cells)
 	w := r.cols.Widths[tcModel]
-	cells[tcModel] = tuilayout.PadRunes(endCut(r.model, w), w)
+	cells[tcModel] = tuilayout.PadRunes(middleCut(r.model, w), w)
 	return r.cols.Line(cells)
 }
 
@@ -281,6 +281,13 @@ func overTargets(p aliasesPhase) bool {
 		return true
 	}
 	return false
+}
+
+// refreshesTargets is true when a read must refresh the screens about
+// al.targetsID: one of them shows (overTargets), or the shrink question asked
+// from the targets screen does, which goes back to that screen's table.
+func (al *aliasesTab) refreshesTargets() bool {
+	return overTargets(al.phase) || al.phase == aliasesConfirm && al.confirmBack == aliasesTargets
 }
 
 // refreshTargets takes a read while a screen about al.targetsID is open: the
@@ -696,8 +703,8 @@ func (m *model) targetPromptView() string {
 
 // updateTargetPrompt handles a message while the prompt shows: enter submits,
 // esc cancels back to the targets screen, ctrl+c quits (held while a write is
-// out), and every other key is text (q too). While a write is out only
-// ctrl+c acts.
+// out), and every other key is text (q too). enter waits for a read; while a
+// write is out only ctrl+c acts.
 func (m *model) updateTargetPrompt(msg tea.Msg) (tea.Model, tea.Cmd) {
 	al := &m.aliases
 	if al.prompt == nil {
@@ -723,6 +730,12 @@ func (m *model) updateTargetPrompt(msg tea.Msg) (tea.Model, tea.Cmd) {
 		al.phase, al.prompt, al.promptErr = aliasesTargets, nil, ""
 		return m, nil
 	case tea.KeyEnter:
+		if al.busy {
+			// A read is out (a refused write re-reads): the edit is judged
+			// on the read that lands, which may close this prompt.
+			m.noteAliasesBusy()
+			return m, nil
+		}
 		return m, m.submitTargetPrompt()
 	}
 	var cmd tea.Cmd

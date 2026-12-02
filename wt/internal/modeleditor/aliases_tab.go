@@ -293,7 +293,8 @@ func (m *model) applyAliases(msg aliasesLoadedMsg) {
 	}
 	al.cfg, al.routed, al.routeWarn, al.sessions, al.sessErr = msg.cfg, msg.routed, msg.routeWarn, msg.sessions, msg.sessErr
 	al.joiner, al.scoresNote, al.now = msg.joiner, msg.scoresNote, msg.now
-	al.loaded, al.busy, al.selectID = true, false, ""
+	// A write still out keeps the tab busy: only its result frees it.
+	al.loaded, al.busy, al.selectID = true, al.writing, ""
 	al.status = strings.TrimSuffix(strings.TrimSuffix(al.status, aliasesReading), "\n")
 	al.views = modeladmin.AliasViews(al.cfg)
 	cells := make([][]string, len(al.views))
@@ -330,9 +331,10 @@ func (m *model) applyAliases(msg aliasesLoadedMsg) {
 			al.loadErr += " (" + hint + ")"
 		}
 	}
-	if overTargets(al.phase) {
-		// The screens about one alias are rebuilt from the same read, or
-		// give way to the list when the alias is no longer reviewable.
+	if al.refreshesTargets() {
+		// The screens about one alias (and the shrink question asked from
+		// the targets screen) are rebuilt from the same read, or give way to
+		// the list when the alias is no longer reviewable.
 		m.refreshTargets()
 	}
 }

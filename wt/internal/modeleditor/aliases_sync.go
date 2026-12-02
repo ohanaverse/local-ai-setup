@@ -71,7 +71,7 @@ func (m *model) openSync() {
 func (m *model) leaveForList(why string) {
 	al := &m.aliases
 	id := al.targetsID
-	al.phase, al.targetsID, al.promptErr, al.tg, al.sync = aliasesList, "", "", targetsScreen{}, syncScreen{}
+	al.phase, al.targetsID, al.prompt, al.promptErr, al.tg, al.sync = aliasesList, "", nil, "", targetsScreen{}, syncScreen{}
 	for i, it := range al.list.Items() {
 		if it.(aliasRow).view.ID == id {
 			al.list.Select(i)

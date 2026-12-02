@@ -1126,3 +1126,150 @@ func TestLockTimeRefusalsNeverDrawAnEscape(t *testing.T) {
 		}
 	}
 }
+
+// TestTargetsModelCutKeepsTheVariantEnd pins how a MODEL cell too narrow for
+// its id is cut: from the middle (middleCut, as the Models tab cuts), so two
+// variants of one model, which differ only at the end (-4bit, -6bit), stay
+// told apart in their rows; an end cut drew both as the same prefix. The
+// detail line still shows the selected id whole.
+func TestTargetsModelCutKeepsTheVariantEnd(t *testing.T) {
+	base := "openrouter/" + strings.Repeat("v", 60)
+	reg := aliasReviewRegistry + `
+[[models]]
+id = "` + base + `-4bit"
+family = "f"
+provider_id = "openrouter"
+model_name = "org/v4"
+tags = []
+
+[[models]]
+id = "` + base + `-6bit"
+family = "f"
+provider_id = "openrouter"
+model_name = "org/v6"
+tags = []
+
+[[aliases]]
+id = "alias/variants"
+targets = [
+    { model = "` + base + `-4bit", order = 1 },
+    { model = "` + base + `-6bit", order = 2 },
+]
+`
+	tm := newTabMachine(t, reg)
+	m := aliasEditor(t, tm, reviewMachine(), 40, 24)
+	m = openTargets(t, m, "alias/variants")
+	assertFits(t, "variants", m.View(), 40, 24)
+	items := m.aliases.tg.list.Items()
+	if len(items) != 2 {
+		t.Fatalf("want two rows, got %d", len(items))
+	}
+	for i, suffix := range []string{"-4bit", "-6bit"} {
+		row := ansi.Strip(items[i].(targetRow).Title())
+		if !strings.Contains(row, "…") || !strings.Contains(row, suffix) || !strings.Contains(row, "openrouter/") {
+			t.Errorf("row %d should keep the provider and the %s end around a cut middle: %q", i, suffix, row)
+		}
+	}
+	if !strings.Contains(flat(ansi.Strip(m.View())), base+"-4bit") {
+		t.Errorf("the detail should show the selected id whole:\n%s", m.View())
+	}
+}
+
+// targetModels is the targets table's model ids, in row order.
+func targetModels(m *model) []string {
+	var out []string
+	for _, it := range m.aliases.tg.list.Items() {
+		out = append(out, it.(targetRow).review.Model)
+	}
+	return out
+}
+
+// TestTargetPromptEnterWaitsForTheRead pins the busy rule on the prompt: a
+// write the lock refused leaves the refusal on the prompt and a read out;
+// enter again before that read lands starts no write (the note says why), and
+// the read, finding the alias removed meanwhile, closes the prompt and names
+// the alias in the status. Before, the second enter wrote while the read was
+// out, the read freed the list mid-write, and the tab ended on a prompt with
+// an empty id and the status " was removed".
+func TestTargetPromptEnterWaitsForTheRead(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/pair")
+	m = press(t, m, "a")
+	m = typeAlias(t, m, "openrouter/unknown")
+	gone := strings.Replace(aliasTabRegistry, `id = "alias/pair"`, `id = "alias/elsewhere"`, 1)
+	writeFileT(t, tm.registry, gone)
+	next, write := m.Update(keyMsg("enter"))
+	m = next.(*model)
+	if write == nil {
+		t.Fatal("enter should start the write")
+	}
+	next, read := m.Update(write())
+	m = next.(*model)
+	if read == nil || m.aliases.phase != aliasesPrompt || !strings.Contains(m.aliases.promptErr, "does not exist") {
+		t.Fatalf("the lock's refusal: phase = %d, promptErr = %q, read = %v", m.aliases.phase, m.aliases.promptErr, read != nil)
+	}
+	next, again := m.Update(keyMsg("enter"))
+	m = next.(*model)
+	if again != nil || m.aliases.writing {
+		t.Errorf("enter while the read is out started a write: cmd = %v, writing = %v", again != nil, m.aliases.writing)
+	}
+	m = send(t, m, read())
+	if m.aliases.phase != aliasesList || m.aliases.prompt != nil || m.aliases.targetsID != "" {
+		t.Errorf("the read should close the prompt: phase = %d, prompt = %v, targetsID = %q", m.aliases.phase, m.aliases.prompt != nil, m.aliases.targetsID)
+	}
+	if st := m.aliases.status; !strings.Contains(st, "alias/pair was removed") {
+		t.Errorf("status = %q, want the alias named as removed", st)
+	}
+	if tm.text(t) != gone || m.registryChanged {
+		t.Error("nothing may be written over the other program's registry")
+	}
+}
+
+// TestAliasesReadDuringAWriteKeepsTheTabBusy pins that a read landing while a
+// write is out leaves the tab busy: only the write's result frees it. A read
+// that freed it let the list and the prompt take keys mid-write.
+func TestAliasesReadDuringAWriteKeepsTheTabBusy(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	read := m.loadAliasesCmd()
+	m.aliases.writing = true
+	m = send(t, m, read())
+	if !m.aliases.busy {
+		t.Error("a read during a write freed the tab")
+	}
+	m.aliases.writing = false
+	m = runCmd(t, m, m.loadAliasesCmd())
+	if m.aliases.busy {
+		t.Error("a read with no write out should free the tab")
+	}
+}
+
+// TestTargetsShrinkQuestionFollowsARead pins that a read landing while the
+// shrink question asked from the targets screen is open rebuilds that
+// screen's table, so n goes back to the alias as it now is, not to a table of
+// an older read.
+func TestTargetsShrinkQuestionFollowsARead(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	m := aliasEditor(t, tm, defaultAliasMachine(), 120, 24)
+	m = openTargets(t, m, "alias/main")
+	m = press(t, m, "a")
+	m = typeAlias(t, m, "openrouter/small")
+	m = press(t, m, "enter")
+	if m.aliases.phase != aliasesConfirm || m.aliases.confirmBack != aliasesTargets {
+		t.Fatalf("adding small to main should ask the shrink question: phase = %d, status = %q", m.aliases.phase, m.aliases.status)
+	}
+	changed := strings.Replace(aliasTabRegistry, "id = \"alias/main\"\ntargets = [\n    { model = \"openrouter/big\", order = 1 },\n]\n", "id = \"alias/main\"\ntargets = [\n    { model = \"openrouter/big\", order = 1 },\n    { model = \"openrouter/unknown\", order = 3 },\n]\n", 1)
+	if changed == aliasTabRegistry {
+		t.Fatal("fixture: alias/main not found")
+	}
+	writeFileT(t, tm.registry, changed)
+	m = runCmd(t, m, m.loadAliasesCmd())
+	m = press(t, m, "n")
+	if got := targetModels(m); m.aliases.phase != aliasesTargets || len(got) != 2 || got[1] != "openrouter/unknown" {
+		t.Errorf("n after a read: phase = %d, rows %v; want big and unknown", m.aliases.phase, got)
+	}
+	if tm.text(t) != changed {
+		t.Error("n must write nothing")
+	}
+}
