@@ -314,24 +314,33 @@ func TestABadLabelReachesNoLaunchdJob(t *testing.T) {
 }
 
 // TestRedirectedHomeWithTheDefaultLabelWarns pins the warning half of #796:
-// a run whose HOME or XDG_CONFIG_HOME is not this user's own, while the label
-// is still the default, says in the setup and restart plans that the steps act
-// on this machine's real server (a note, never a refusal); the same run with
-// a scratch label, or with the real home, says nothing. It matters because a
-// scratch-HOME dry run used to plan a bootout of the live agent silently.
+// a run whose HOME is not this user's own, or whose XDG_CONFIG_HOME is not the
+// config home the real agent was set up with, while the label is still the
+// default, says in the setup and restart plans that the steps act on this
+// machine's real server (a note, never a refusal); the same run with a
+// scratch label, or with the real home, says nothing. XDG alone moves only
+// the config home, not the plist: it warns only when the agent's plist (found
+// under the real HOME) names a token file outside that XDG home, or there is
+// no plist yet, so a user whose everyday shell sets XDG_CONFIG_HOME is not
+// warned on every run. It matters because a scratch-HOME dry run used to plan
+// a bootout of the live agent silently.
 func TestRedirectedHomeWithTheDefaultLabelWarns(t *testing.T) {
 	ctx := context.Background()
 	const real = "/Users/real_user"
 	cases := []struct {
-		name  string
-		xdg   string
-		real  string
-		label string
-		warn  bool
-		what  string
+		name    string
+		xdg     string
+		real    string
+		label   string
+		tokHome string // config home the agent plist's token lives under ("" keeps plHome/.config)
+		noPlist bool
+		warn    bool
+		what    string
 	}{
 		{name: "HOME redirected", real: real, warn: true, what: "HOME"},
-		{name: "XDG redirected", real: plHome, xdg: "/tmp/scratch/.config", warn: true, what: "XDG_CONFIG_HOME"},
+		{name: "XDG redirected, agent set up elsewhere", real: plHome, xdg: "/tmp/scratch/.config", warn: true, what: "XDG_CONFIG_HOME"},
+		{name: "XDG redirected, no plist yet", real: plHome, xdg: "/tmp/scratch/.config", noPlist: true, warn: true, what: "XDG_CONFIG_HOME"},
+		{name: "XDG everyday, agent set up under it", real: plHome, xdg: "/Users/user_name/cfg", tokHome: "/Users/user_name/cfg"},
 		{name: "XDG at the real default", real: plHome, xdg: plHome + "/.config/"},
 		{name: "the real home", real: plHome},
 		{name: "scratch label", real: real, label: lbScratch},
@@ -348,6 +357,15 @@ func TestRedirectedHomeWithTheDefaultLabelWarns(t *testing.T) {
 		if c.xdg != "" {
 			f.env["XDG_CONFIG_HOME"] = c.xdg
 		}
+		if c.tokHome != "" {
+			tok := c.tokHome + "/wt-model/server.token"
+			f.putFile(tok, "TOKEN-VALUE\n", 0o600)
+			f.putFile(plAgentPath, string(RenderAgentPlist(AgentSpec{Binary: plBinary, Listen: DefaultListen, TokenFile: tok, Path: plPATH, Home: plHome})), 0o600)
+		}
+		if c.noPlist {
+			delete(f.files, plAgentPath)
+			delete(f.jobs, AgentLabel)
+		}
 		env := f.Env()
 		env.RealHome = func() (string, error) { return c.real, nil }
 		if c.label != "" {
@@ -357,21 +375,25 @@ func TestRedirectedHomeWithTheDefaultLabelWarns(t *testing.T) {
 			f.jobs[lbScratch] = f.jobs[AgentLabel]
 		}
 
-		sst := ObserveService(ctx, env, ServiceObserve{})
-		sp, err := BuildServicePlan(sst, ServiceWant{Op: OpRestart})
-		if err != nil {
-			t.Fatalf("%s: BuildServicePlan: %v", c.name, err)
-		}
-		text := sp.Format()
-		for _, a := range sp.Advice {
-			text += "\n" + a.Text
+		plans := map[string]string{}
+		if !c.noPlist { // a restart needs an agent plist to act on
+			sst := ObserveService(ctx, env, ServiceObserve{})
+			sp, err := BuildServicePlan(sst, ServiceWant{Op: OpRestart})
+			if err != nil {
+				t.Fatalf("%s: BuildServicePlan: %v", c.name, err)
+			}
+			plans["restart"] = sp.Format()
+			for _, a := range sp.Advice {
+				plans["restart"] += "\n" + a.Text
+			}
 		}
 		st := Observe(ctx, env, ObserveOptions{ListenPort: 8788})
 		p, err := BuildPlan(st, Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}, AdminWant: AdminWant{Listen: "127.0.0.1:8788"}})
 		if err != nil {
 			t.Fatalf("%s: BuildPlan: %v", c.name, err)
 		}
-		for what, s := range map[string]string{"restart": text, "setup": p.Format()} {
+		plans["setup"] = p.Format()
+		for what, s := range plans {
 			has := strings.Contains(s, "act on this machine's own model server")
 			if has != c.warn {
 				t.Errorf("%s: %s plan warns %t, want %t:\n%s", c.name, what, has, c.warn, s)
@@ -393,6 +415,66 @@ func TestRedirectedHomeWithTheDefaultLabelWarns(t *testing.T) {
 	env.RealHome = func() (string, error) { return "", errors.New("no such user") }
 	if st := Observe(ctx, env, ObserveOptions{}); st.Agent.Redirect != "" {
 		t.Errorf("a failed RealHome read as a redirect: %q", st.Agent.Redirect)
+	}
+}
+
+// TestRedirectedHomeWarnsOnEveryLiteLLMJobStep pins that a plan step that
+// touches the LiteLLM job (a create's bootstrap, a rotate's restart) carries
+// a note naming local.litellm.proxy whenever HOME is not this user's own,
+// under the default label and under a scratch WT_MODEL_LABEL alike, because
+// the label seam never moves the LiteLLM job: a scratch run's plist path
+// follows HOME while launchctl still addresses the real proxy. It matters
+// because a scratch run that rotates or creates LiteLLM would otherwise
+// plan a bootout and bootstrap of the machine's own proxy with no word. A plan
+// with no LiteLLM step, or a real HOME, says nothing about it.
+func TestRedirectedHomeWarnsOnEveryLiteLLMJobStep(t *testing.T) {
+	const moved = "HOME is /tmp/scratch, not this user's home /Users/real_user"
+	create := Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}, AdminWant: AdminWant{LiteLLM: LiteLLMCreate}}
+	rotate := Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}, AdminWant: AdminWant{LiteLLM: LiteLLMRotateKey}}
+	cases := []struct {
+		name  string
+		st    func() State
+		want  Desired
+		label string
+		moved bool
+		note  bool
+	}{
+		{name: "create, default label", st: createState, want: create, moved: true, note: true},
+		{name: "create, scratch label", st: createState, want: create, label: lbScratch, moved: true, note: true},
+		{name: "rotate, default label", st: rotateState, want: rotate, moved: true, note: true},
+		{name: "rotate, scratch label", st: rotateState, want: rotate, label: lbScratch, moved: true, note: true},
+		{name: "rotate, real home", st: rotateState, want: rotate},
+		{name: "rotate, real home, scratch label", st: rotateState, want: rotate, label: lbScratch},
+		{name: "no LiteLLM step", st: baseState, want: Desired{Desired: modelmode.Desired{Mode: modelclient.ModeLocal}}, moved: true},
+	}
+	for _, c := range cases {
+		st := c.st()
+		st.Agent.Label = c.label
+		if c.moved {
+			st.Agent.HomeMoved = moved
+		}
+		p := mustPlan(t, st, c.want)
+		var liteSteps int
+		for _, s := range p.Steps {
+			if s.Kind == StepKickstartLiteLLM || s.Kind == StepBootstrap && s.Path == st.LiteLLMPlist.Path {
+				liteSteps++
+			}
+		}
+		if c.note && liteSteps == 0 {
+			t.Fatalf("%s: the plan has no LiteLLM job step; the case tests nothing", c.name)
+		}
+		var notes int
+		for _, n := range p.Notes {
+			if strings.Contains(n, litellm.ProxyLabel) && strings.Contains(n, "HOME is /tmp/scratch") {
+				notes++
+				if !strings.Contains(n, "not scratch") && !strings.Contains(n, "not a scratch") {
+					t.Errorf("%s: note %q does not say the real proxy is acted on", c.name, n)
+				}
+			}
+		}
+		if (notes == 1) != c.note || notes > 1 {
+			t.Errorf("%s: %d LiteLLM redirect notes, want note=%t once:\n%s", c.name, notes, c.note, p.Format())
+		}
 	}
 }
 

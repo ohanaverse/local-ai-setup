@@ -246,21 +246,30 @@ func buildPlan(st State, want Desired) (Plan, error) {
 // labelNotes says, once each, which label a plan that acts on wt's agent
 // uses when WT_MODEL_LABEL names another, and that a redirected HOME or
 // XDG_CONFIG_HOME still reaches the real agent (#796). A plan with no agent
-// step says neither.
+// step says neither. A step that touches the LiteLLM job (its kickstart, its
+// bootstrap) gets liteLLMRedirectNote when HOME is moved, whatever the label:
+// WT_MODEL_LABEL never redirects that job.
 func (p *Plan) labelNotes(ag AgentState) {
+	var agentSeen, liteSeen bool
 	for _, s := range p.Steps {
 		switch {
-		case s.Kind == StepPlist, s.Kind == StepBootout, s.Kind == StepKickstart, s.Kind == StepRemovePlist,
-			s.Kind == StepBootstrap && s.Path == ag.PlistPath:
-		default:
-			continue
+		case s.Kind == StepKickstartLiteLLM, s.Kind == StepBootstrap && s.Path != ag.PlistPath:
+			liteSeen = true
+		case s.Kind == StepPlist, s.Kind == StepBootout, s.Kind == StepKickstart, s.Kind == StepRemovePlist, s.Kind == StepBootstrap:
+			agentSeen = true
 		}
+	}
+	if agentSeen {
 		for _, n := range []string{labelOverrideNote(ag), labelRedirectNote(ag)} {
 			if n != "" {
 				p.Notes = append(p.Notes, n)
 			}
 		}
-		return
+	}
+	if liteSeen {
+		if n := liteLLMRedirectNote(ag); n != "" {
+			p.Notes = append(p.Notes, n)
+		}
 	}
 }
 

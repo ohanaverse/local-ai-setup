@@ -895,12 +895,16 @@ letters, digits, `_` and `-` (`local.wt-model.scratch`,
 `local.wt-model.serve.test`), at most 128 characters. Anything else is
 refused before launchd is asked anything: an empty value, the LiteLLM label
 `local.litellm.proxy`, another job's label (`homebrew.mxcl.ollama`,
-`com.apple.*`), and any value with a slash, whitespace, a control character
-or an empty segment. Under a refused value the platform row says why
+`com.apple.*`), any value with a slash, whitespace, a control character or an
+empty segment, and a case variant of the default (`local.wt-model.SERVE`: on
+a case-insensitive volume its plist file is the real agent's, so the value is
+refused as differing from `local.wt-model.serve` only in case). Under a
+refused value the platform row says why
 (`WT_MODEL_LABEL="..." is refused: ...; unset it, or name a scratch label such
 as local.wt-model.scratch`), no plist is read, every plan that would touch the
-agent is refused and `s`, `x` and `R` fail with the same text; the real label
-is never used in its place.
+agent is refused and `s`, `x` and `R` fail with the same text; the Setup tab's
+agent row reads `(WT_MODEL_LABEL refused)` where the label would be, never
+the real one; the real label is never used in its place.
 
 A scratch label still lives in this user's `gui/<uid>` domain and, unless told
 otherwise, listens on the default port: give its setup a listen address of
@@ -908,16 +912,32 @@ its own (the Setup tab's listen field), or the scratch server and the real one
 fight over the port.
 
 When `HOME` is not this user's home (the account database's, which `HOME` does
-not move) or a set `XDG_CONFIG_HOME` is not `<that home>/.config`, while the
-label is still `local.wt-model.serve`, every plan that acts on the agent says
-so (a setup plan as a note; a restart or rotate plan as a `warning:`), for
-example: `HOME is /tmp/scratch, not this user's home /Users/user_name, but
-the LaunchAgent label is still local.wt-model.serve: the launchctl steps here
-act on this machine's own model server, not a scratch one; to keep a scratch
-run off it, set WT_MODEL_LABEL to a scratch label such as
-local.wt-model.scratch (and give it a listen address of its own)`. The Setup
-tab's agent rows add the same fact as a warning. It is a warning only:
-nothing is refused for it.
+not move), while the label is still `local.wt-model.serve`, every plan that
+acts on the agent says so (a setup plan as a note; a restart or rotate plan
+as a `warning:`), for example: `HOME is /tmp/scratch, not this user's home
+/Users/user_name, but the LaunchAgent label is still local.wt-model.serve: the
+launchctl steps here act on this machine's own model server, not a scratch
+one; to keep a scratch run off it, set WT_MODEL_LABEL to a scratch label such
+as local.wt-model.scratch (and give it a listen address of its own)`. The
+Setup tab's agent rows add the same fact as a warning. A set
+`XDG_CONFIG_HOME` moves only the config home and the token file, not the
+plist, so it is judged against the agent's own plist: the same warning
+appears when `XDG_CONFIG_HOME` is not `<that home>/.config` and the agent's
+plist names a token file outside it (or there is no plist yet), because then
+a plan would rewrite or reload the real agent with a plist that points at a
+scratch token file. A plist whose token file already sits under
+`XDG_CONFIG_HOME` is the agent of a user who keeps their config there and is
+not warned about. It is a warning only: nothing is refused for it.
+
+`WT_MODEL_LABEL` moves only the model server's agent. The LiteLLM job
+`local.litellm.proxy` is never redirected: a LiteLLM create or key rotation in
+a scratch run (the Setup tab's LiteLLM create and key rotation) still boots
+out and bootstraps `gui/<uid>/local.litellm.proxy`, loading a plist from the
+scratch `HOME`, so it acts on this machine's own LiteLLM proxy. Every plan with a step that touches the LiteLLM job (the create's
+bootstrap, the rotation's restart) therefore carries a note when `HOME` is not
+this user's own, whatever the wt-model label, naming `local.litellm.proxy`
+and saying the steps act on this machine's own proxy, not a scratch one. Do
+not run a LiteLLM create or rotation from a scratch `HOME`.
 
 ## `wt-model model`
 
