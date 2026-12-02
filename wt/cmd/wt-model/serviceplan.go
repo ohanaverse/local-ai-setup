@@ -50,10 +50,11 @@ func (q quietWriter) Write(p []byte) (int, error) {
 //	refusal (nothing changed) 1; approval missing or declined 3;
 //	a failure before any change 1; a failure after a change was issued 2.
 //
-// Advice goes to stderr as "wt-model: warning:" or "wt-model: note:" lines,
-// the plan to stdout. A token value is in none of it: the engine reads the
-// token file into a local for the ping and the plan, the result and the
-// errors hold paths and fingerprints at most.
+// The plan's advice is printed once, inside the plan on stdout (Format lists
+// it, a warning labeled), never again on stderr (#820); stderr carries the
+// progress lines and the apply's own warnings and notes. A token value is in
+// none of it: the engine reads the token file into a local for the ping and
+// the plan, the result and the errors hold paths and fingerprints at most.
 func (h *host) runServicePlan(cmd *cobra.Command, rec servestate.Store, run serviceRun) error {
 	out := quietWriter{cmd.OutOrStdout()}
 	errOut := quietWriter{cmd.ErrOrStderr()}
@@ -65,13 +66,6 @@ func (h *host) runServicePlan(cmd *cobra.Command, rec servestate.Store, run serv
 	plan, err := modelsetup.BuildServicePlan(st, run.Want)
 	if err != nil {
 		return exitcode.New(1, err, false)
-	}
-	for _, a := range plan.Advice {
-		kind := "note"
-		if a.Warning {
-			kind = "warning"
-		}
-		fmt.Fprintf(errOut, "wt-model: %s: %s\n", kind, a.Text)
 	}
 	fmt.Fprint(out, plan.Format())
 	if run.DryRun {

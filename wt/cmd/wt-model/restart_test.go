@@ -205,35 +205,52 @@ func TestRestartExit1OnRefusal(t *testing.T) {
 }
 
 // TestRestartWarnsInsideASession pins the warning for a command run inside a
-// session of the server, and that a warning never refuses (even a dry run
-// returns nil). It matters because the restart cuts that session's own model.
+// session of the server: once, labeled, in the plan on stdout and not again on
+// stderr (#820), and that a warning never refuses (even a dry run returns
+// nil). It matters because the restart cuts that session's own model.
 func TestRestartWarnsInsideASession(t *testing.T) {
 	f, h := restartRig(t)
 	f.env["WT_MODEL_URL"] = "http://127.0.0.1:8787"
-	_, stderr, err := f.exec(t, h, "restart", "--dry-run")
+	stdout, stderr, err := f.exec(t, h, "restart", "--dry-run")
 	if err != nil {
 		t.Fatalf("restart --dry-run: %v", err)
 	}
-	if want := "wt-model: warning: this command is running inside a session that uses this server"; !strings.Contains(stderr, want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	if want := "  - warning: this command is running inside a session that uses this server"; !strings.Contains(stdout, want) {
+		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+	}
+	assertAdviceOnce(t, stdout, stderr, "this command is running inside a session that uses this server")
+}
+
+// assertAdviceOnce fails unless text appears exactly once across stdout and
+// stderr together, on stdout. It holds #820: a plan's advice is read in the
+// plan, not a second time as a stderr line.
+func assertAdviceOnce(t *testing.T, stdout, stderr, text string) {
+	t.Helper()
+	if n := strings.Count(stdout, text) + strings.Count(stderr, text); n != 1 {
+		t.Errorf("%q printed %d times, want once:\nstdout:\n%s\nstderr:\n%s", text, n, stdout, stderr)
+	}
+	if !strings.Contains(stdout, text) {
+		t.Errorf("%q is not in the plan on stdout:\n%s", text, stdout)
 	}
 }
 
 // TestRestartRefusedTokenIsANoteNotAnError pins that a running server that
 // refuses the token file's content (started before the file changed) is a
-// note and the restart goes on. It matters because restarting is the cure.
+// note in the plan, printed once (#820), and the restart goes on. It matters
+// because restarting is the cure.
 func TestRestartRefusedTokenIsANoteNotAnError(t *testing.T) {
 	f, h := restartRig(t)
 	f.sessionsErr = &modelping.UnauthorizedError{Addr: "127.0.0.1:8787"}
-	_, stderr, err := f.exec(t, h, "restart", "--yes")
+	stdout, stderr, err := f.exec(t, h, "restart", "--yes")
 	if err != nil {
 		t.Fatalf("restart --yes: %v", err)
 	}
-	want := "wt-model: note: the running server refuses the token in " + f.tokenFile +
-		" \u2014 it was started before the file changed; restarting makes it read the new one"
-	if !strings.Contains(stderr, want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	want := "  - the running server refuses the token in " + f.tokenFile +
+		" - it was started before the file changed; restarting makes it read the new one\n"
+	if !strings.Contains(stdout, want) {
+		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
 	}
+	assertAdviceOnce(t, stdout, stderr, "the running server refuses the token in "+f.tokenFile)
 }
 
 // TestRestartStopsAtAClosedStderr pins that a stderr whose every write fails
