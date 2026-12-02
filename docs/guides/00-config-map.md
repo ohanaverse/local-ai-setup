@@ -357,7 +357,7 @@ While the Ollama.app window is running, transient `application.com.electron.olla
 - Service setup (plists above): `~/github/ohanaverse/local-ai-setup/docs/guides/01-initial-setup.md`
 - wt config/registry relationship: `~/github/ohanaverse/local-ai-setup/wt/README.md`
 - wt config TUI + config dir layout: `~/github/ohanaverse/local-ai-setup/wt/docs/wt-config.md`
-- Registry data model (wt consumer side): `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-14-model-registry-data-model-design.md`
+- Registry and config internals (wt consumer side): `~/github/ohanaverse/local-ai-setup/wt/docs/internals/config-and-registry.md`
 - oMLX backend reference: `~/github/ohanaverse/local-ai-setup/docs/reference/oMLX Download and Run.md`
 - Provider artifacts + llama.cpp re-enable procedure: `~/github/ohanaverse/local-ai-setup/docs/reference/provider-artifacts.md`
 - OCR review tool (external, no code in the repo): `~/github/ohanaverse/local-ai-setup/docs/tools/ocr.md`

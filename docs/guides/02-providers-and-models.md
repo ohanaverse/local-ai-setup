@@ -446,6 +446,5 @@ End-to-end confirm: the model also answers through the proxy — `curl http://lo
 ## Going deeper
 
 - Family concepts and per-provider variants: [03-model-families](03-model-families.md) (next in this set)
-- TUI screens and apply-queue design (history — modelman and its TUI are deleted): `~/github/ohanaverse/local-ai-setup/docs/superpowers/modelman/specs/2026-08-26-modelman-tui-design.md`
-- Routing design — configured is routed, the ownership marker, `wt-model litellm sync`: `~/github/ohanaverse/local-ai-setup/docs/superpowers/specs/2026-10-02-configured-is-exposed-design.md` (it supersedes the original per-model expose design, `docs/superpowers/modelman/specs/2026-08-28-modelman-litellm-exposure-design.md`, kept as history)
-- Model-dir sync/reconcile design (history — `modelman sync` is deleted): `~/github/ohanaverse/local-ai-setup/docs/superpowers/modelman/specs/2026-08-28-modelman-sync-modeldir-reconcile-design.md`
+- Routing design — configured is routed, the ownership marker, `wt-model litellm sync`: `~/github/ohanaverse/local-ai-setup/docs/superpowers/specs/2026-10-02-configured-is-exposed-design.md` (it superseded modelman's per-model expose design)
+- modelman's design records (TUI screens, apply queue, model-dir sync) were removed from the tree with modelman itself; they stay in git history (`git log --diff-filter=D -- docs/superpowers/modelman`)

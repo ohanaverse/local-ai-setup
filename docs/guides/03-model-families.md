@@ -171,6 +171,5 @@ It prints the id of every model tagged `code`, which is what `wt -T code` offers
 ## Going deeper
 
 - wt README (flags, TUI keys, config split): `~/github/ohanaverse/local-ai-setup/wt/README.md`
-- wt registry-consumer design (fail-closed load, joined Config, tag/family filter semantics): `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-28-wt-registry-consumer-design.md`
-- Model registry data model (family/tags/agents, cascading filters): `~/github/ohanaverse/local-ai-setup/wt/docs/superpowers/specs/2026-08-14-model-registry-data-model-design.md`
+- wt registry and config internals (fail-closed load, joined Config, tag/family filter semantics): `~/github/ohanaverse/local-ai-setup/wt/docs/internals/config-and-registry.md`
 - Previous/next in this set: [02-providers-and-models](02-providers-and-models.md), [04-litellm-config](04-litellm-config.md)
