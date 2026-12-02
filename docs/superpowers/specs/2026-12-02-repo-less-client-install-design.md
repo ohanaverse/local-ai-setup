@@ -45,15 +45,20 @@ the next steps and does not run them).
 
 ## Anti-goals (a failure even if it technically works)
 
-- Touching anything outside the install prefix, the source directory and the agents' skill
-  directories (no system Go, no `PATH` or shell-profile edits, no `sudo`).
+- Touching anything outside the install prefix, the source directory, its two siblings
+  `<src>-toolchain` and `<src>-cache` (Go's module and build caches for the client build) and the
+  agents' skill directories (no system Go, no `PATH` or shell-profile edits, no `sudo`). Go's own
+  telemetry counters under the user config directory are outside the installer's control.
 - A half-run after a truncated download.
 - Silently installing a stale or unrelated ref.
 - Claiming Linux support that no one ran.
 
 ## Constraints
 
-- `wt/go.mod` requires Go 1.26.7; `go build` is the only way to get the binary.
+- `wt/go.mod` requires Go 1.26.7; `go build` is the only way to get the binary. The build
+  runs with `GOMODCACHE` and `GOCACHE` under `<src>-cache` (a sibling of the source directory,
+  never deleted by the installer) and `-modcacherw` in `GOFLAGS`, so a plain `rm -rf` removes
+  everything the installer made.
 - macOS needs an ad-hoc `codesign --force --sign -` after the build and again after the copy
   (`wt/Makefile`: AMFI kills an unsealed copy). Linux must skip it.
 - The repo is public, so `https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh`

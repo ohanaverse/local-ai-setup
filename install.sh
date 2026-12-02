@@ -7,11 +7,11 @@
 #
 # It downloads the ref's tarball, extracts it into LOCAL_AI_SRC, and runs `make install-client` there.
 # It installs the client only: never wt-model, LiteLLM, llmbench or modeltiers. It touches the install
-# prefix, the source directory, the agents' skill directories and nothing else: no sudo, no shell
-# profile or PATH edits. Re-running upgrades in place.
+# prefix, the source directory, its siblings <src>-toolchain and <src>-cache (Go and Go's caches), the
+# agents' skill directories and nothing else: no sudo, no shell profile or PATH edits. Re-running upgrades in place.
 #
 # Every statement is inside a function and the last line calls main, so a truncated download runs
-# nothing. The script may itself arrive on stdin, so every child but curl gets stdin from /dev/null.
+# nothing. The script may itself arrive on stdin, so every child gets stdin from /dev/null, curl too.
 # Must parse and run under macOS system bash 3.2.
 
 # die MSG -> message on stderr, exit 1. (Inside $( ) it ends only the subshell: callers check status.)
@@ -71,7 +71,9 @@ detect_platform() {
     esac
 }
 
-# check_prereqs -> dies once, naming every missing tool of curl, tar and make.
+# check_prereqs -> dies once, naming every missing tool of curl, tar and make. On macOS make is only
+# a stub until the Command Line Tools are installed (command -v finds it, running it opens a dialog
+# or fails), so macOS also needs `xcode-select -p` to succeed.
 check_prereqs() {
     local missing="" t
     for t in curl tar make; do
@@ -79,6 +81,9 @@ check_prereqs() {
             missing="$missing $t"
         fi
     done
+    if [ "$OS" = darwin ] && ! xcode-select -p > /dev/null 2>&1 < /dev/null; then
+        missing="$missing (the Command Line Tools: run xcode-select --install)"
+    fi
     if [ -n "$missing" ]; then
         die "missing required tools:$missing (install them and run again)"
     fi
@@ -254,9 +259,17 @@ ensure_go() {
 }
 
 # run_make -> make install-client in the source tree: GOTOOLCHAIN=local so go never downloads one.
+# Go's module and build caches go to <src>-cache, a sibling of the source tree (never inside it or
+# <src>-toolchain, which are replaced), so the build writes nothing under HOME but what we name.
+# -modcacherw keeps the module cache deletable with a plain rm -rf. This script never removes it.
 run_make() {
+    LOCAL_AI_CACHE="${LOCAL_AI_SRC}-cache"
+    mkdir -p "$LOCAL_AI_CACHE/mod" "$LOCAL_AI_CACHE/build" || die "cannot create $LOCAL_AI_CACHE"
     GOTOOLCHAIN=local
-    export GOTOOLCHAIN
+    GOMODCACHE="$LOCAL_AI_CACHE/mod"
+    GOCACHE="$LOCAL_AI_CACHE/build"
+    GOFLAGS="${GOFLAGS:+$GOFLAGS }-modcacherw"
+    export GOTOOLCHAIN GOMODCACHE GOCACHE GOFLAGS
     make -C "$LOCAL_AI_SRC" install-client PREFIX="$LOCAL_AI_PREFIX" AGENTS="$LOCAL_AI_AGENTS" < /dev/null \
         || die "make install-client failed (see the output above)"
 }
@@ -264,6 +277,9 @@ run_make() {
 # report -> what was installed where, a PATH warning, the next steps.
 report() {
     printf '\n'
+    if [ -e "$LOCAL_AI_PREFIX/wt-model" ]; then
+        printf 'Note: %s/wt-model was not updated by this installer; on a model host rebuild it with make install in a checkout.\n\n' "$LOCAL_AI_PREFIX"
+    fi
     printf 'Installed the wt client (%s/%s) from %s:\n' "$OS" "$ARCH" "$LOCAL_AI_REF"
     printf '  commands:  wt, wt-session and the *-wt shims in %s\n' "$LOCAL_AI_PREFIX"
     printf '  skill:     wt-repo-cleanup for each of "%s" found on PATH (see the make output above)\n' "$LOCAL_AI_AGENTS"
@@ -278,7 +294,9 @@ report() {
     esac
     printf '\nNext steps for a session machine:\n'
     printf '  1. Run: wt config   and pick the Mode tab'"'"'s "remote".\n'
-    printf '  2. Import the model server'"'"'s token (guide: https://github.com/ohanaverse/local-ai-setup/blob/%s/docs/guides/13-deployment-use-cases.md).\n' "$LOCAL_AI_REF"
+    printf '  2. Import the model server'"'"'s token: on the model host run  wt-model token copy-to --url http://<host>:8787 <this machine>\n'
+    printf '     or copy the host'"'"'s token file to ~/.config/agent-wt/remote-model-server.token (mode 0600).\n'
+    printf '     Guide: https://github.com/ohanaverse/local-ai-setup/blob/%s/docs/guides/13-deployment-use-cases.md\n' "$LOCAL_AI_REF"
 }
 
 # abs_path P -> P made absolute against the current directory, trailing slashes dropped.
@@ -295,6 +313,7 @@ abs_path() {
 }
 
 main() {
+    local a
     set -eu
     # Set before the trap: cleanup removes this directory, so an inherited value must never reach it.
     LOCAL_AI_TMP=""
@@ -330,6 +349,12 @@ main() {
             (*) die "unknown option: $1 (see --help)" ;;
         esac
     done
+    for a in $LOCAL_AI_AGENTS; do
+        case "$a" in
+            (claude|pi|codex) ;;
+            (*) die "unknown agent '$a' in --agents/LOCAL_AI_AGENTS (allowed: claude pi codex)" ;;
+        esac
+    done
     LOCAL_AI_PREFIX=$(abs_path "$LOCAL_AI_PREFIX")
     LOCAL_AI_SRC=$(abs_path "$LOCAL_AI_SRC")
     case "$LOCAL_AI_SRC" in
@@ -344,4 +369,4 @@ main() {
     report
 }
 
-main "$@"
+{ main "$@"; }

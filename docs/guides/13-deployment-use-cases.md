@@ -21,14 +21,14 @@ curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/inst
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh)"
 ```
 
-`install.sh --help` prints the flags. Each flag has a variable; a flag overrides its variable and a variable overrides the default:
+`curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash -s -- --help` prints the flags (the machine has no `install.sh` file to run). Each flag has a variable; a flag overrides its variable and a variable overrides the default:
 
 | Flag | Variable | Default | Meaning |
 |---|---|---|---|
 | `--ref REF` | `LOCAL_AI_REF` | `HEAD` | branch, tag or commit sha to install |
 | `--prefix DIR` | `LOCAL_AI_PREFIX` | `~/.local/bin` | where `wt`, `wt-session` and the `*-wt` shims go |
 | `--src DIR` | `LOCAL_AI_SRC` | `~/.local/share/local-ai-setup` | where the source tree is kept |
-| `--agents "A B"` | `LOCAL_AI_AGENTS` | `claude pi codex` | agents to install the skill for; only those found on `PATH` get it |
+| `--agents "A B"` | `LOCAL_AI_AGENTS` | `claude pi codex` | agents to install the skill for (`claude`, `pi`, `codex`; any other name stops the install before it writes anything); only those found on `PATH` get it |
 
 `LOCAL_AI_TARBALL_URL` replaces the download URL (for tests; `file://` works) and `LOCAL_AI_GO_BASE` the Go download base (default `https://dl.google.com/go`).
 
@@ -38,13 +38,13 @@ curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/inst
 
 **Where the source goes.** The source directory is hidden state, default `~/.local/share/local-ai-setup`, marked by a `.local-ai-install` file the installer writes. It is replaced on each run, so keep nothing in it. The installer refuses a `--src` that is a git checkout (it holds a `.git`) or any non-empty directory it did not create (no marker), and it refuses `/`, your home directory and the prefix; choose another `--src`.
 
-**Go.** The build needs the Go version `wt/go.mod` names. A `go` on `PATH` that is new enough is used. Otherwise the official toolchain is downloaded from `LOCAL_AI_GO_BASE`, checked against its published sha256 and kept in `<src>-toolchain`, and used for that run only; a checksum mismatch stops the install and installs nothing. It also needs `curl`, `tar` and `make` and names any that are missing.
+**Go.** The build needs the Go version `wt/go.mod` names. A `go` on `PATH` that is new enough is used. Otherwise the official toolchain is downloaded from `LOCAL_AI_GO_BASE`, checked against its published sha256 and kept in `<src>-toolchain`, and used for that run only; a checksum mismatch stops the install and installs nothing. A kept toolchain at least as new as required is reused on later runs without a download, and the installer refuses to replace a `<src>-toolchain` it did not create. It also needs `curl`, `tar` and `make` and names any that are missing; the Go download is checked with `sha256sum` or `shasum`, so one of them is a prerequisite then. On macOS it also needs the Command Line Tools (`xcode-select --install`), without which `make` is only a stub.
 
-**PATH.** The installer never edits a shell profile, never uses `sudo` and touches only the prefix, the source directory, the agents' skill directories and (when it downloads Go) `<src>-toolchain`. The prefix must be on your `PATH`; when it is not, the installer prints a warning with the `export PATH=...` line to add. Exit 0 means installed; a failure prints `install.sh: ...` on stderr and exits 1.
+**PATH.** The installer never edits a shell profile, never uses `sudo` and touches only the prefix, the source directory, the agents' skill directories, `<src>-cache` (Go's module and build caches for the client build; safe to delete, and the installer never removes it) and (when it downloads Go) `<src>-toolchain`. The build's module cache is made writable (`-modcacherw`), so a plain `rm -rf` removes it. Go may still write its own telemetry counters under your user config directory; that is Go's doing, not the installer's. The prefix must be on your `PATH`; when it is not, the installer prints a warning with the `export PATH=...` line to add. Exit 0 means installed; a failure prints `install.sh: ...` on stderr and exits 1.
 
 **Then point the session at the model server.** Run `wt config` and choose the Mode tab's `remote`, then import the server's token into `~/.config/agent-wt/remote-model-server.token`: run `wt-model token copy-to` on the host (use case 2 below) or copy the token file, mode 0600 (step 1 and use case 3 below).
 
-Platform status: macOS arm64 run on 2026-12-02 (scratch `HOME`; once with a `go` on `PATH` that was new enough and once with no `go` on `PATH`, so the installer downloaded Go; the in-place re-run was done with the `PATH` go); Linux cross-compiled for arm64 and amd64, not run.
+Platform status: macOS arm64 run on 2026-12-02 (scratch `HOME`; once with a `go` on `PATH` that was new enough and once with no `go` on `PATH`, so the installer downloaded Go; each was re-run in place); Linux cross-compiled for arm64 and amd64, not run.
 
 ## TL;DR — both on one machine
 
