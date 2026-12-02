@@ -67,9 +67,10 @@ const (
 	aliasesForm                 // add / edit
 	aliasesConfirm              // the shrink question over a save
 	aliasesRemove               // the remove prompt
-	// The screens about one alias (al.targetsID). Until their screens are
-	// built no key opens them; a tab left in one draws the list and its next
-	// message takes it back there (aliasesPlaceholder).
+	// The screens about one alias (al.targetsID). The targets screen is
+	// aliases_targets.go; until the others are built no key opens them, and
+	// a tab left in one draws the list and its next message takes it back
+	// there (aliasesPlaceholder).
 	aliasesTargets  // its targets, reviewed
 	aliasesPrompt   // one line of input over the targets screen
 	aliasesSyncPick // the alias to sync it from
@@ -80,7 +81,7 @@ const (
 // tab draws the list for it and goes back there on its next message.
 func aliasesPlaceholder(p aliasesPhase) bool {
 	switch p {
-	case aliasesTargets, aliasesPrompt, aliasesSyncPick, aliasesSyncDiff:
+	case aliasesPrompt, aliasesSyncPick, aliasesSyncDiff:
 		return true
 	}
 	return false
@@ -128,8 +129,10 @@ type aliasesTab struct {
 	wc      modeladmin.WindowChange
 	// remove is the alias the remove prompt is about.
 	remove string
-	// targetsID is the alias the targets, prompt and sync screens are about.
+	// targetsID is the alias the targets, prompt and sync screens are about;
+	// tg is the targets screen's table of it.
 	targetsID string
+	tg        targetsScreen
 	// confirmBack is the screen the shrink question goes back to on any key,
 	// and the one a y writes from. aliasesList is its zero value, so every
 	// path into aliasesConfirm sets it.
@@ -334,6 +337,11 @@ func (m *model) applyAliases(msg aliasesLoadedMsg) {
 			al.loadErr += " (" + hint + ")"
 		}
 	}
+	if overTargets(al.phase) {
+		// The screens about one alias are rebuilt from the same read, or
+		// give way to the list when the alias is no longer reviewable.
+		m.refreshTargets()
+	}
 }
 
 // aliasesStatus is the tab's status block: the host's load banner (unless
@@ -404,8 +412,8 @@ func (m *model) aliasDetail(short bool) []string {
 
 // aliasesHints are the tab's key hints, fullest first.
 var aliasesHints = []string{
-	"n add · enter edit · d remove · r refresh · tab · q quit",
-	"n · enter · d · r · tab · q quit",
+	"n add · enter edit · t targets · d remove · r refresh · tab · q quit",
+	"n · enter · t · d · r · tab · q quit",
 }
 
 // aliasesFrames are the tab's layouts, fullest first: the tab bar, the
@@ -498,6 +506,8 @@ func (m *model) aliasesView() string {
 		return m.aliasPromptView(m.aliasShrinkQuestion(), aliasesPromptHints)
 	case aliasesForm:
 		return m.aliasFormView()
+	case aliasesTargets:
+		return m.targetsView()
 	}
 	if m.width <= 0 || m.height <= 0 {
 		return tabBar(m.theme, TabAliases)
@@ -565,6 +575,8 @@ func (m *model) updateAliases(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateAliasConfirm(msg)
 	case aliasesRemove:
 		return m.updateAliasRemove(msg)
+	case aliasesTargets:
+		return m.updateTargets(msg)
 	}
 	if aliasesPlaceholder(al.phase) {
 		// No screen of its own yet: back to the list, which takes the message.
@@ -618,6 +630,13 @@ func (m *model) updateAliases(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.openAliasForm(&v)
 		}
+		return m, nil
+	case "t":
+		if al.busy {
+			m.noteAliasesBusy()
+			return m, nil
+		}
+		m.openTargets()
 		return m, nil
 	case "d":
 		v, ok := m.selectedAlias()

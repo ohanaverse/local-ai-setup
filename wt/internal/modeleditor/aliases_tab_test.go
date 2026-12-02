@@ -1205,9 +1205,15 @@ func TestAliasTabWriteResolvesAnEditBeforeReadingIt(t *testing.T) {
 	before := tm.text(t)
 	m.registryChanged = false
 	m.aliases.targetsID = "alias/gone"
-	m = runCmd(t, m, m.startAliasWrite(modeladmin.AliasRequest{ID: "alias/gone", Edit: modeladmin.AddTarget("openrouter/small")}, modeladmin.WindowChange{}, aliasesTargets))
-	if st := m.aliases.status; m.aliases.phase != aliasesTargets || !strings.HasPrefix(st, "not saved: ") || strings.Contains(st, "--target") || m.aliases.busy || m.aliases.writing {
-		t.Errorf("a resolve refusal: phase = %d, status = %q, busy = %v", m.aliases.phase, st, m.aliases.busy)
+	reread := m.startAliasWrite(modeladmin.AliasRequest{ID: "alias/gone", Edit: modeladmin.AddTarget("openrouter/small")}, modeladmin.WindowChange{}, aliasesTargets)
+	if st := m.aliases.status; m.aliases.phase != aliasesTargets || !strings.HasPrefix(st, "not saved: ") || strings.Contains(st, "--target") || m.aliases.writing {
+		t.Errorf("a resolve refusal: phase = %d, status = %q, writing = %v", m.aliases.phase, st, m.aliases.writing)
+	}
+	// The re-read finds no alias/gone: the targets screen gives way to the
+	// list, the refusal still in the status with the reason after it.
+	m = runCmd(t, m, reread)
+	if st := m.aliases.status; m.aliases.phase != aliasesList || !strings.HasPrefix(st, "not saved: ") || !strings.HasSuffix(st, "alias/gone was removed") || m.aliases.busy {
+		t.Errorf("after the re-read: phase = %d, status = %q, busy = %v", m.aliases.phase, st, m.aliases.busy)
 	}
 	if m.registryChanged || tm.text(t) != before {
 		t.Error("a resolve refusal must write nothing")
@@ -1217,10 +1223,10 @@ func TestAliasTabWriteResolvesAnEditBeforeReadingIt(t *testing.T) {
 // TestAliasesTabPlaceholderPhasesFallBackToTheList pins what the phases the
 // later screens use do before those screens exist: no key opens them, but a
 // tab left in one must draw and take keys without panicking, back on the
-// list.
+// list. (The targets screen has its own: aliases_targets_test.go.)
 func TestAliasesTabPlaceholderPhasesFallBackToTheList(t *testing.T) {
 	tm := newTabMachine(t, aliasTabRegistry)
-	for _, p := range []aliasesPhase{aliasesTargets, aliasesPrompt, aliasesSyncPick, aliasesSyncDiff} {
+	for _, p := range []aliasesPhase{aliasesPrompt, aliasesSyncPick, aliasesSyncDiff} {
 		for _, sz := range [][2]int{{40, 12}, {80, 24}, {120, 50}} {
 			m := aliasEditor(t, tm, defaultAliasMachine(), sz[0], sz[1])
 			m.aliases.phase, m.aliases.targetsID = p, "alias/main"

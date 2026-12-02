@@ -83,6 +83,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if nm, ok := next.(*model); ok && nm.ready {
 		nm.fitModels()
 		nm.fitAliases()
+		nm.fitTargets()
 		return nm, cmd
 	}
 	return next, cmd
