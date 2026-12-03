@@ -1,8 +1,9 @@
 # local-ai-setup
 
 Entry point for running local and routed LLMs on macOS. One monorepo, four
-components — fresh install starts at
-[docs/guides/01-initial-setup.md](docs/guides/01-initial-setup.md); a session machine without this repo installs just the `wt` client with `install.sh` ([guide 13](docs/guides/13-deployment-use-cases.md#install-the-wt-client-without-the-repo)).
+components — install steps for the client and the server are in [Install](#install);
+a fresh full-stack install starts at
+[docs/guides/01-initial-setup.md](docs/guides/01-initial-setup.md).
 
 | Component | Role |
 |---|---|
@@ -11,6 +12,56 @@ components — fresh install starts at
 | `agent-utilities/` | read-only stdlib-Python helpers for specific coding agents (`claude-utilities/`: transcript and OTel speed estimates); run manually |
 | `modeltiers/` | advisory capability tiers for the models wt lists, from public benchmark sources (`modeltiers` CLI) |
 | `wt/` | worktree agent launcher with a model picker (`wt` binary + `*-wt` shims); `wt worktrees`, `wt remove` and `wt rescue` retire worktrees and branches, and `wt restore-root` moves the root's branch into a worktree ([reference](wt/docs/wt-cleanup.md), [guide 08 §9](docs/guides/08-maintenance-and-troubleshooting.md)) |
+
+## Install
+
+Two roles: a **session machine** runs `wt` and the coding agents, and the **model host** runs
+`wt-model serve` and the LiteLLM proxy. One machine can be both ([guide 13](docs/guides/13-deployment-use-cases.md)
+covers one machine, a VM sandbox and two machines).
+
+### Client (session machine, no checkout needed)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/install.sh | bash
+```
+
+Installs `wt`, `wt-session`, the `*-wt` shims and the `wt-repo-cleanup` skill for each agent found
+on `PATH`; never `wt-model`, LiteLLM or any backend. It needs no `sudo` and never prompts, and
+running it again upgrades in place. Then point the session at the model host: run `wt config`, open
+the Mode tab and choose `remote`, and import the host's token (on the host,
+`wt-model token copy-to --url http://<host>:8787 <this machine>`, or copy its token file, mode 0600,
+to `~/.config/agent-wt/remote-model-server.token`). Flags, pinning a commit and the Go toolchain:
+[guide 13](docs/guides/13-deployment-use-cases.md#install-the-wt-client-without-the-repo).
+
+### Server (model host, from a checkout)
+
+```bash
+make install                                   # wt, wt-session, wt-model (+ llmbench, modeltiers venvs); needs Go
+# install LiteLLM and PostgreSQL 16 (and Redis): guides 14 and 01 §6
+wt-model model init                            # create registry.toml (never changes a row that exists)
+wt-model litellm set --url URL --api-key KEY   # point wt-model at the proxy (`wt-model setup` can also take the plist's key)
+wt-model setup                                 # token file and LaunchAgent for `wt-model serve`
+```
+
+`make install-all` also installs the `wt-repo-cleanup` skill for each of claude, pi and codex on
+`PATH`. A fresh macOS box starts at [guide 01](docs/guides/01-initial-setup.md).
+
+| Component | Status | Guide |
+|---|---|---|
+| `wt`, `wt-model` (`make install`) | required | [01 prerequisites](docs/guides/01-initial-setup.md), [13](docs/guides/13-deployment-use-cases.md) |
+| LiteLLM proxy | required | [14](docs/guides/14-litellm-install-and-configuration.md) |
+| PostgreSQL 16 | required | [14 §2](docs/guides/14-litellm-install-and-configuration.md), [01 §6](docs/guides/01-initial-setup.md) |
+| `wt-model setup` (token, LaunchAgent) | required | [13](docs/guides/13-deployment-use-cases.md), [wt-model-server](wt/docs/wt-model-server.md) |
+| Redis | recommended (LiteLLM warns at startup without it) | [01 §6](docs/guides/01-initial-setup.md), [litellm-admin-ui-setup](docs/reference/litellm-admin-ui-setup.md) |
+| Local backends: Ollama, oMLX, mtplx, rec, sushi, mlx_lm_server | optional | [01 §2, §4](docs/guides/01-initial-setup.md), [02](docs/guides/02-providers-and-models.md), [10](docs/guides/10-mlx-lm-quantization.md) |
+| `llmbench` (benchmarks) | optional | [05](docs/guides/05-benchmarks.md), [09](docs/guides/09-agent-benchmarks.md), [11](docs/guides/11-capability-eval-benchmark.md) |
+| `modeltiers` (advisory tiers) | optional | [12](docs/guides/12-model-tiers.md) |
+| `litellm-session-logs`, `agent-utilities` | optional | [litellm-session-logs](litellm-session-logs/CLAUDE.md), [agent-utilities](agent-utilities/CLAUDE.md) |
+| `bin/update-tools` | optional | [08 §4](docs/guides/08-maintenance-and-troubleshooting.md) |
+
+`make install` installs the `llmbench` and `modeltiers` environments too; they are optional to use,
+not optional to install. With no local backend, the model host still serves the cloud models you add
+(`wt-model model add`, `wt-model cloud-sync`) through LiteLLM.
 
 ## User guides (docs/guides/)
 
