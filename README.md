@@ -27,8 +27,10 @@ curl -fsSL https://raw.githubusercontent.com/ohanaverse/local-ai-setup/HEAD/inst
 
 Installs `wt`, `wt-session`, the `*-wt` shims and the `wt-repo-cleanup` skill for each agent found
 on `PATH`; never `wt-model`, LiteLLM or any backend. It needs no `sudo` and never prompts, and
-running it again upgrades in place. Then run `wt config`, open the Mode tab and choose `remote` to
-point the session at the model host. Flags, pinning a commit and the Go toolchain:
+running it again upgrades in place. Then point the session at the model host: run `wt config`, open
+the Mode tab and choose `remote`, and import the host's token (on the host,
+`wt-model token copy-to --url http://<host>:8787 <this machine>`, or copy its token file, mode 0600,
+to `~/.config/agent-wt/remote-model-server.token`). Flags, pinning a commit and the Go toolchain:
 [guide 13](docs/guides/13-deployment-use-cases.md#install-the-wt-client-without-the-repo).
 
 ### Server (model host, from a checkout)
@@ -36,7 +38,8 @@ point the session at the model host. Flags, pinning a commit and the Go toolchai
 ```bash
 make install                                   # wt, wt-session, wt-model (+ llmbench, modeltiers venvs); needs Go
 # install LiteLLM and PostgreSQL 16 (and Redis): guides 14 and 01 §6
-wt-model litellm set --url URL --api-key KEY   # point wt-model at the proxy
+wt-model model init                            # create registry.toml (never changes a row that exists)
+wt-model litellm set --url URL --api-key KEY   # point wt-model at the proxy (`wt-model setup` can also take the plist's key)
 wt-model setup                                 # token file and LaunchAgent for `wt-model serve`
 ```
 
@@ -57,8 +60,8 @@ wt-model setup                                 # token file and LaunchAgent for 
 | `bin/update-tools` | optional | [08 §4](docs/guides/08-maintenance-and-troubleshooting.md) |
 
 `make install` installs the `llmbench` and `modeltiers` environments too; they are optional to use,
-not optional to install. With no local backend, the model host still serves cloud models
-(OpenRouter and the like) through LiteLLM.
+not optional to install. With no local backend, the model host still serves the cloud models you add
+(`wt-model model add`, `wt-model cloud-sync`) through LiteLLM.
 
 ## User guides (docs/guides/)
 
