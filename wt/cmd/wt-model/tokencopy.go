@@ -3,8 +3,10 @@
 // the remote command's stdin after that command has announced itself with
 // modelmode.ImportHandshakeLine, never into argv, the environment or the
 // terminal. The destination is an allowlist, the host must be known, the ssh
-// options are fixed, and remote output is relayed cleaned with any token
-// redacted; only the fingerprint is ever printed for the token.
+// options are fixed (an opt-in --ssh-config adds only `-F FILE` in front, and
+// its UserKnownHostsFile is then where "known" is looked up), and remote
+// output is relayed cleaned with any token redacted; only the fingerprint is
+// ever printed for the token.
 package main
 
 import (
@@ -12,12 +14,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
@@ -42,17 +47,22 @@ var (
 	urlRE      = regexp.MustCompile(`^[A-Za-z0-9:/._\[\]-]+$`)
 )
 
-// copyOpts is `wt-model token copy-to`'s flags.
+// copyOpts is `wt-model token copy-to`'s flags. SSHConfig is --ssh-config's
+// file ("" when the flag is absent); SSHConfigSet tells an explicit empty
+// value, which is refused, from no flag.
 type copyOpts struct {
-	URL      string
-	RemoteWt string
-	DryRun   bool
-	Yes      bool
+	URL          string
+	RemoteWt     string
+	SSHConfig    string
+	SSHConfigSet bool
+	DryRun       bool
+	Yes          bool
 }
 
-// tokenCopyToCmd is `wt-model token copy-to HOST [--url URL] [--remote-wt PATH]
-// [--dry-run] [--yes]`. rec is the record store tokenCmd was registered with,
-// so the real serverToken seam reads the command's own record, not the default.
+// tokenCopyToCmd is `wt-model token copy-to HOST [--ssh-config FILE] [--url URL]
+// [--remote-wt PATH] [--dry-run] [--yes]`. rec is the record store tokenCmd was
+// registered with, so the real serverToken seam reads the command's own
+// record, not the default.
 func tokenCopyToCmd(h *host, rec servestate.Store) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "copy-to HOST",
@@ -68,23 +78,33 @@ func tokenCopyToCmd(h *host, rec servestate.Store) *cobra.Command {
 			"names the wt program on HOST's non-login PATH when plain `wt` is not\n" +
 			"there. --url is stored on HOST when the client has none; a server that\n" +
 			"listens on loopback only draws a warning before anything is sent.\n\n" +
+			"--ssh-config FILE runs ssh as `ssh -F FILE` (in place of ~/.ssh/config),\n" +
+			"for the plan's `ssh -G` too, and HOST must then be known in that config's\n" +
+			"UserKnownHostsFile. FILE must be a regular file you own that group and\n" +
+			"others cannot write (not a symlink); anything else is refused before ssh\n" +
+			"starts. The token still goes to ssh's stdin only.\n\n" +
 			"Exit codes:\n" +
 			"  0  sent and imported (or --dry-run)\n" +
-			"  1  could not start (a bad host, url or --remote-wt; an unknown host\n" +
-			"     with no terminal; no ssh; no usable token file); nothing was sent\n" +
+			"  1  could not start (a bad host, url, --remote-wt or --ssh-config; an\n" +
+			"     unknown host with no terminal; no ssh; no usable token file);\n" +
+			"     nothing was sent\n" +
 			"  2  the handshake never came, or the remote import failed; the remote's\n" +
 			"     cleaned output is relayed\n" +
 			"  3  approval missing or declined",
-		Example: "  wt-model token copy-to --dry-run client.example\n  wt-model token copy-to --yes --url http://this-host:8787 client.example",
-		Args:    cobra.ExactArgs(1),
+		Example: "  wt-model token copy-to --dry-run client.example\n" +
+			"  wt-model token copy-to --yes --url http://this-host:8787 client.example\n" +
+			"  wt-model token copy-to --ssh-config ./vm.ssh_config --url http://host.vm:8787 vm",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			url, _ := cmd.Flags().GetString("url")
 			remoteWt, _ := cmd.Flags().GetString("remote-wt")
+			sshConfig, _ := cmd.Flags().GetString("ssh-config")
 			dry, _ := cmd.Flags().GetBool("dry-run")
 			yes, _ := cmd.Flags().GetBool("yes")
-			return runCopyTo(cmd, h, rec, args[0], copyOpts{URL: url, RemoteWt: remoteWt, DryRun: dry, Yes: yes})
+			return runCopyTo(cmd, h, rec, args[0], copyOpts{URL: url, RemoteWt: remoteWt, SSHConfig: sshConfig, SSHConfigSet: cmd.Flags().Changed("ssh-config"), DryRun: dry, Yes: yes})
 		},
 	}
+	cmd.Flags().String("ssh-config", "", "An ssh config file to run ssh with (ssh -F FILE) in place of ~/.ssh/config")
 	cmd.Flags().String("url", "", "The model server URL to store on HOST (default: the client's stored one)")
 	cmd.Flags().String("remote-wt", "", "The wt program on HOST's non-login PATH (default: wt)")
 	cmd.Flags().Bool("dry-run", false, "Print the plan and change nothing")
@@ -109,6 +129,22 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 	if o.URL != "" && !urlRE.MatchString(o.URL) {
 		return exitcode.New(1, errors.New("refusing --url: only letters, digits and ':', '/', '.', '_', '[', ']', '-' are allowed"), false)
 	}
+	if o.SSHConfigSet {
+		// Checked before anything runs: the file decides where ssh connects
+		// and which host keys it trusts. Made absolute so it can never read as
+		// an option, and the plan and the rerun name it unambiguously.
+		if o.SSHConfig == "" {
+			return exitcode.New(1, errors.New("refusing --ssh-config: it names no file"), false)
+		}
+		abs, err := filepath.Abs(o.SSHConfig)
+		if err != nil {
+			return exitcode.New(1, fmt.Errorf("refusing --ssh-config: %w", err), false)
+		}
+		if err := checkSSHConfig(abs, os.Getuid()); err != nil {
+			return exitcode.New(1, err, false)
+		}
+		o.SSHConfig = abs
+	}
 
 	info, err := h.serverToken(ctx, rec)
 	if err != nil {
@@ -123,17 +159,30 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 	childEnv := withoutTokenEnv(os.Environ(), token)
 	fp := tokenfile.Fingerprint(token)
 
-	tgt, err := h.sshResolve(ctx, host)
+	tgt, err := h.sshResolve(ctx, sshResolveArgv(o.SSHConfig, host))
 	if err != nil {
 		return exitcode.New(1, err, false)
 	}
-	known, err := h.sshKnownHost(ctx, knownHostEntry(tgt))
+	// With no --ssh-config the lookup is the default known_hosts (files nil),
+	// as it always was; with one, it is the files that config's
+	// UserKnownHostsFile names, which ssh itself will check.
+	var khFiles []string
+	if o.SSHConfig != "" {
+		khFiles = strings.Fields(tgt.KnownHosts)
+		if len(khFiles) == 0 {
+			return exitcode.New(1, errors.New("refusing --ssh-config: ssh -G names no UserKnownHostsFile for HOST, so it cannot be checked as known"), false)
+		}
+	}
+	known, err := h.sshKnownHost(ctx, knownHostEntry(tgt), khFiles)
 	if err != nil {
 		return exitcode.New(1, err, false)
 	}
 	if !known {
 		tty, terr := h.openTTY()
 		if terr != nil {
+			if o.SSHConfig != "" {
+				return exitcode.New(1, errors.New("the host is not in the --ssh-config's UserKnownHostsFile and there is no terminal to answer ssh's host-key prompt; connect to it once by hand (ssh -F FILE HOST), then run this again"), false)
+			}
 			return exitcode.New(1, errors.New("the host is not in known_hosts and there is no terminal to answer ssh's host-key prompt; connect to it once by hand (ssh HOST), then run this again"), false)
 		}
 		_ = tty.Close()
@@ -150,6 +199,9 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 	command := remoteCommand(o.RemoteWt, o.URL)
 	fmt.Fprintf(out, "send the token to %s over ssh:\n", dest)
 	fmt.Fprintf(out, "  destination  %s\n", dest)
+	if o.SSHConfig != "" {
+		fmt.Fprintf(out, "  ssh config   %s\n", modelping.Clean(o.SSHConfig))
+	}
 	fmt.Fprintf(out, "  remote       %s\n", command)
 	fmt.Fprintf(out, "  fingerprint  %s\n", fp)
 	fmt.Fprintf(out, "  token file   %s\n", info.Path)
@@ -172,7 +224,7 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 		}
 	}
 
-	sess, err := h.sshStart(ctx, sshArgv(host, command), childEnv)
+	sess, err := h.sshStart(ctx, sshArgv(o.SSHConfig, host, command), childEnv)
 	if err != nil {
 		return exitcode.New(1, err, false)
 	}
@@ -240,7 +292,7 @@ reading:
 		}
 		msg := "the remote import failed"
 		if o.URL == "" {
-			msg += "; if the client has no stored url, rerun: " + remoteURLRerun(info, host)
+			msg += "; if the client has no stored url, rerun: " + remoteURLRerun(info, o.SSHConfig, host)
 		}
 		return exitcode.New(2, errors.New(msg), false)
 	}
@@ -310,9 +362,54 @@ func remoteCommand(remoteWt, url string) string {
 }
 
 // sshArgv is the fixed option list that removes the ways the token could be
-// echoed, forwarded or intercepted, then "--", HOST and the one command.
-func sshArgv(host, command string) []string {
-	return []string{"ssh", "-T", "-o", "RequestTTY=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "--", host, command}
+// echoed, forwarded or intercepted, then "--", HOST and the one command; with
+// an ssh config (--ssh-config) `-F FILE` comes first. Command-line -o options
+// win over the file's settings, so the fixed ones hold whatever it says.
+func sshArgv(sshConfig, host, command string) []string {
+	return append(sshConfigArgs(sshConfig), "-T", "-o", "RequestTTY=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "--", host, command)
+}
+
+// sshResolveArgv is the `ssh -G` the plan resolves HOST with: the same
+// -F FILE as the real run, so both name one destination.
+func sshResolveArgv(sshConfig, host string) []string {
+	return append(sshConfigArgs(sshConfig), "-G", "--", host)
+}
+
+// sshConfigArgs is "ssh", then "-F FILE" when an ssh config is given.
+func sshConfigArgs(sshConfig string) []string {
+	if sshConfig == "" {
+		return []string{"ssh"}
+	}
+	return []string{"ssh", "-F", sshConfig}
+}
+
+// checkSSHConfig is --ssh-config's rule, checked before any ssh runs: path
+// must exist and be a regular file (not a symlink, not a directory) owned by
+// uid that group and others cannot write. Its errors name the path, cleaned.
+func checkSSHConfig(path string, uid int) error {
+	name := modelping.Clean(path)
+	fi, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("refusing --ssh-config: %s does not exist", name)
+	case err != nil:
+		return fmt.Errorf("refusing --ssh-config: could not read %s", name)
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("refusing --ssh-config: %s is a symbolic link; name the file itself", name)
+	case !fi.Mode().IsRegular():
+		return fmt.Errorf("refusing --ssh-config: %s is not a regular file", name)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("refusing --ssh-config: could not read the owner of %s", name)
+	}
+	if int64(st.Uid) != int64(uid) {
+		return fmt.Errorf("refusing --ssh-config: %s is not owned by you", name)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("refusing --ssh-config: %s is writable by group or others (chmod go-w on it is the fix)", name)
+	}
+	return nil
 }
 
 // sshDestination is the resolved destination the plan shows: user@host.
@@ -381,8 +478,10 @@ func loopbackOnly(listen string) bool {
 
 // remoteURLRerun is the exact command to rerun with a URL the client can
 // reach, for a remote that has none stored. Its scheme follows the server:
-// http:// against a TLS listener would send the bearer token unencrypted.
-func remoteURLRerun(info serverTokenInfo, host string) string {
+// http:// against a TLS listener would send the bearer token unencrypted. A
+// run with --ssh-config keeps it (sshConfig, "" for none), or the rerun would
+// resolve HOST through the default config instead.
+func remoteURLRerun(info serverTokenInfo, sshConfig, host string) string {
 	port := "8787"
 	if _, p, err := net.SplitHostPort(info.Listen); err == nil && p != "" {
 		port = p
@@ -391,7 +490,11 @@ func remoteURLRerun(info serverTokenInfo, host string) string {
 	if info.TLS {
 		scheme = "https"
 	}
-	rerun := "wt-model token copy-to --url " + scheme + "://THIS-HOST:" + port + " " + host
+	rerun := "wt-model token copy-to "
+	if sshConfig != "" {
+		rerun += "--ssh-config " + modelping.Clean(sshConfig) + " "
+	}
+	rerun += "--url " + scheme + "://THIS-HOST:" + port + " " + host
 	if info.TLS {
 		rerun += "; on the client, first set ca_file under [model-server] to the server's certificate (or WT_MODEL_CA_FILE), unless the system already trusts its CA"
 	}
