@@ -18,9 +18,10 @@ func localWant(listen string, allow bool) Desired {
 // TestBuildPlanRefusesANonLoopbackListenByDefault pins the default the
 // opt-in must not move: without AllowNonLoopback every listen address that is
 // not 127.0.0.1, localhost or ::1 is refused with the same one reason as
-// before the opt-in existed, word for word, and no step. It also holds for a
-// wt agent already listening on 0.0.0.0 (the field left empty takes the
-// agent's listen): re-running setup without the acknowledgement refuses.
+// before the opt-in existed, word for word, and no step, also beside a wt
+// agent on 0.0.0.0 when another address is asked for, and beside a plist wt
+// did not write (the agent's own address gets one hint more:
+// TestBuildPlanRefusalOnAWildcardAgentNamesTheFlag).
 func TestBuildPlanRefusesANonLoopbackListenByDefault(t *testing.T) {
 	for _, listen := range []string{"0.0.0.0:8787", "192.168.64.1:8787", "[::]:8787"} {
 		p, err := BuildPlan(freshState(), localWant(listen, false))
@@ -30,10 +31,56 @@ func TestBuildPlanRefusesANonLoopbackListenByDefault(t *testing.T) {
 			t.Errorf("%s: refusal = %q, want exactly %q", listen, err, want)
 		}
 	}
+	// Another address than the agent's, or an agent wt did not write,
+	// keeps the exact old text.
 	st := baseState()
 	st.Agent.Listen = "0.0.0.0:8787"
-	p, err := BuildPlan(st, localWant("", false))
-	mustRefuse(t, p, err, "listen address 0.0.0.0:8787 is not loopback; use 127.0.0.1:<port>")
+	p, err := BuildPlan(st, localWant("0.0.0.0:9000", false))
+	mustRefuse(t, p, err)
+	if want := "listen address 0.0.0.0:9000 is not loopback; use 127.0.0.1:<port>; nothing was changed"; err == nil || err.Error() != want {
+		t.Errorf("typed address: refusal = %q, want exactly %q", err, want)
+	}
+	// A wt agent on an address the flag would not accept either gets no
+	// hint to pass it.
+	other := baseState()
+	other.Agent.Listen = "192.168.64.1:8787"
+	p, err = BuildPlan(other, localWant("", false))
+	if want := "listen address 192.168.64.1:8787 is not loopback; use 127.0.0.1:<port>; nothing was changed"; err == nil || err.Error() != want {
+		t.Errorf("agent on one interface: refusal = %q, want exactly %q", err, want)
+	}
+	st.Agent.Managed = false
+	p, err = BuildPlan(st, localWant("0.0.0.0:8787", false))
+	mustRefuse(t, p, err, "listen address 0.0.0.0:8787 is not loopback; use 127.0.0.1:<port>; nothing was changed")
+}
+
+// TestBuildPlanRefusalOnAWildcardAgentNamesTheFlag pins the hint for a
+// machine set up with the opt-in: re-planning without the acknowledgement
+// while wt's agent listens on 0.0.0.0 (the field left on the agent's
+// address) still refuses, but the way out also names --allow-non-loopback,
+// since 127.0.0.1 alone would cut the VMs off. The LiteLLM key actions
+// (k's menu) plan through the same local plan, so they get it too.
+func TestBuildPlanRefusalOnAWildcardAgentNamesTheFlag(t *testing.T) {
+	want := "listen address 0.0.0.0:8787 is not loopback; use 127.0.0.1:<port>, or rerun wt-model setup with --allow-non-loopback to keep it; nothing was changed"
+	for _, c := range []struct {
+		name   string
+		listen string
+		action LiteLLMAction
+	}{
+		{"empty field", "", LiteLLMNone},
+		{"the agent's address typed", "0.0.0.0:8787", LiteLLMNone},
+		{"use the plist's key", "", LiteLLMUseExistingKey},
+		{"rotate the key", "", LiteLLMRotateKey},
+	} {
+		st := baseState()
+		st.Agent.Listen = "0.0.0.0:8787"
+		d := localWant(c.listen, false)
+		d.LiteLLM = c.action
+		p, err := BuildPlan(st, d)
+		mustRefuse(t, p, err, want)
+		if c.action == LiteLLMNone && (err == nil || err.Error() != want) {
+			t.Errorf("%s: refusal = %q, want exactly %q", c.name, err, want)
+		}
+	}
 }
 
 // TestBuildPlanAcceptsTheWildcardWithTheOptIn pins the opt-in (local-tart-
@@ -134,15 +181,19 @@ func TestBuildPlanWarnsWhatANonLoopbackListenMeans(t *testing.T) {
 // bridge's address changes per VM and per start. Each refusal names the one
 // accepted form.
 func TestBuildPlanOptInTakesOnlyTheIPv4Wildcard(t *testing.T) {
-	for _, c := range []struct{ listen, why string }{
-		{"[::]:8787", "IPv6"},
-		{":8787", "IPv6"},
-		{"192.168.64.1:8787", "one interface"},
-		{"gpu.example:8787", "one interface"},
+	for _, c := range []struct{ listen, host, why string }{
+		{"[::]:8787", "::", "IPv6"},
+		{":8787", "", "IPv6"},
+		{"192.168.64.1:8787", "192.168.64.1", "one interface"},
+		{"gpu.example:8787", "gpu.example", "one interface"},
 	} {
 		st := freshState()
 		p, err := BuildPlan(st, localWant(c.listen, true))
 		mustRefuse(t, p, err, "listen address "+c.listen+" is not loopback", "--allow-non-loopback accepts 0.0.0.0:<port> only", c.why)
+		// The one text `wt-model setup` also refuses with before the tab opens.
+		if want := WildcardOnlyRefusal(c.listen, c.host); err == nil || err.Error() != want {
+			t.Errorf("%s: refusal = %q, want exactly WildcardOnlyRefusal's %q", c.listen, err, want)
+		}
 	}
 }
 

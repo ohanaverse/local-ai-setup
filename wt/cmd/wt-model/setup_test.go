@@ -4,12 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/localmodels"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modeleditor"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelsetup"
 )
 
 // TestWtModelSetupOpensTheSetupTab verifies `wt-model setup`, on a terminal,
@@ -120,6 +122,31 @@ func TestWtModelSetupRefusesANonLoopbackListenWithoutTheAcknowledgement(t *testi
 		}
 		if call.called {
 			t.Errorf("%s: the screen was opened without the acknowledgement", listen)
+		}
+	}
+}
+
+// TestWtModelSetupRefusesAnAddressTheOptInDoesNotAccept pins that the
+// acknowledgement is checked up front with the plan's own rule: an address
+// it does not accept (the IPv6 wildcard, an empty host, one interface's
+// address) exits 1 before the screen opens, with the very refusal the plan
+// gives at `a` (modelsetup.WildcardOnlyRefusal), while 0.0.0.0 opens it.
+func TestWtModelSetupRefusesAnAddressTheOptInDoesNotAccept(t *testing.T) {
+	for _, c := range []struct{ listen, host string }{
+		{"[::]:8787", "::"}, {":8787", ""}, {"192.168.64.1:8787", "192.168.64.1"},
+	} {
+		modelHome(t, writeRegistry)
+		h := testHost()
+		h.stdinTTY = func() bool { return true }
+		call := stubModelEditor(h, modeleditor.Result{}, nil)
+		_, _, err := execWTModel(t, h, "setup", "--allow-non-loopback", "--listen", c.listen)
+		want := modelsetup.WildcardOnlyRefusal(c.listen, c.host)
+		if err == nil || err.Error() != want || exitcode.Of(err) != 1 ||
+			!strings.Contains(want, "--allow-non-loopback accepts 0.0.0.0:<port> only") {
+			t.Errorf("%s: err = %v (exit %d), want %q (exit 1)", c.listen, err, exitcode.Of(err), want)
+		}
+		if call.called {
+			t.Errorf("%s: the screen was opened for an address the plan refuses", c.listen)
 		}
 	}
 }

@@ -169,7 +169,9 @@ type Plan struct {
 
 // Format is the text the user confirms: each warning first, then the
 // steps and notes (modelmode.Plan.Format). A plan with no warning formats
-// exactly as modelmode's.
+// exactly as modelmode's. It shadows the embedded modelmode.Plan.Format:
+// callers must format through modelsetup.Plan (never p.Plan.Format() or a
+// modelmode.Plan copy), or the warnings are silently dropped.
 func (p Plan) Format() string {
 	if len(p.Warnings) == 0 {
 		return p.Plan.Format()
@@ -196,13 +198,14 @@ func LoopbackListenHost(host string) bool {
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
-// nonLoopbackRefusal is why AllowNonLoopbackFlag still refuses a listen
+// WildcardOnlyRefusal is why AllowNonLoopbackFlag still refuses a listen
 // address that is neither loopback nor WildcardHost: the IPv6 wildcard (or
 // an empty host, bound the same way) would make serve listen dual-stack, on
 // IPv6 too, which the warning does not cover; one interface's address
 // (a LAN or VM-bridge IP, a host name) would make the warning wrong, and a
-// softnet bridge's address changes per VM and per start.
-func nonLoopbackRefusal(listen, host string) string {
+// softnet bridge's address changes per VM and per start. The plan refuses
+// with it, and `wt-model setup` with the same text before the tab opens.
+func WildcardOnlyRefusal(listen, host string) string {
 	fact := "listen address " + listen + " is not loopback, and " + AllowNonLoopbackFlag + " accepts " + WildcardHost + ":<port> only"
 	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
 		fact += ": the IPv6 wildcard would listen dual-stack, on every IPv6 address as well"
@@ -391,9 +394,15 @@ func planLocal(st State, want Desired) (Plan, error) {
 	case err != nil || perr != nil || port < 1 || port > 65535:
 		reasons = append(reasons, reason("listen address "+strconv.Quote(listen)+" is not host:port", "enter one like "+DefaultListen))
 	case !LoopbackListenHost(host) && !want.AllowNonLoopback:
-		reasons = append(reasons, reason("listen address "+listen+" is not loopback", "use 127.0.0.1:<port>"))
+		wayOut := "use 127.0.0.1:<port>"
+		if host == WildcardHost && st.Agent.Managed && listen == st.Agent.Listen {
+			// wt's agent already listens there (set up with the opt-in):
+			// 127.0.0.1 alone would cut off whatever reaches it from outside.
+			wayOut += ", or rerun wt-model setup with " + AllowNonLoopbackFlag + " to keep it"
+		}
+		reasons = append(reasons, reason("listen address "+listen+" is not loopback", wayOut))
 	case !LoopbackListenHost(host) && host != WildcardHost:
-		reasons = append(reasons, nonLoopbackRefusal(listen, host))
+		reasons = append(reasons, WildcardOnlyRefusal(listen, host))
 	case st.Listener.Port != port:
 		reasons = append(reasons, reason("port "+portText+" was not checked for a listener", "check again before applying"))
 	case st.Listener.PID != 0 && !st.Listener.Ours:

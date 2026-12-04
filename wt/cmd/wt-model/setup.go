@@ -60,20 +60,27 @@ type setupPreset struct {
 	allowNonLoopback bool
 }
 
-// check refuses a --listen that is not loopback without
-// --allow-non-loopback, before the screen opens. An address it cannot split
-// is left to the plan's own refusal; one holding an '@' is refused here
-// without being echoed (modelmode.CredentialsReason).
+// check refuses, before the screen opens, a --listen that is not loopback
+// without --allow-non-loopback, and with it any address the plan would
+// refuse at `a` (all but 0.0.0.0), in the plan's own words
+// (modelsetup.WildcardOnlyRefusal). An address it cannot split is left to
+// the plan's own refusal; one holding an '@' is refused here without being
+// echoed (modelmode.CredentialsReason).
 func (p setupPreset) check() error {
 	if strings.Contains(p.listen, "@") {
 		return errors.New(modelmode.CredentialsReason("--listen"))
 	}
 	host, _, err := net.SplitHostPort(p.listen)
-	if p.listen == "" || err != nil || modelsetup.LoopbackListenHost(host) || p.allowNonLoopback {
+	switch {
+	case p.listen == "" || err != nil || modelsetup.LoopbackListenHost(host):
 		return nil
+	case !p.allowNonLoopback:
+		return errors.New("--listen " + p.listen + " is not loopback: add " + modelsetup.AllowNonLoopbackFlag +
+			" to listen there (the plan then says who can reach it); nothing was changed")
+	case host != modelsetup.WildcardHost:
+		return errors.New(modelsetup.WildcardOnlyRefusal(p.listen, host))
 	}
-	return errors.New("--listen " + p.listen + " is not loopback: add " + modelsetup.AllowNonLoopbackFlag +
-		" to listen there (the plan then says who can reach it); nothing was changed")
+	return nil
 }
 
 // setupEnv is the Setup tab's machine: modelsetup's real one, with the

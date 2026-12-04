@@ -80,3 +80,50 @@ func TestSetupTabShowsTheNonLoopbackWarningBeforeApply(t *testing.T) {
 		t.Errorf("applied %d times before the confirm", sm.applies)
 	}
 }
+
+// TestSetupTabKeepsTheWholeNonLoopbackWarningOnAShortTerminal pins that the
+// warning is never what a short terminal cuts: a plan too tall for the
+// screen loses lines from its middle (L4), and the warning at its head is
+// pinned under the tab bar instead, so on an 80x24 terminal and down to
+// 80x16 all four clauses and the question are on screen together.
+func TestSetupTabKeepsTheWholeNonLoopbackWarningOnAShortTerminal(t *testing.T) {
+	for _, h := range []int{24, 20, 16} {
+		local := buildableLocal()
+		local.LiteLLMPlist.HasMasterKey = true
+		sm := &setupMachine{states: []modelsetup.State{local}, build: true}
+		m := keys(t, nonLoopbackEditor(t, sm), "a")
+		m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: h})
+		if m.setup.phase != setupConfirm {
+			t.Fatalf("%d rows: phase %d status %q", h, m.setup.phase, m.setup.status)
+		}
+		out := plain(m)
+		if n := strings.Count(out, "\n") + 1; n > h {
+			t.Errorf("%d rows: the view has %d lines", h, n)
+		}
+		view := flat(out)
+		for _, w := range []string{
+			"warning:wt-modelwilllistenon0.0.0.0:8787",
+			"reachablefromothermachinesoneveryinterfacethisMachas",
+			"thetokenistheonlythingthatauthenticatesaclient",
+			"theconnectionisplainHTTP",
+			"afirewallmustrestrictwhocanreachport8787",
+			"Applythisplan?[y/N]",
+		} {
+			if !strings.Contains(view, w) {
+				t.Errorf("%d rows: the screen lacks %q:\n%s", h, w, out)
+			}
+		}
+	}
+	// Shorter still, the pinned block gives way as the tab bar does (L4):
+	// the view keeps to the terminal and the question stays.
+	for _, h := range []int{12, 8, 4} {
+		local := buildableLocal()
+		local.LiteLLMPlist.HasMasterKey = true
+		sm := &setupMachine{states: []modelsetup.State{local}, build: true}
+		m := send(t, keys(t, nonLoopbackEditor(t, sm), "a"), tea.WindowSizeMsg{Width: 80, Height: h})
+		out := plain(m)
+		if n := strings.Count(out, "\n") + 1; n > h || !strings.Contains(flat(out), "Applythisplan?[y/N]") {
+			t.Errorf("%d rows: %d lines, or the question is gone:\n%s", h, n, out)
+		}
+	}
+}

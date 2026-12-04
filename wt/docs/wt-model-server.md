@@ -913,9 +913,13 @@ server elsewhere (remote)", the mirror of the Mode tab's local pointer note.
     loopback. `[::]:<port>` and `:<port>` are refused (serve would listen
     dual-stack, on every IPv6 address as well), and so is one interface's
     address or a host name (it can change, and the warning below is about
-    every interface); each refusal names `0.0.0.0:<port>`.
+    every interface); each refusal names `0.0.0.0:<port>`. Given as
+    `--listen`, such an address exits 1 before the tab opens, with the same
+    refusal the plan would give.
   - The plan text then starts with one warning, before the steps and the
-    `Apply this plan? [y/N]` question (default no). With plain HTTP it reads
+    `Apply this plan? [y/N]` question (default no). The tab shows it under
+    the tab bar, kept whole when a short terminal cuts the plan's middle
+    (down to about 16 rows at 80 columns). With plain HTTP it reads
     (an illustrative example, port 8787):
     ``warning: wt-model will listen on 0.0.0.0:8787, so port 8787 will be
     reachable from other machines on every interface this Mac has (Wi-Fi,
@@ -935,9 +939,14 @@ server elsewhere (remote)", the mirror of the Mode tab's local pointer note.
     TLS), never `http://0.0.0.0:<port>`.
   - The acknowledgement lasts one run. A later `wt-model setup` without it,
     while the LaunchAgent listens on `0.0.0.0` (the field shows that
-    address), gets the loopback refusal: pass the flag again, or enter
-    `127.0.0.1:<port>` to go back to loopback. The Setup tab reached from
-    `wt-model model` never carries it.
+    address), gets the loopback refusal with one hint more: `listen address
+    0.0.0.0:8787 is not loopback; use 127.0.0.1:<port>, or rerun wt-model
+    setup with --allow-non-loopback to keep it; nothing was changed`. Pass
+    the flag again, or enter `127.0.0.1:<port>` to go back to loopback (which
+    cuts off the VMs). The LiteLLM key actions (`k`: use the plist's key,
+    a new key, create) plan through the same local plan, so on such a host
+    they need the flag too. The Setup tab reached from `wt-model model`
+    never carries it.
 
 ### A scratch LaunchAgent label (`WT_MODEL_LABEL`)
 
