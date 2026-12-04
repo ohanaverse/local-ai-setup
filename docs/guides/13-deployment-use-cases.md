@@ -119,6 +119,8 @@ token_file = "~/.config/agent-wt/remote-model-server.token"
 
 The host keeps its own `[model-server]` (use case 1) or none: a host command (`wt-model model add`, `wt-model cloud-sync`, `wt-model litellm …`) needs no server.
 
+To run that server as the LaunchAgent instead of by hand, `wt-model setup --listen 0.0.0.0:8787 --allow-non-loopback` writes it with `0.0.0.0` (the plan warns first that the port is then reachable on every interface, the token the only authenticator, and that a firewall must restrict it), while the host's own `[model-server]` url stays `http://127.0.0.1:8787` ([`wt-model setup`](../../wt/docs/wt-model-server.md#wt-model-setup)).
+
 The same one connection serves other gateway clients too — `ocr` (Open Code Review) run inside the VM reviews through this server with its own config, no `[model-server]` table: [docs/tools/ocr.md](../tools/ocr.md).
 
 ### 4. Use case 3 — two machines
