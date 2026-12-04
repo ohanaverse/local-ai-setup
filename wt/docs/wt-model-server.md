@@ -44,7 +44,7 @@ Bare `wt-model` prints its help and exits 0.
 | `wt-model stop <provider>\|--all` | Stop every running model of a provider, or every local model, asking first about a model client sessions use | [wt-start-stop.md](wt-start-stop.md) |
 | `wt-model restart [--dry-run] [--yes] [--reload]` | Restart the serve LaunchAgent: one atomic kickstart, or a reload when the plist changed; asks first when client sessions are live | [wt-restart.md](wt-restart.md) |
 | `wt-model token status [--scan-transcripts]` / `wt-model token rotate [--dry-run] [--yes] [--no-restart] [--scan-transcripts]` | Show the token file, whether the running server holds its token, and where copies are; replace the token with a generated one, restart onto it and name the stale copies. Neither prints a token: a fingerprint stands for it | [wt-model.md](wt-model.md#wt-model-token) |
-| `wt-model token copy-to [--ssh-config FILE] [--url URL] [--remote-wt PATH] [--dry-run] [--yes] HOST` | Send the token to `wt token import` on HOST over ssh, for a remote client; the token goes on stdin only after HOST's ready line, and only its fingerprint is printed. `--ssh-config FILE` runs `ssh -F FILE` (a VM's own key and known-hosts file) and changes nothing else | [wt-model.md](wt-model.md#copy-to) |
+| `wt-model token copy-to [--ssh-config FILE] [--url URL] [--remote-wt PATH] [--dry-run] [--yes] HOST` | Send the token to `wt token import` on HOST over ssh, for a remote client; the token goes on stdin only after HOST's ready line, and only its fingerprint is printed. `--ssh-config FILE` runs `ssh -F FILE` in place of `~/.ssh/config` (a VM's own key and known-hosts file); FILE is trusted like that file, so only one you own and others cannot write is accepted | [wt-model.md](wt-model.md#copy-to) |
 
 `wt-model stop` takes a provider or `--all`, never a model id: given one it
 is a usage error (exit 1) naming `wt stop <model>`, the session command that
@@ -209,16 +209,26 @@ moves a token to another machine without anyone handling its value.
   unknown host is accepted only when a terminal answers ssh's own host-key
   prompt; `--yes` never overrides that, so an agent with `--yes` cannot send
   the token to a machine the user has never connected to. wt adds no
-  host-key option of its own and honours the user's ssh config.
-- **`--ssh-config FILE` swaps the config, nothing else**: for a host the
-  default config does not describe (a VM with its own key, known-hosts file
-  and per-start address), copy-to runs `ssh -F FILE` for the real run and for
+  host-key option of its own and honours the user's ssh config. The name
+  looked up is the one ssh verifies the key under: the config's
+  `HostKeyAlias`, verbatim, when set, else the resolved host (`[host]:port`
+  off port 22). The check means something only while ssh itself verifies
+  keys: with `StrictHostKeyChecking no` (or `accept-new` for a new key) in
+  the config it proves nothing.
+- **`--ssh-config FILE` swaps the config file**: for a host the default
+  config does not describe (a VM with its own key, known-hosts file and
+  per-start address), copy-to runs `ssh -F FILE` for the real run and for
   the plan's `ssh -G`, and "known" then means found in the files FILE's
-  `UserKnownHostsFile` names; the terminal rule above still holds. FILE must
-  be a regular file (not a symlink or a directory) owned by the user that
-  group and others cannot write, or copy-to refuses (exit 1) before ssh
-  starts. The fixed options below still follow `-F FILE` and win over it, and
-  the token still travels on ssh's stdin only. Example:
+  `UserKnownHostsFile` names (a path that is not absolute, or has a space,
+  is refused); the terminal rule above still holds. FILE is trusted like
+  `~/.ssh/config`, so it must be a regular file (not a symlink or a
+  directory) owned by the user that group and others cannot write, or
+  copy-to refuses (exit 1) before ssh starts; only FILE itself is checked,
+  not its parent directories or `Include`d files. The fixed options below
+  follow `-F FILE` and win only for their own keywords: FILE still controls
+  the destination, `ProxyCommand`/`ProxyJump`, `Match exec`,
+  `KnownHostsCommand`, `StrictHostKeyChecking` and `HostKeyAlias`. The
+  token still travels on ssh's stdin only. Example:
   `wt-model token copy-to --ssh-config ./vm.ssh_config --url http://host.vm:8787 vm`.
 - **The ssh options and child environment are fixed**: `-T -o RequestTTY=no
   -o RemoteCommand=none -o ClearAllForwardings=yes -o PermitLocalCommand=no`,

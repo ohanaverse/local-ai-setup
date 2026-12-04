@@ -1272,6 +1272,9 @@ removes every inherited environment entry whose value contains the token, so
 `known_hosts`: an unknown host is accepted only when a terminal answers ssh's
 own host-key prompt, and `--yes` never overrides that. So an agent with
 `--yes` cannot send the token to a machine the user has never connected to.
+The name looked up is the one ssh verifies the key under: the config's
+`HostKeyAlias`, verbatim, when it sets one, else the host `ssh -G` resolves
+(`[host]:port` off port 22).
 
 The ssh options are fixed (`-T -o RequestTTY=no -o RemoteCommand=none -o
 ClearAllForwardings=yes -o PermitLocalCommand=no`), and the one remote command
@@ -1287,13 +1290,23 @@ such as a VM with its own key, its own known-hosts file and an address that
 changes: copy-to runs `ssh -F FILE` (so ssh reads FILE in place of
 `~/.ssh/config`), both for the real run and for the plan's `ssh -G`, and HOST
 must then be known in the files FILE's `UserKnownHostsFile` names (as `ssh -G`
-reports them; a missing one counts as not known) instead of `known_hosts`. The
-unknown-host rule is the same: only a terminal answering ssh's own prompt lets
-it through, never `--yes`. FILE must exist and be a regular file (not a
-symlink or a directory) owned by you that group and others cannot write;
-anything else is refused with exit 1 before ssh starts. `-F FILE` is the only
-addition: the fixed options above still come after it and win over anything
-FILE sets, the remote command is the same, and the token still travels on
+reports them; a missing one counts as not known; a path that is not absolute,
+or one with a space, which `ssh -G` cannot show whole, is refused) instead of
+`known_hosts`. The unknown-host rule is the same: only a terminal answering
+ssh's own prompt lets it through, never `--yes`.
+
+FILE is trusted the way `~/.ssh/config` is, which is why it is checked: it
+must exist and be a regular file (not a symlink or a directory) owned by you
+that group and others cannot write, or copy-to refuses with exit 1 before ssh
+starts. Only FILE itself is checked, not the directories above it or files it
+`Include`s. The fixed options above come after `-F FILE` and win only for
+their own keywords; FILE still decides everything else: the destination
+(`HostName`, `User`, `Port`), `ProxyCommand`/`ProxyJump`, `Match exec`,
+`KnownHostsCommand`, `StrictHostKeyChecking` and `HostKeyAlias`. With
+`StrictHostKeyChecking no` (or `accept-new` for a new key) in FILE, ssh does
+not verify the key the way the known-hosts check assumes, so that check
+proves nothing; use `StrictHostKeyChecking yes` in a FILE you hand to
+copy-to. The remote command is the same, and the token still travels on
 ssh's stdin only, never in argv, the environment, FILE or the terminal. The
 plan shows the file as `ssh config`, and the rerun copy-to suggests keeps it.
 

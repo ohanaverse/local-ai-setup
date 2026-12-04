@@ -225,9 +225,10 @@ type seams struct {
 	serverToken func(ctx context.Context, rec servestate.Store) (serverTokenInfo, error)
 }
 
-// sshTarget is a destination resolved by `ssh -G`: what ssh would dial, and
-// KnownHosts, its userknownhostsfile value as printed (space-separated paths).
-type sshTarget struct{ HostName, User, Port, KnownHosts string }
+// sshTarget is a destination resolved by `ssh -G`: what ssh would dial;
+// KnownHosts, its userknownhostsfile value as printed (space-separated paths);
+// HostKeyAlias, the name ssh verifies the host key under when one is set.
+type sshTarget struct{ HostName, User, Port, KnownHosts, HostKeyAlias string }
 
 // sshSession is one streaming ssh command. Stdout is its stdout and stderr
 // merged (one pipe): the remote import's messages and any banner share it.
@@ -415,8 +416,9 @@ func realSSHResolve(ctx context.Context, argv []string) (sshTarget, error) {
 	return parseSSHG(string(out))
 }
 
-// parseSSHG reads `ssh -G` output: the hostname, user and port ssh would dial
-// and its userknownhostsfile value, kept as printed. No hostname is an error.
+// parseSSHG reads `ssh -G` output: the hostname, user and port ssh would dial,
+// its userknownhostsfile value, kept as printed, and its hostkeyalias (a line
+// ssh -G prints only when one is set). No hostname is an error.
 func parseSSHG(out string) (sshTarget, error) {
 	var t sshTarget
 	for _, line := range strings.Split(out, "\n") {
@@ -433,6 +435,8 @@ func parseSSHG(out string) (sshTarget, error) {
 			t.Port = value
 		case "userknownhostsfile":
 			t.KnownHosts = value
+		case "hostkeyalias":
+			t.HostKeyAlias = value
 		}
 	}
 	if t.HostName == "" {
@@ -475,9 +479,10 @@ func realSSHKnownHost(ctx context.Context, entry string, files []string) (bool, 
 // known_hosts. Otherwise one `ssh-keygen -F entry -f FILE` per file that
 // exists (a leading ~/ is expanded against home; `none` and a missing file
 // are skipped, since ssh-keygen exits 255 on one); none left means the host
-// is unknown. A file whose existence cannot be told is an error. `ssh -G`
-// prints the paths space-separated, so a path with a space splits into
-// pieces that do not exist: unknown, never wrongly known.
+// is unknown. A file whose existence cannot be told is an error, and so is a
+// path that is not absolute after that expansion: `ssh -G` prints the paths
+// unquoted, so "/tmp/a b/kh" arrives as "/tmp/a" and "b/kh", and a relative
+// piece would be read against the cwd (runCopyTo refuses these first).
 func knownHostsChecks(entry string, files []string, home string, exists func(string) (bool, error)) ([][]string, error) {
 	if files == nil {
 		return [][]string{{"ssh-keygen", "-F", entry}}, nil
@@ -489,6 +494,9 @@ func knownHostsChecks(entry string, files []string, home string, exists func(str
 		}
 		if rest, ok := strings.CutPrefix(f, "~/"); ok && home != "" {
 			f = home + "/" + rest
+		}
+		if !strings.HasPrefix(f, "/") {
+			return nil, fmt.Errorf("the known-hosts file %s is not an absolute path", modelping.Clean(f))
 		}
 		ok, err := exists(f)
 		if err != nil {

@@ -80,9 +80,11 @@ func tokenCopyToCmd(h *host, rec servestate.Store) *cobra.Command {
 			"listens on loopback only draws a warning before anything is sent.\n\n" +
 			"--ssh-config FILE runs ssh as `ssh -F FILE` (in place of ~/.ssh/config),\n" +
 			"for the plan's `ssh -G` too, and HOST must then be known in that config's\n" +
-			"UserKnownHostsFile. FILE must be a regular file you own that group and\n" +
-			"others cannot write (not a symlink); anything else is refused before ssh\n" +
-			"starts. The token still goes to ssh's stdin only.\n\n" +
+			"UserKnownHostsFile (under its HostKeyAlias when it sets one). FILE is\n" +
+			"trusted like ~/.ssh/config, so it must be a regular file you own that\n" +
+			"group and others cannot write (not a symlink); anything else is refused\n" +
+			"before ssh starts. With StrictHostKeyChecking no in FILE the known-hosts\n" +
+			"check proves nothing. The token still goes to ssh's stdin only.\n\n" +
 			"Exit codes:\n" +
 			"  0  sent and imported (or --dry-run)\n" +
 			"  1  could not start (a bad host, url, --remote-wt or --ssh-config; an\n" +
@@ -171,6 +173,14 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 		khFiles = strings.Fields(tgt.KnownHosts)
 		if len(khFiles) == 0 {
 			return exitcode.New(1, errors.New("refusing --ssh-config: ssh -G names no UserKnownHostsFile for HOST, so it cannot be checked as known"), false)
+		}
+		// ssh -G prints the paths unquoted: "/tmp/a b/kh" arrives as "/tmp/a"
+		// and "b/kh". A piece that is not absolute (or ~/) cannot be read
+		// safely, so the whole list is refused rather than guessed at.
+		for _, f := range khFiles {
+			if f != "none" && !strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "~/") {
+				return exitcode.New(1, fmt.Errorf("refusing --ssh-config: its UserKnownHostsFile has a path that is not absolute (%s), or one with a space, which ssh -G cannot show whole; name absolute paths without spaces", modelping.Clean(f)), false)
+			}
 		}
 	}
 	known, err := h.sshKnownHost(ctx, knownHostEntry(tgt), khFiles)
@@ -364,7 +374,9 @@ func remoteCommand(remoteWt, url string) string {
 // sshArgv is the fixed option list that removes the ways the token could be
 // echoed, forwarded or intercepted, then "--", HOST and the one command; with
 // an ssh config (--ssh-config) `-F FILE` comes first. Command-line -o options
-// win over the file's settings, so the fixed ones hold whatever it says.
+// win over the file only for their own keywords; FILE still decides the
+// destination, proxying, Match exec and host-key policy (trusted like
+// ~/.ssh/config, hence checkSSHConfig).
 func sshArgv(sshConfig, host, command string) []string {
 	return append(sshConfigArgs(sshConfig), "-T", "-o", "RequestTTY=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "--", host, command)
 }
@@ -422,8 +434,14 @@ func sshDestination(t sshTarget) string {
 }
 
 // knownHostEntry is the name `ssh-keygen -F` looks up for a resolved target:
-// the bare hostname on the default port, [host]:port otherwise.
+// its HostKeyAlias verbatim when the config sets one (ssh verifies the key
+// under the alias, with no [ ]:port form, so checking the hostname instead
+// would pass a host whose key ssh may then accept unverified), else the bare
+// hostname on the default port and [host]:port otherwise.
 func knownHostEntry(t sshTarget) string {
+	if t.HostKeyAlias != "" {
+		return t.HostKeyAlias
+	}
 	if t.Port == "" || t.Port == "22" {
 		return t.HostName
 	}

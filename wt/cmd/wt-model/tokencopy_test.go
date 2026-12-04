@@ -86,6 +86,9 @@ type fakeSSH struct {
 	resolveArgvs [][]string
 	knownEntries []string
 	knownFiles   [][]string
+	// knownOnly, when non-nil, makes "known" depend on the entry: only the
+	// entries it lists are known (known is then ignored).
+	knownOnly []string
 }
 
 type fakeSession struct {
@@ -135,6 +138,9 @@ func copyHost(t *testing.T, f *fakeSSH, listen string) *host {
 		}
 		f.knownFiles = append(f.knownFiles, rec)
 		f.mu.Unlock()
+		if f.knownOnly != nil {
+			return slices.Contains(f.knownOnly, entry), nil
+		}
 		return f.known, nil
 	}
 	h.sshHandshakeTimeout = 2 * time.Second
@@ -593,6 +599,71 @@ func TestParseSSHG(t *testing.T) {
 	if _, err := parseSSHG("user admin\nport 22\n"); err == nil {
 		t.Error("output with no hostname was accepted")
 	}
+	got, err = parseSSHG(out + "hostkeyalias myvm\n")
+	want.HostKeyAlias = "myvm"
+	if err != nil || got != want {
+		t.Errorf("with hostkeyalias: parseSSHG = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// TestCopyToHostKeyAliasIsTheKnownHostsEntry: when `ssh -G` reports a
+// HostKeyAlias, the known-hosts lookup uses that alias verbatim (as ssh does,
+// no [host]:port form), with and without --ssh-config: a known HostName but an
+// unknown alias is an unknown host (refused with no terminal, even with --yes),
+// a known alias proceeds, and with no alias the entry is the old one. Why: ssh
+// verifies the key under the alias; checking the HostName instead let a
+// config with HostKeyAlias and StrictHostKeyChecking accept-new pass the check
+// while ssh silently accepted an unverified key (fail-open).
+func TestCopyToHostKeyAliasIsTheKnownHostsEntry(t *testing.T) {
+	cfg := sshConfigFile(t, 0o600)
+	withAlias := sshTarget{HostName: "192.0.2.5", User: "admin", Port: "2222", KnownHosts: "/vm/known_hosts.vms", HostKeyAlias: "myvm"}
+	for mode, flags := range map[string][]string{"default config": nil, "--ssh-config": {"--ssh-config", cfg}} {
+		t.Run(mode, func(t *testing.T) {
+			args := func() []string {
+				return append(append([]string{"token", "copy-to", "--yes"}, flags...), "vm")
+			}
+			f := &fakeSSH{target: withAlias, knownOnly: []string{"[192.0.2.5]:2222", "192.0.2.5"}, script: importsAfterReady(nil, "done")}
+			h := copyHost(t, f, "0.0.0.0:8787")
+			h.openTTY = func() (*os.File, error) { return nil, errors.New("no tty") }
+			_, _, err := execWTModel(t, h, args()...)
+			if err == nil || exitcode.Of(err) != 1 || f.started != 0 || !slices.Equal(f.knownEntries, []string{"myvm"}) {
+				t.Errorf("alias unknown, HostName known, no terminal: err = %v, started = %d, entries = %q", err, f.started, f.knownEntries)
+			}
+
+			f = &fakeSSH{target: withAlias, knownOnly: []string{"myvm"}, script: importsAfterReady(nil, "done")}
+			if _, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), args()...); err != nil || f.started != 1 {
+				t.Errorf("alias known: err = %v, started = %d", err, f.started)
+			}
+
+			noAlias := withAlias
+			noAlias.HostKeyAlias = ""
+			f = &fakeSSH{target: noAlias, knownOnly: []string{"[192.0.2.5]:2222"}, script: importsAfterReady(nil, "done")}
+			if _, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), args()...); err != nil || f.started != 1 || !slices.Equal(f.knownEntries, []string{"[192.0.2.5]:2222"}) {
+				t.Errorf("no alias: err = %v, started = %d, entries = %q", err, f.started, f.knownEntries)
+			}
+		})
+	}
+}
+
+// TestCopyToSSHConfigRefusesARelativeKnownHostsPath: `ssh -G` prints
+// userknownhostsfile unquoted, so "/tmp/a b/kh" arrives as "/tmp/a" and the
+// relative "b/kh"; any field other than `none` that is not absolute (or ~/)
+// is refused with exit 1 before any lookup or ssh. Why: a relative piece
+// resolves against the cwd, and a split path could be read as other files,
+// either of which might wrongly make the host known.
+func TestCopyToSSHConfigRefusesARelativeKnownHostsPath(t *testing.T) {
+	cfg := sshConfigFile(t, 0o600)
+	for _, kh := range []string{"/tmp/a b/kh", "known_hosts", "/vm/kh none ./kh"} {
+		f := &fakeSSH{known: true, target: sshTarget{HostName: "192.0.2.5", Port: "22", KnownHosts: kh}, script: importsAfterReady(nil, "done")}
+		_, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes", "--ssh-config", cfg, "vm")
+		if err == nil || exitcode.Of(err) != 1 || f.started != 0 || len(f.knownEntries) != 0 || !strings.Contains(err.Error(), "UserKnownHostsFile") {
+			t.Errorf("%q: err = %v, started = %d, lookups = %d", kh, err, f.started, len(f.knownEntries))
+		}
+	}
+	f := &fakeSSH{known: true, target: sshTarget{HostName: "192.0.2.5", Port: "22", KnownHosts: "/vm/kh none ~/kh"}, script: importsAfterReady(nil, "done")}
+	if _, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes", "--ssh-config", cfg, "vm"); err != nil || f.started != 1 {
+		t.Errorf("absolute, none and ~/ fields: err = %v, started = %d", err, f.started)
+	}
 }
 
 // TestKnownHostsChecks pins the ssh-keygen calls a known-hosts lookup makes:
@@ -625,5 +696,12 @@ func TestKnownHostsChecks(t *testing.T) {
 	}
 	if _, err := knownHostsChecks("vm.example", []string{"/broken"}, "/home/u", exists); err == nil {
 		t.Error("a stat error was not an error")
+	}
+	// A relative field (a split "/tmp/a b/kh", or ~/ with no home) is an
+	// error, never a lookup against the cwd.
+	for _, files := range [][]string{{"/vm/known_hosts.vms", "b/kh"}, {"~/kh"}} {
+		if got, err := knownHostsChecks("vm.example", files, "", func(string) (bool, error) { return true, nil }); err == nil {
+			t.Errorf("%q: relative path accepted: %q", files, got)
+		}
 	}
 }
