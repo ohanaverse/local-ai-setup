@@ -38,6 +38,9 @@ func setupCmd(h *host, rec servestate.Store) *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// The plan trims the listen address it is given, so the checks
+			// and the tab's field see the same text.
+			preset.listen = strings.TrimSpace(preset.listen)
 			if err := preset.check(); err != nil {
 				return err
 			}
