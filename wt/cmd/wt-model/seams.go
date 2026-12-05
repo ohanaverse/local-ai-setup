@@ -228,7 +228,8 @@ type seams struct {
 // sshTarget is a destination resolved by `ssh -G`: what ssh would dial;
 // KnownHosts, its userknownhostsfile value as printed (space-separated paths);
 // HostKeyAlias, the name ssh verifies the host key under when one is set.
-type sshTarget struct{ HostName, User, Port, KnownHosts, HostKeyAlias string }
+// GlobalKnownHosts, its globalknownhostsfile value, which ssh also consults.
+type sshTarget struct{ HostName, User, Port, KnownHosts, GlobalKnownHosts, HostKeyAlias string }
 
 // sshSession is one streaming ssh command. Stdout is its stdout and stderr
 // merged (one pipe): the remote import's messages and any banner share it.
@@ -435,6 +436,8 @@ func parseSSHG(out string) (sshTarget, error) {
 			t.Port = value
 		case "userknownhostsfile":
 			t.KnownHosts = value
+		case "globalknownhostsfile":
+			t.GlobalKnownHosts = value
 		case "hostkeyalias":
 			t.HostKeyAlias = value
 		}
@@ -488,15 +491,27 @@ func knownHostsChecks(entry string, files []string, home string, exists func(str
 		return [][]string{{"ssh-keygen", "-F", entry}}, nil
 	}
 	checks := [][]string{}
-	for _, f := range files {
-		if f == "none" {
-			continue
-		}
+	expanded := make([]string, len(files))
+	for i, f := range files {
 		if rest, ok := strings.CutPrefix(f, "~/"); ok && home != "" {
 			f = home + "/" + rest
 		}
+		expanded[i] = f
+	}
+	for i, f := range expanded {
+		if f == "none" {
+			continue
+		}
 		if !strings.HasPrefix(f, "/") {
 			return nil, fmt.Errorf("the known-hosts file %s is not an absolute path", modelping.Clean(f))
+		}
+		// ssh -G cannot show a space in a path: two neighbours might be one
+		// file. When the joined name exists, which one ssh reads is unknowable.
+		if i+1 < len(expanded) {
+			joined := f + " " + expanded[i+1]
+			if j, err := exists(joined); err == nil && j {
+				return nil, fmt.Errorf("the known-hosts files %s and %s may be one path with a space in it, which ssh -G cannot show whole; name paths without spaces", modelping.Clean(f), modelping.Clean(expanded[i+1]))
+			}
 		}
 		ok, err := exists(f)
 		if err != nil {

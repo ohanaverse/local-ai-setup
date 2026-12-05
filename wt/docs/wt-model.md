@@ -1289,17 +1289,19 @@ cleaned, capped to a few lines, with any occurrence of the token replaced by
 such as a VM with its own key, its own known-hosts file and an address that
 changes: copy-to runs `ssh -F FILE` (so ssh reads FILE in place of
 `~/.ssh/config`), both for the real run and for the plan's `ssh -G`, and HOST
-must then be known in the files FILE's `UserKnownHostsFile` names (as `ssh -G`
-reports them; a missing one counts as not known; a path that is not absolute,
-or one with a space, which `ssh -G` cannot show whole, is refused) instead of
-`known_hosts`. The unknown-host rule is the same: only a terminal answering
+must then be known in the files FILE's `UserKnownHostsFile` and
+`GlobalKnownHostsFile` name (as `ssh -G` reports them; a missing one counts as
+not known; a path that is not absolute, or one with a space, which `ssh -G`
+cannot show whole, is refused) instead of `known_hosts`. Without the flag the
+same lookup uses what the default config reports, so a `UserKnownHostsFile`
+set in `~/.ssh/config` is the file searched. The unknown-host rule is the same: only a terminal answering
 ssh's own prompt lets it through, never `--yes`.
 
 FILE is trusted the way `~/.ssh/config` is, which is why it is checked: it
 must exist and be a regular file (not a symlink or a directory) owned by you
 that group and others cannot write, or copy-to refuses with exit 1 before ssh
-starts. Only FILE itself is checked, not the directories above it or files it
-`Include`s. The fixed options above come after `-F FILE` and win only for
+starts. Only FILE itself is checked, not the directories above it; a FILE with an
+`Include` line is refused, since the included files are not checked. The fixed options above come after `-F FILE` and win only for
 their own keywords; FILE still decides everything else: the destination
 (`HostName`, `User`, `Port`), `ProxyCommand`/`ProxyJump`, `Match exec`,
 `KnownHostsCommand`, `StrictHostKeyChecking` and `HostKeyAlias`. With

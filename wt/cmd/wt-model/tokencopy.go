@@ -4,7 +4,7 @@
 // modelmode.ImportHandshakeLine, never into argv, the environment or the
 // terminal. The destination is an allowlist, the host must be known, the ssh
 // options are fixed (an opt-in --ssh-config adds only `-F FILE` in front, and
-// its UserKnownHostsFile is then where "known" is looked up), and remote
+// its known-hosts files are then where "known" is looked up), and remote
 // output is relayed cleaned with any token redacted; only the fingerprint is
 // ever printed for the token.
 package main
@@ -24,6 +24,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
@@ -45,6 +46,7 @@ var hostRE = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[0-9
 var (
 	remoteWtRE = regexp.MustCompile(`^[A-Za-z0-9._/~-]+$`)
 	urlRE      = regexp.MustCompile(`^[A-Za-z0-9:/._\[\]-]+$`)
+	safePathRE = regexp.MustCompile(`^[A-Za-z0-9/._+@%:,=~-]+$`)
 )
 
 // copyOpts is `wt-model token copy-to`'s flags. SSHConfig is --ssh-config's
@@ -80,7 +82,8 @@ func tokenCopyToCmd(h *host, rec servestate.Store) *cobra.Command {
 			"listens on loopback only draws a warning before anything is sent.\n\n" +
 			"--ssh-config FILE runs ssh as `ssh -F FILE` (in place of ~/.ssh/config),\n" +
 			"for the plan's `ssh -G` too, and HOST must then be known in that config's\n" +
-			"UserKnownHostsFile (under its HostKeyAlias when it sets one). FILE is\n" +
+			"UserKnownHostsFile or GlobalKnownHostsFile (under its HostKeyAlias when\n" +
+			"it sets one). FILE may not have an Include line. FILE is\n" +
 			"trusted like ~/.ssh/config, so it must be a regular file you own that\n" +
 			"group and others cannot write (not a symlink); anything else is refused\n" +
 			"before ssh starts. With StrictHostKeyChecking no in FILE the known-hosts\n" +
@@ -165,22 +168,24 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 	if err != nil {
 		return exitcode.New(1, err, false)
 	}
-	// With no --ssh-config the lookup is the default known_hosts (files nil),
-	// as it always was; with one, it is the files that config's
-	// UserKnownHostsFile names, which ssh itself will check.
-	var khFiles []string
-	if o.SSHConfig != "" {
-		khFiles = strings.Fields(tgt.KnownHosts)
-		if len(khFiles) == 0 {
-			return exitcode.New(1, errors.New("refusing --ssh-config: ssh -G names no UserKnownHostsFile for HOST, so it cannot be checked as known"), false)
-		}
-		// ssh -G prints the paths unquoted: "/tmp/a b/kh" arrives as "/tmp/a"
-		// and "b/kh". A piece that is not absolute (or ~/) cannot be read
-		// safely, so the whole list is refused rather than guessed at.
-		for _, f := range khFiles {
-			if f != "none" && !strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "~/") {
-				return exitcode.New(1, fmt.Errorf("refusing --ssh-config: its UserKnownHostsFile has a path that is not absolute (%s), or one with a space, which ssh -G cannot show whole; name absolute paths without spaces", modelping.Clean(f)), false)
-			}
+	// The lookup searches the files ssh itself will check for this target: its
+	// UserKnownHostsFile and GlobalKnownHostsFile, as `ssh -G` reports them
+	// (under --ssh-config that is FILE's; without, the default config's).
+	// Nothing reported (nil) is the plain `ssh-keygen -F`, the default file.
+	khFiles := strings.Fields(tgt.KnownHosts)
+	if o.SSHConfig != "" && len(khFiles) == 0 {
+		return exitcode.New(1, errors.New("refusing --ssh-config: ssh -G names no UserKnownHostsFile for HOST, so it cannot be checked as known"), false)
+	}
+	khFiles = append(khFiles, strings.Fields(tgt.GlobalKnownHosts)...)
+	if len(khFiles) == 0 {
+		khFiles = nil
+	}
+	// ssh -G prints the paths unquoted: "/tmp/a b/kh" arrives as "/tmp/a"
+	// and "b/kh". A piece that is not absolute (or ~/) cannot be read
+	// safely, so the whole list is refused rather than guessed at.
+	for _, f := range khFiles {
+		if f != "none" && !strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "~/") {
+			return exitcode.New(1, fmt.Errorf("refusing: ssh's known-hosts file list has a path that is not absolute (%s), or one with a space, which ssh -G cannot show whole; name absolute paths without spaces", modelping.Clean(f)), false)
 		}
 	}
 	known, err := h.sshKnownHost(ctx, knownHostEntry(tgt), khFiles)
@@ -191,7 +196,7 @@ func runCopyTo(cmd *cobra.Command, h *host, rec servestate.Store, host string, o
 		tty, terr := h.openTTY()
 		if terr != nil {
 			if o.SSHConfig != "" {
-				return exitcode.New(1, errors.New("the host is not in the --ssh-config's UserKnownHostsFile and there is no terminal to answer ssh's host-key prompt; connect to it once by hand (ssh -F FILE HOST), then run this again"), false)
+				return exitcode.New(1, errors.New("the host is not in the --ssh-config's known-hosts files and there is no terminal to answer ssh's host-key prompt; connect to it once by hand (ssh -F FILE HOST), then run this again"), false)
 			}
 			return exitcode.New(1, errors.New("the host is not in known_hosts and there is no terminal to answer ssh's host-key prompt; connect to it once by hand (ssh HOST), then run this again"), false)
 		}
@@ -421,6 +426,18 @@ func checkSSHConfig(path string, uid int) error {
 	if fi.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("refusing --ssh-config: %s is writable by group or others (chmod go-w on it is the fix)", name)
 	}
+	// An Include hands whoever can write the included file (or its directory)
+	// ProxyCommand, Match exec and HostName, so FILE must stand alone.
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) > 1<<20 {
+		return fmt.Errorf("refusing --ssh-config: could not read %s", name)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.FieldsFunc(strings.TrimSpace(line), func(r rune) bool { return r == ' ' || r == '\t' || r == '=' })
+		if len(f) > 0 && strings.EqualFold(f[0], "include") {
+			return fmt.Errorf("refusing --ssh-config: %s has an Include line, which would trust files this check does not look at; put the settings in the one file", name)
+		}
+	}
 	return nil
 }
 
@@ -494,6 +511,23 @@ func loopbackOnly(listen string) bool {
 	return err == nil && addr.IsLoopback()
 }
 
+// rerunPath is a path as one shell word for the rerun command: unchanged when
+// it holds only safe characters, else single-quoted (a quote inside becomes
+// '\”) with control and bidi runes dropped. Clean would collapse the spaces
+// of a path like "/home/me/my vm/ssh_config" and split it into two words.
+func rerunPath(p string) string {
+	if safePathRE.MatchString(p) {
+		return p
+	}
+	p = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, p)
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+}
+
 // remoteURLRerun is the exact command to rerun with a URL the client can
 // reach, for a remote that has none stored. Its scheme follows the server:
 // http:// against a TLS listener would send the bearer token unencrypted. A
@@ -510,7 +544,7 @@ func remoteURLRerun(info serverTokenInfo, sshConfig, host string) string {
 	}
 	rerun := "wt-model token copy-to "
 	if sshConfig != "" {
-		rerun += "--ssh-config " + modelping.Clean(sshConfig) + " "
+		rerun += "--ssh-config " + rerunPath(sshConfig) + " "
 	}
 	rerun += "--url " + scheme + "://THIS-HOST:" + port + " " + host
 	if info.TLS {

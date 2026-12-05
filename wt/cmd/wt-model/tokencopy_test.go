@@ -433,8 +433,8 @@ func sshConfigFile(t *testing.T, mode os.FileMode) string {
 
 // TestCopyToWithoutSSHConfigEveryCallIsUnchanged pins the three external calls
 // of a run with no --ssh-config: the real ssh argv, the `ssh -G` argv and a
-// known-hosts lookup with no file named (plain `ssh-keygen -F`), and a plan
-// with no ssh config line. Why: --ssh-config must be opt-in; a run without it
+// known-hosts lookup in the files the default config names, and a plan with
+// no ssh config line. Why: --ssh-config must be opt-in; a run without it
 // has to behave byte for byte as before the flag existed.
 func TestCopyToWithoutSSHConfigEveryCallIsUnchanged(t *testing.T) {
 	f := &fakeSSH{known: true, target: sshTarget{HostName: "client.example", User: "me", Port: "22", KnownHosts: "/elsewhere/known_hosts"}, script: importsAfterReady(nil, "done")}
@@ -449,8 +449,10 @@ func TestCopyToWithoutSSHConfigEveryCallIsUnchanged(t *testing.T) {
 	if wantG := []string{"ssh", "-G", "--", "me@client.example"}; len(f.resolveArgvs) != 1 || !slices.Equal(f.resolveArgvs[0], wantG) {
 		t.Errorf("ssh -G argv = %q\nwant %q", f.resolveArgvs, wantG)
 	}
-	if len(f.knownFiles) != 1 || f.knownFiles[0] != nil || f.knownEntries[0] != "client.example" {
-		t.Errorf("known-hosts lookup = %q in %q, want client.example in the default files (nil)", f.knownEntries, f.knownFiles)
+	// The default config's own UserKnownHostsFile is where ssh will look, so
+	// it is where "known" is looked up too.
+	if len(f.knownFiles) != 1 || !slices.Equal(f.knownFiles[0], []string{"/elsewhere/known_hosts"}) || f.knownEntries[0] != "client.example" {
+		t.Errorf("known-hosts lookup = %q in %q, want client.example in /elsewhere/known_hosts", f.knownEntries, f.knownFiles)
 	}
 	if strings.Contains(out, "ssh config") {
 		t.Errorf("the plan names an ssh config no one gave:\n%s", out)
@@ -557,7 +559,7 @@ func TestCopyToSSHConfigKnownHostsComeFromTheConfig(t *testing.T) {
 	h := copyHost(t, f, "0.0.0.0:8787")
 	h.openTTY = func() (*os.File, error) { return nil, errors.New("no tty") }
 	_, _, err := execWTModel(t, h, "token", "copy-to", "--yes", "--ssh-config", cfg, "vm")
-	if err == nil || exitcode.Of(err) != 1 || f.started != 0 || !strings.Contains(err.Error(), "UserKnownHostsFile") {
+	if err == nil || exitcode.Of(err) != 1 || f.started != 0 || !strings.Contains(err.Error(), "known-hosts files") {
 		t.Errorf("unknown host, no terminal: err = %v, started = %d", err, f.started)
 	}
 
@@ -592,7 +594,7 @@ func TestCopyToSSHConfigRerunKeepsTheConfig(t *testing.T) {
 func TestParseSSHG(t *testing.T) {
 	out := "user admin\nhostname 192.0.2.5\nport 2222\nhashknownhosts no\nglobalknownhostsfile /etc/ssh/ssh_known_hosts\nuserknownhostsfile /vm/known_hosts.vms /vm/kh2\n"
 	got, err := parseSSHG(out)
-	want := sshTarget{HostName: "192.0.2.5", User: "admin", Port: "2222", KnownHosts: "/vm/known_hosts.vms /vm/kh2"}
+	want := sshTarget{HostName: "192.0.2.5", User: "admin", Port: "2222", KnownHosts: "/vm/known_hosts.vms /vm/kh2", GlobalKnownHosts: "/etc/ssh/ssh_known_hosts"}
 	if err != nil || got != want {
 		t.Errorf("parseSSHG = %+v, %v; want %+v", got, err, want)
 	}
@@ -656,7 +658,7 @@ func TestCopyToSSHConfigRefusesARelativeKnownHostsPath(t *testing.T) {
 	for _, kh := range []string{"/tmp/a b/kh", "known_hosts", "/vm/kh none ./kh"} {
 		f := &fakeSSH{known: true, target: sshTarget{HostName: "192.0.2.5", Port: "22", KnownHosts: kh}, script: importsAfterReady(nil, "done")}
 		_, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), "token", "copy-to", "--yes", "--ssh-config", cfg, "vm")
-		if err == nil || exitcode.Of(err) != 1 || f.started != 0 || len(f.knownEntries) != 0 || !strings.Contains(err.Error(), "UserKnownHostsFile") {
+		if err == nil || exitcode.Of(err) != 1 || f.started != 0 || len(f.knownEntries) != 0 || !strings.Contains(err.Error(), "known-hosts file list") {
 			t.Errorf("%q: err = %v, started = %d, lookups = %d", kh, err, f.started, len(f.knownEntries))
 		}
 	}
@@ -697,11 +699,67 @@ func TestKnownHostsChecks(t *testing.T) {
 	if _, err := knownHostsChecks("vm.example", []string{"/broken"}, "/home/u", exists); err == nil {
 		t.Error("a stat error was not an error")
 	}
+	// Two neighbours whose join exists may be one path with a space: refused.
+	if got, err := knownHostsChecks("vm.example", []string{"/tmp/a", "/b/kh"}, "", func(p string) (bool, error) { return p == "/tmp/a /b/kh", nil }); err == nil {
+		t.Errorf("an ambiguous split was accepted: %q", got)
+	}
 	// A relative field (a split "/tmp/a b/kh", or ~/ with no home) is an
 	// error, never a lookup against the cwd.
 	for _, files := range [][]string{{"/vm/known_hosts.vms", "b/kh"}, {"~/kh"}} {
 		if got, err := knownHostsChecks("vm.example", files, "", func(string) (bool, error) { return true, nil }); err == nil {
 			t.Errorf("%q: relative path accepted: %q", files, got)
+		}
+	}
+}
+
+// TestRerunPathQuotesWhatTheShellWouldSplit: a safe path is printed as is; one
+// with a space or a quote is one single-quoted shell word. Why: the rerun is
+// meant to be pasted, and Clean alone would collapse the spaces of the path.
+func TestRerunPathQuotesWhatTheShellWouldSplit(t *testing.T) {
+	for in, want := range map[string]string{
+		"/home/me/vm/ssh_config":     "/home/me/vm/ssh_config",
+		"/home/me/my vm/ssh_config":  "'/home/me/my vm/ssh_config'",
+		"/home/me/it's/ssh_config":   `'/home/me/it'\''s/ssh_config'`,
+		"/home/me/a  b/ssh\x1b_conf": "'/home/me/a  b/ssh_conf'",
+	} {
+		if got := rerunPath(in); got != want {
+			t.Errorf("rerunPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestCopyToLooksUpDefaultAndGlobalKnownHostsFiles: a run with no --ssh-config
+// searches the files the default config names (not just ~/.ssh/known_hosts),
+// and both modes add GlobalKnownHostsFile, which ssh also consults. Why: a
+// host known only in a file ssh does not read, or unknown in the file it does,
+// must not decide whether --yes may send the token.
+func TestCopyToLooksUpDefaultAndGlobalKnownHostsFiles(t *testing.T) {
+	cfg := sshConfigFile(t, 0o600)
+	target := sshTarget{HostName: "192.0.2.5", Port: "22", KnownHosts: "/vm/kh", GlobalKnownHosts: "/etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2"}
+	want := []string{"/vm/kh", "/etc/ssh/ssh_known_hosts", "/etc/ssh/ssh_known_hosts2"}
+	for _, args := range [][]string{{"--yes", "vm"}, {"--yes", "--ssh-config", cfg, "vm"}} {
+		f := &fakeSSH{known: true, target: target, script: importsAfterReady(nil, "done")}
+		if _, _, err := execWTModel(t, copyHost(t, f, "0.0.0.0:8787"), append([]string{"token", "copy-to"}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.knownFiles) != 1 || !slices.Equal(f.knownFiles[0], want) {
+			t.Errorf("%q: known-hosts files = %q, want %q", args, f.knownFiles, want)
+		}
+	}
+}
+
+// TestCheckSSHConfigRefusesInclude: a config with an Include line (any case,
+// with a space, tab or = after the keyword) is refused. Why: the included file
+// and its directory are not checked, and whoever can write them controls
+// ProxyCommand, Match exec and HostName, so where the token goes.
+func TestCheckSSHConfigRefusesInclude(t *testing.T) {
+	for _, line := range []string{"Include /tmp/x.conf", "  include\t/tmp/x.conf", "INCLUDE=/tmp/x.conf"} {
+		p := filepath.Join(t.TempDir(), "ssh_config")
+		if err := os.WriteFile(p, []byte("Host vm\n"+line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkSSHConfig(p, os.Getuid()); err == nil || !strings.Contains(err.Error(), "Include") {
+			t.Errorf("%q: err = %v, want a refusal naming Include", line, err)
 		}
 	}
 }

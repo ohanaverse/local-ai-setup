@@ -219,12 +219,13 @@ moves a token to another machine without anyone handling its value.
   config does not describe (a VM with its own key, known-hosts file and
   per-start address), copy-to runs `ssh -F FILE` for the real run and for
   the plan's `ssh -G`, and "known" then means found in the files FILE's
-  `UserKnownHostsFile` names (a path that is not absolute, or has a space,
-  is refused); the terminal rule above still holds. FILE is trusted like
+  `UserKnownHostsFile` and `GlobalKnownHostsFile` name (a path that is not
+  absolute, or has a space, is refused; so is a FILE with an `Include`
+  line); without the flag the default config's two settings are searched; the terminal rule above still holds. FILE is trusted like
   `~/.ssh/config`, so it must be a regular file (not a symlink or a
   directory) owned by the user that group and others cannot write, or
   copy-to refuses (exit 1) before ssh starts; only FILE itself is checked,
-  not its parent directories or `Include`d files. The fixed options below
+  not its parent directories. The fixed options below
   follow `-F FILE` and win only for their own keywords: FILE still controls
   the destination, `ProxyCommand`/`ProxyJump`, `Match exec`,
   `KnownHostsCommand`, `StrictHostKeyChecking` and `HostKeyAlias`. The
