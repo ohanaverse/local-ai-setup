@@ -105,7 +105,8 @@ umask 077; head -c 32 /dev/urandom | base64 > ~/.config/wt-model/server.token
 wt-model serve --listen 0.0.0.0:8787 --token-file ~/.config/wt-model/server.token
 
 # send the VM the same token (it needs `wt` on the non-login PATH an ssh
-# command gets, or --remote-wt PATH):
+# command gets, or --remote-wt PATH; a VM reached through its own ssh config,
+# key and known-hosts file rather than ~/.ssh/config: add --ssh-config FILE):
 wt-model token copy-to --url http://<host>:8787 <vm>
 ```
 
