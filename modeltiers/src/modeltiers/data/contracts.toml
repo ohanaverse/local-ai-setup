@@ -6,7 +6,8 @@
 # as its standard pin.
 # 2026-12-05: OpenRouter's index went from one decimal to whole numbers, which put
 # google/gemma-4-31b-it (4.4 before, 4 now) under the 4.1 quick floor, so the quick
-# floor is 4.0 (the lowest whole score that votes quick; nothing resolves below 4).
+# floor is 4.0 (the lowest whole score that votes quick; as of the 2026-12-05
+# snapshot nothing resolved below 4).
 # Editing this file is the re-calibration: there is no flag that overrides a
 # sentinel.
 #
