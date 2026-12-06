@@ -351,3 +351,14 @@ def test_the_canonical_cell_is_the_link_and_nothing_is_written_as_markup() -> No
     assert "link.href = row.card_url;" in text
     assert 'link.rel = "noopener noreferrer";' in text
     assert "innerHTML" not in text
+
+
+def test_a_row_is_tinted_by_open_weights_with_a_cue_besides_colour(
+    document: dict[str, Any],
+) -> None:
+    text = page.page_html(document, T0 + timedelta(days=1))
+    assert 'tr.className = "open-yes"' in text
+    assert 'tr.className = "open-no"' in text
+    # Colour is never the only cue: closed rows get a dashed left edge.
+    assert re.search(r"tr\.open-no td:first-child\s*\{[^}]*dashed", text)
+    assert "tr.open-yes td:first-child" in text
