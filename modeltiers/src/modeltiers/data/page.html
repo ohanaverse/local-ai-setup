@@ -20,6 +20,11 @@
     --standard-bg: #dcf2e6; --standard-fg: #17603a;
     --quick-bg: #fbeed3;    --quick-fg: #7a4d05;
     --unrated-bg: #ececed;  --unrated-fg: #55585d;
+    /* Open weights: blue for open, orange for closed (the Okabe-Ito pair,
+       distinct under every common colour blindness), each also marked by the
+       row's left edge: solid for open, dashed for closed. */
+    --open-bg: #e3f0fb;   --open-edge: #0072b2;
+    --closed-bg: #fcefe0; --closed-edge: #d55e00;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -36,6 +41,8 @@
       --standard-bg: #173d2a; --standard-fg: #b5e8cb;
       --quick-bg: #47340c;    --quick-fg: #f6d99a;
       --unrated-bg: #2c2e31;  --unrated-fg: #b4b7bc;
+      --open-bg: #14293a;   --open-edge: #56b4e9;
+      --closed-bg: #3a2410; --closed-edge: #e69f00;
     }
   }
   * { box-sizing: border-box; }
@@ -70,7 +77,17 @@
   table { border-collapse: collapse; width: 100%; white-space: nowrap; }
   th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); }
   tbody tr:last-child td { border-bottom: 0; }
+  tbody tr.open-yes { background: var(--open-bg); }
+  tbody tr.open-no { background: var(--closed-bg); }
+  tbody tr.open-yes td:first-child { box-shadow: inset 4px 0 0 var(--open-edge); }
+  tbody tr.open-no td:first-child {
+    box-shadow: none; border-left: 4px dashed var(--closed-edge);
+  }
   tbody tr:hover { background: var(--hover); }
+  .legend { display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 14px; height: 14px; vertical-align: -3px; margin-right: 4px; border-radius: 3px; }
+  .legend .yes { background: var(--open-bg); box-shadow: inset 4px 0 0 var(--open-edge); }
+  .legend .no { background: var(--closed-bg); border-left: 4px dashed var(--closed-edge); }
   thead th { position: sticky; top: 0; background: var(--head); padding: 0; z-index: 1; }
   th button {
     all: unset; box-sizing: border-box; display: block; width: 100%;
@@ -141,6 +158,7 @@
         <option value="candidate">Candidates</option>
       </select>
     </label>
+    <span class="legend"><span><i class="yes"></i>open weights</span><span><i class="no"></i>closed</span></span>
     <span id="count" role="status"></span>
   </div>
   <div class="scroll">
@@ -302,6 +320,8 @@
     body.replaceChildren(
       ...rows.map((row) => {
         const tr = document.createElement("tr");
+        if (row.open_weights === true) tr.className = "open-yes";
+        else if (row.open_weights === false) tr.className = "open-no";
         tr.append(...COLUMNS.map((column) => cell(row, column)));
         return tr;
       })

@@ -181,7 +181,11 @@ candidate); an `[[unmatched]]` row answers that it has no catalog identity.
   every `--wide` column, the canonical key and the reason an unrated row is
   unrated. Click a column heading to sort by it, and again to reverse; the
   filters narrow the rows by name, tier, and yours or candidates. `--sort`
-  sets the order the page opens in (`aligned` without it). A canonical key
+  sets the order the page opens in (`aligned` without it). A row is tinted
+  blue when its weights are open and orange when they are closed (a colour
+  blind-safe pair; the left edge is solid for open and dashed for closed, so
+  colour is never the only cue), and untinted when the file does not say; a
+  legend sits beside the filters. A canonical key
   that has a model card is a link to it, tagged `hf` (the open weights'
   Hugging Face card), `docs` (the lab's own catalog of its models, for a
   closed model; a directory, not the model's page) or `or` (OpenRouter's page
