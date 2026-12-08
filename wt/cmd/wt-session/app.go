@@ -228,6 +228,17 @@ type app struct {
 	// slotLoadErr is profiles.LoadSlots' error: a parse or read failure.
 	// It never stops wt; a launch prints it once and shows no profile rows.
 	slotLoadErr error
+	// profilesLazy says the profile fields above are not filled yet: newApp
+	// sets it, and the first profileState or slotState fills them from
+	// profileSource (one model-server request per command) and clears it. An
+	// app built as a literal (a test) uses the fields as given.
+	profilesLazy bool
+	// profSrc is profileSource's memo; profilesOrigin and profilesStale are
+	// the origin and stale label of the source the fields were filled from
+	// ("" for fields given directly).
+	profSrc        *profileSource
+	profilesOrigin string
+	profilesStale  bool
 
 	// The session's config and model-server handle (models.go), both read on
 	// first use and cached.
@@ -274,11 +285,13 @@ func (a *app) loadHost() {
 	a.hostCfg, a.hostLoadErr, a.hostSet = cfg, err, true
 }
 
-// profileState packages a's already-loaded profiles.toml state for
-// applyProfileForLaunch (via runAgentCmd's pp parameter), so a launch reuses
-// newApp()'s single Load/Validate instead of repeating both.
+// profileState packages a's profiles.toml state (filled from profileSource
+// on first use) for applyProfileForLaunch (via runAgentCmd's pp parameter),
+// so a launch reuses the command's single read and Validate instead of
+// repeating both.
 func (a *app) profileState() *precomputedProfiles {
-	return &precomputedProfiles{store: a.profiles, loadErr: a.profilesLoadErr, validateErr: a.profilesValidateErr}
+	a.ensureProfiles()
+	return &precomputedProfiles{store: a.profiles, loadErr: a.profilesLoadErr, validateErr: a.profilesValidateErr, file: a.profileFile("profiles.toml")}
 }
 
 // agentProfileMechanisms looks up the profile mechanisms agent's driver
@@ -312,30 +325,14 @@ func agentRequiredMechanism(agent string, m profiles.Mechanism) (profiles.Mechan
 	return mr.RequiredMechanism(m)
 }
 
-// loadSlotStore is a seam for tests: production reads
-// ~/.config/agent-wt/slot-profiles.toml (profiles.LoadSlots).
-var loadSlotStore = profiles.LoadSlots
-
-// loadSlotState reads slot-profiles.toml and returns what the app caches
-// from it: the static checks (nil when the file is missing, empty or did not
-// load), the unknown keys, and the load error.
-func loadSlotState() (checks []profiles.SlotCheck, unknown []string, err error) {
-	store, err := loadSlotStore()
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(store.Profiles) > 0 {
-		checks = profiles.ValidateSlots(store, agents.SlotDrivers())
-	}
-	return checks, store.Unknown, nil
-}
-
-// newApp reads the session's config (config.toml only, best-effort), the
-// active theme, and the profiles store. It reads no registry: a host command
-// reads it through hostConfig when it runs, so a session machine with no
-// registry starts wt like any other. Config and profiles errors are stored
-// in the returned app rather than returned as a fatal error, so `wt config`/
-// `wt profile` can still launch and let the user repair a broken file.
+// newApp reads the session's config (config.toml only, best-effort) and the
+// active theme; the profiles are read on first use (profileSource: the model
+// server's copy, which a command fetches only when it needs it). It reads no
+// registry: a host command reads it through hostConfig when it runs, so a
+// session machine with no registry starts wt like any other. Config and
+// profiles errors are stored in the returned app rather than returned as a
+// fatal error, so `wt config`/`wt profile` can still launch and let the user
+// repair a broken file.
 // newApp does no live model discovery, so flag-only paths (--version,
 // --init, -W, --cwd) don't shell out to ollama or hit the OpenRouter API.
 func newApp() (*app, error) {
@@ -356,16 +353,10 @@ func newApp() (*app, error) {
 	if err != nil && !themes.IsThemeNameError(err) {
 		return nil, err
 	}
-	store, profilesLoadErr := profiles.Load()
-	var profilesValidateErr error
-	if profilesLoadErr == nil {
-		profilesValidateErr = profiles.Validate(store, agentProfileMechanisms, agentRequiredMechanism)
-	}
-	// Slot profiles load independently of profiles.toml: an error in either
-	// file never hides the other.
-	slotChecks, slotUnknown, slotLoadErr := loadSlotState()
 	a.theme = theme
-	a.profiles, a.profilesLoadErr, a.profilesValidateErr = store, profilesLoadErr, profilesValidateErr
-	a.slotChecks, a.slotUnknown, a.slotLoadErr = slotChecks, slotUnknown, slotLoadErr
+	// Profiles are filled on first use (ensureProfiles). Slot profiles
+	// parse independently of profiles.toml: an error in either file never
+	// hides the other.
+	a.profilesLazy = true
 	return a, nil
 }

@@ -138,8 +138,16 @@ func applySlotEdit(w io.Writer, a *app, edit func([]byte) ([]byte, error), o slo
 	} else {
 		fmt.Fprintf(w, "backup: %s\n", backup)
 	}
-	// The write made the app's cached slot state stale.
-	a.slotChecks, a.slotUnknown, a.slotLoadErr = loadSlotState()
+	// The write made the app's cached slot state stale. It wrote this
+	// machine's file, so the list shows that file (until the edit moves to
+	// wt-model).
+	a.ensureProfiles()
+	data, rerr := os.ReadFile(profiles.SlotPath())
+	if rerr != nil && !os.IsNotExist(rerr) {
+		a.slotChecks, a.slotUnknown, a.slotLoadErr = nil, nil, rerr
+	} else {
+		a.slotChecks, a.slotUnknown, a.slotLoadErr = slotStateFrom(data)
+	}
 	return writeSlotProfileList(w, a)
 }
 

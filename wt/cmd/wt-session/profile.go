@@ -39,6 +39,10 @@ func profileCmd(a *app) *cobra.Command {
 		Use: "list", Short: "List every defined profile", Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
+			a.ensureProfiles()
+			if line := a.profileOriginLine(); line != "" {
+				fmt.Fprintln(out, line)
+			}
 			// A load error means profiles.toml is malformed/unreadable —
 			// a.profiles is NOT real data (it's the zero-value Store{}), so
 			// rendering it as "(no profiles defined)" would misreport a
@@ -47,7 +51,7 @@ func profileCmd(a *app) *cobra.Command {
 			// is printed first, and this error is the one returned.
 			if a.profilesLoadErr != nil {
 				_ = writeSlotProfileList(out, a)
-				return fmt.Errorf("profiles.toml: %w", a.profilesLoadErr)
+				return fmt.Errorf("%s: %w", a.profileFile("profiles.toml"), a.profilesLoadErr)
 			}
 			if len(a.profiles.Profiles) == 0 {
 				fmt.Fprintln(out, "(no profiles defined)")
@@ -56,7 +60,7 @@ func profileCmd(a *app) *cobra.Command {
 					fmt.Fprintf(out, "%s: match=%s %s\n", p.Agent, p.Match, matchValueForDisplay(p))
 				}
 				if a.profilesValidateErr != nil {
-					fmt.Fprintf(out, "warning: profiles.toml failed validation — profiles are disabled for every launch: %v\n", a.profilesValidateErr)
+					fmt.Fprintf(out, "warning: %s failed validation — profiles are disabled for every launch: %v\n", a.profileFile("profiles.toml"), a.profilesValidateErr)
 				}
 			}
 			return writeSlotProfileList(out, a)
@@ -70,6 +74,10 @@ func profileCmd(a *app) *cobra.Command {
 			if showAgent == "" {
 				return fmt.Errorf("-A/--agent is required")
 			}
+			a.ensureProfiles()
+			if line := a.profileOriginLine(); line != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), line)
+			}
 			// A -M value with the profile/ prefix names a slot profile. That
 			// branch reads slot-profiles.toml only, so it runs before any
 			// profiles.toml check. The profile is resolved against the model
@@ -80,10 +88,10 @@ func profileCmd(a *app) *cobra.Command {
 				return showSlotProfileRemote(cmd.Context(), cmd.OutOrStdout(), a, showAgent, showModel)
 			}
 			if a.profilesLoadErr != nil {
-				return fmt.Errorf("profiles.toml: %w", a.profilesLoadErr)
+				return fmt.Errorf("%s: %w", a.profileFile("profiles.toml"), a.profilesLoadErr)
 			}
 			if a.profilesValidateErr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "(profiles disabled for every launch — profiles.toml failed validation: %v)\n", a.profilesValidateErr)
+				fmt.Fprintf(cmd.OutOrStdout(), "(profiles disabled for every launch — %s failed validation: %v)\n", a.profileFile("profiles.toml"), a.profilesValidateErr)
 				return nil
 			}
 			// -M is optional (design spec: `wt profile show -A <agent> [-M
@@ -134,8 +142,9 @@ func profileCmd(a *app) *cobra.Command {
 	statusC := &cobra.Command{
 		Use: "status", Short: "Show whether the profile layer is enabled", Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			a.ensureProfiles()
 			if a.profilesLoadErr != nil {
-				return fmt.Errorf("profiles.toml: %w", a.profilesLoadErr)
+				return fmt.Errorf("%s: %w", a.profileFile("profiles.toml"), a.profilesLoadErr)
 			}
 			if a.profiles.Enabled {
 				fmt.Fprintln(cmd.OutOrStdout(), "profiles: on")
@@ -157,6 +166,7 @@ func profileCmd(a *app) *cobra.Command {
 				// Refuse and tell the user to fix the file first. A
 				// validation-only error is safe to toggle — the file
 				// parsed correctly, so store.Profiles is real data.
+				a.ensureProfiles()
 				if a.profilesLoadErr != nil {
 					return fmt.Errorf("profiles.toml: %w (fix the file before toggling — 'on'/'off' refuses to write over a file it couldn't parse)", a.profilesLoadErr)
 				}

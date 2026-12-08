@@ -36,6 +36,7 @@ import (
 // It reads nothing of profiles.toml. It returns a.slotLoadErr after printing
 // it.
 func writeSlotProfileList(w io.Writer, a *app) error {
+	a.ensureProfiles()
 	if a.slotLoadErr != nil {
 		fmt.Fprintf(w, "slot profiles: %v\n", a.slotLoadErr)
 		return a.slotLoadErr
@@ -212,6 +213,7 @@ const showStill = "nothing was shown"
 // client session never reads (R4), so neither can appear in the output. A
 // server that does not answer fails the command (exit 1).
 func showSlotProfileRemote(ctx context.Context, w io.Writer, a *app, agent, id string) error {
+	a.ensureProfiles()
 	if a.slotLoadErr != nil {
 		return a.slotLoadErr
 	}

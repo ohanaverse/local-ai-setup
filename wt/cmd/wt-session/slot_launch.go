@@ -38,6 +38,7 @@ func slotUnknownKeyNote(key string) string {
 // never reads the registry, so there is no "profile/" holder line: the
 // catalog's holder blocks the profile launch itself with its own reason.
 func slotWarningsRemote(a *app) []string {
+	a.ensureProfiles()
 	var out []string
 	if a.slotLoadErr != nil {
 		out = append(out, fmt.Sprintf("wt: %v — slot profiles are unavailable", a.slotLoadErr))

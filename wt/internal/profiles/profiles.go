@@ -103,6 +103,13 @@ func Load() (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
+	return ParseStore(data)
+}
+
+// ParseStore decodes profiles.toml's bytes, wherever they came from (this
+// machine's file, the model server's copy or the session's cache of it).
+// Empty bytes are what a missing file means: Store{Enabled: true}.
+func ParseStore(data []byte) (Store, error) {
 	var fs fileSchema
 	if _, err := toml.Decode(string(data), &fs); err != nil {
 		return Store{}, fmt.Errorf("parse profiles.toml: %w", err)

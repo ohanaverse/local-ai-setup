@@ -17,22 +17,27 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/survey"
 )
 
-// loadProfileStore is a seam for tests: production reads
-// ~/.config/agent-wt/profiles.toml (via profiles.Load); tests swap it so
-// no test depends on the developer's real file.
-var loadProfileStore = profiles.Load
-
 // precomputedProfiles carries a.profiles/a.profilesLoadErr/
-// a.profilesValidateErr (newApp() already loaded and validated
-// profiles.toml once at startup) through to applyProfileForLaunch, so a
-// launch never re-reads and re-parses the file a second time in the same
-// process. nil means "not precomputed" — every direct test call, and any
-// caller with no *app in scope — and applyProfileForLaunch falls back to
-// loadProfileStore()/profiles.Validate exactly as before.
+// a.profilesValidateErr (the command's one read of its profiles, through
+// profileSource, already parsed and validated) through to
+// applyProfileForLaunch, so a launch never reads its profiles a second time
+// in the same process. nil means no profile state at all: nothing matches
+// (no file is read; a session's profiles come only through the app). file
+// names profiles.toml in an error: where the text came from.
 type precomputedProfiles struct {
 	store       profiles.Store
 	loadErr     error
 	validateErr error
+	file        string
+}
+
+// fileName is the name an error gives profiles.toml: pp.file, or the plain
+// name.
+func (pp *precomputedProfiles) fileName() string {
+	if pp == nil || pp.file == "" {
+		return "profiles.toml"
+	}
+	return pp.file
 }
 
 // confirmProfile is a seam for tests: production asks on /dev/tty whether
@@ -159,7 +164,7 @@ func applyProfileForLaunch(cmd *exec.Cmd, agent string, m config.Model, cfg *con
 	selfHealAgentConfigContentTarget(agent, cmd.Dir)
 	rp, matched, perr := resolveLaunchProfile(agent, m, cfg, pp)
 	if perr != nil {
-		fmt.Fprintf(os.Stderr, "wt: profiles.toml: %v (profiles disabled for this launch)\n", perr)
+		fmt.Fprintf(os.Stderr, "wt: %s: %v (profiles disabled for this launch)\n", pp.fileName(), perr)
 		return noop, nil
 	}
 	if !matched {
@@ -192,18 +197,12 @@ func resolveLaunchProfile(agent string, m config.Model, cfg *config.Config, pp *
 	if m.ID == "" || m.Native || cfg == nil {
 		return profiles.ResolvedProfile{}, false, nil
 	}
-	var store profiles.Store
-	var perr error
-	if pp != nil {
-		store, perr = pp.store, pp.loadErr
-		if perr == nil {
-			perr = pp.validateErr
-		}
-	} else {
-		store, perr = loadProfileStore()
-		if perr == nil {
-			perr = profiles.Validate(store, agentProfileMechanisms, agentRequiredMechanism)
-		}
+	if pp == nil {
+		return profiles.ResolvedProfile{}, false, nil
+	}
+	store, perr := pp.store, pp.loadErr
+	if perr == nil {
+		perr = pp.validateErr
 	}
 	if perr != nil {
 		return profiles.ResolvedProfile{}, false, perr
