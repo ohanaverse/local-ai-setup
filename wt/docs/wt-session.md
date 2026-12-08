@@ -249,9 +249,18 @@ prints one line on stderr, once per process, from every command that asks the
 model server (launches, TUI picker launches included, `wt smoke`,
 `wt start|stop`, `wt job`, `wt usage`, `wt model list --server`), from the ping it already
 has (no extra request; nothing when the ping failed, the server reports no
-version, the client build is unstamped, or no model server is configured). A
-different commit says to run `wt update`; a server whose compatibility epoch
-the client lacks says so more strongly. Stdout is never touched, so `--json`
+version and no differing epoch, the client build is unstamped, or no model
+server is configured). A different commit says to run `wt update`; a server
+whose compatibility epoch the client lacks says so more strongly:
+
+```
+wt: warning: the model server runs v1.4-2-g0123456789ab, a different build than this client; update with 'wt update' (client) and 'wt-model update' (server)
+wt: warning: this client and the model server (v1.5, epoch 2) are incompatible; run 'wt update' (client) and 'wt-model update' (server) before relying on it
+```
+
+(Illustrative versions.) The server's version and commit are cleaned before
+they are printed (control and escape bytes dropped, line breaks folded to a
+space), so the line stays one line. Stdout is never touched, so `--json`
 output stays valid. Set `WT_NO_VERSION_WARN` to any non-empty value to
 silence it; `wt version` shows the comparison on demand.
 

@@ -116,3 +116,53 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("NotReported Describe = %q, want \"does not report a version\"", d)
 	}
 }
+
+// TestServerTextIsCleaned: a server's version and commit holding an ESC byte
+// or a newline reach neither Warning() nor Describe() (style guide M11: the
+// ping is untrusted text), whether the Result came from Compare or was built
+// directly, so the launch line stays one line and cannot drive the terminal.
+func TestServerTextIsCleaned(t *testing.T) {
+	local := buildinfo.Info{Version: "v1", Commit: commitA}
+	dirty := "v2\x1b[31m\nFAKE: line\r\x07"
+	ping := modelapi.Ping{Version: dirty, Commit: commitB + "\x1b]0;x\x07\n"}
+	results := map[string]Result{
+		"builds":       Compare(local, ping),
+		"epoch":        Compare(local, modelapi.Ping{Version: dirty, Commit: commitB, Epoch: modelapi.ClientServerEpoch + 1}),
+		"unknown":      Compare(buildinfo.Info{Version: "unknown"}, ping),
+		"match":        Compare(local, modelapi.Ping{Version: dirty, Commit: commitA}),
+		"direct build": {Kind: BuildsDiffer, Server: buildinfo.Info{Version: dirty}},
+		"direct epoch": {Kind: EpochDiffers, Server: buildinfo.Info{Version: dirty}, ServerEpoch: 2},
+	}
+	for name, r := range results {
+		for what, s := range map[string]string{"Warning": r.Warning(), "Describe": r.Describe()} {
+			if strings.ContainsAny(s, "\x1b\n\r\x07") {
+				t.Errorf("%s %s = %q, holds a control byte", name, what, s)
+			}
+		}
+		if !strings.HasPrefix(name, "direct") && strings.ContainsAny(r.Server.Version+r.Server.Commit, "\x1b\n\r\x07") {
+			t.Errorf("%s Server = %+v, holds a control byte", name, r.Server)
+		}
+	}
+	if k := results["builds"].Kind; k != BuildsDiffer {
+		t.Errorf("builds kind = %v, want BuildsDiffer", k)
+	}
+}
+
+// TestWarningFollowsTheStyleGuide: the launch line is a warning (M4:
+// "wt: warning: …") naming its commands in single quotes (M6), never
+// backticks; the `wt version` line takes no prefix. Why: every wt warning
+// reads the same way, and a script greps the prefix.
+func TestWarningFollowsTheStyleGuide(t *testing.T) {
+	srv := buildinfo.Info{Version: "v2", Commit: commitB}
+	for _, k := range []Kind{BuildsDiffer, EpochDiffers} {
+		r := Result{Kind: k, Server: srv, ServerEpoch: 2}
+		w := r.Warning()
+		if !strings.HasPrefix(w, "wt: warning: ") || strings.Contains(w, "`") ||
+			!strings.Contains(w, "'wt update'") || !strings.Contains(w, "'wt-model update'") {
+			t.Errorf("kind %v Warning = %q", k, w)
+		}
+		if d := r.Describe(); strings.HasPrefix(d, "wt:") {
+			t.Errorf("kind %v Describe = %q, takes no prefix", k, d)
+		}
+	}
+}
