@@ -96,6 +96,11 @@ check_prereqs() {
 learn_commit() {
     local top sha
     LOCAL_AI_COMMIT=${LOCAL_AI_COMMIT:-}
+    # A value from the environment reaches make's command line and the build stamp: anything but
+    # hex digits is ignored, as if unset (never a failed install).
+    case "$LOCAL_AI_COMMIT" in
+        (*[!0-9a-fA-F]*) LOCAL_AI_COMMIT="" ;;
+    esac
     [ -n "$LOCAL_AI_COMMIT" ] && return 0
     top=$(tar -tzf "$1" < /dev/null 2> /dev/null | awk 'NR==1 {print; exit}') || top=""
     sha=${top%%/*}

@@ -10,6 +10,10 @@ wt-model update [--check] [--yes]   # the same, then offers wt-model restart
 
 Both commands update a machine that has the repo checkout its binaries were
 built in (the build stamps the checkout's root; `wt version` shows the build).
+Only `make install` / `make install-all` stamp the root: a client installed
+with `make install-client` or `install.sh` updates by re-running `install.sh`
+(below); only a machine installed with `make install` / `install-all` updates
+from its checkout.
 The update is `make -C <checkout> install-all`: it rebuilds `wt`, `wt-session`
 and `wt-model`, installs them, and refreshes the `wt-repo-cleanup` skill for
 each agent found on `PATH`. The install removes each installed file before
@@ -38,8 +42,8 @@ answer is exit 2.
 
 ## A client with no checkout
 
-A binary with no usable checkout (a build installed by `install.sh`, a moved or
-deleted checkout: no executable `bin/update/wt` and no `Makefile` at the
+A binary with no usable checkout (a client built by `install.sh` or
+`make install-client`, which records none; a moved or deleted checkout: no executable `bin/update/wt` and no `Makefile` at the
 stamped root) updates through the installer instead. A usable checkout always
 wins; only `wt update` has this path, and `wt-model update` with no checkout
 exits 1 saying `wt-model` is not installed by `install.sh` and an update needs

@@ -29,24 +29,31 @@ BUILDINFO := github.com/ohanaverse/local-ai-setup/wt/internal/buildinfo
 # tarball unpacked inside another repository (HOME as a dotfiles repo) must not take that
 # repository's describe, commit or root.
 GIT_ROOT := $(shell top=$$(git rev-parse --show-toplevel 2>/dev/null) && [ "$$top" = "$$(cd .. && pwd -P)" ] && printf '%s' "$$top" || true)
-GIT_DESCRIBE := $(if $(GIT_ROOT),$(shell git describe --tags --always --dirty 2>/dev/null || true))
+# Both paths abbreviate a commit to 12 characters (git describe's g<sha> and LOCAL_AI_COMMIT's prefix).
+GIT_DESCRIBE := $(if $(GIT_ROOT),$(shell git describe --tags --always --dirty --abbrev=12 2>/dev/null || true))
 GIT_COMMIT := $(if $(GIT_ROOT),$(shell git rev-parse HEAD 2>/dev/null || true))
-BUILD_VERSION := $(or $(GIT_DESCRIBE),$(shell printf '%.7s' '$(LOCAL_AI_COMMIT)'))
+BUILD_VERSION := $(or $(GIT_DESCRIBE),$(shell printf '%.12s' '$(LOCAL_AI_COMMIT)'))
 BUILD_COMMIT := $(or $(GIT_COMMIT),$(LOCAL_AI_COMMIT))
 BUILD_DATE := $(shell date -u +%Y-%m-%d)
 # go splits -ldflags on spaces, so each -X value is single-quoted (a path with a space survives);
 # a value holding a single quote is left out of the stamp. The flags travel in the environment
-# ("$$WT_LDFLAGS" in the recipes) so the shell never re-reads them.
+# ("$$WT_LDFLAGS" in the recipes) so the shell never re-reads them. xflag takes the variable's
+# NAME and expands it inside, so a value holding a comma is not cut at it by $(call).
 SQ := '
-xflag = $(if $(findstring $(SQ),$(2)),,-X $(SQ)$(BUILDINFO).$(1)=$(2)$(SQ))
-export WT_LDFLAGS := $(call xflag,Version,$(BUILD_VERSION)) $(call xflag,Commit,$(BUILD_COMMIT)) \
-	$(call xflag,Built,$(BUILD_DATE)) $(call xflag,RepoRoot,$(GIT_ROOT)) $(call xflag,Ref,$(LOCAL_AI_REF))
+xflag = $(if $(findstring $(SQ),$($(2))),,-X $(SQ)$(BUILDINFO).$(1)=$($(2))$(SQ))
+export WT_LDFLAGS := $(call xflag,Version,BUILD_VERSION) $(call xflag,Commit,BUILD_COMMIT) \
+	$(call xflag,Built,BUILD_DATE) $(call xflag,Ref,LOCAL_AI_REF)
+# RepoRoot is stamped only by `build` (make install / install-all): `wt update` on such a build
+# updates from its checkout. A client (`build-client`: make install-client, install.sh) carries
+# none, so it updates by re-running install.sh into the directory it runs from, never with a
+# whole-machine install-all.
+export WT_LDFLAGS_ROOT := $(call xflag,RepoRoot,GIT_ROOT)
 
 build:                  # Build wt-session, wt (a copy of it) and wt-model
 	@echo "Building wt-session, wt and wt-model..."
-	go build -ldflags "$$WT_LDFLAGS" -o bin/wt-session ./cmd/wt-session
+	go build -ldflags "$$WT_LDFLAGS $$WT_LDFLAGS_ROOT" -o bin/wt-session ./cmd/wt-session
 	cp bin/wt-session bin/wt
-	go build -ldflags "$$WT_LDFLAGS" -o bin/wt-model ./cmd/wt-model
+	go build -ldflags "$$WT_LDFLAGS $$WT_LDFLAGS_ROOT" -o bin/wt-model ./cmd/wt-model
 ifeq ($(shell uname -s),Darwin)
 	@# Re-seal the ad-hoc code signature so AMFI doesn't SIGKILL the binary
 	@# on launch (a stale/drifted linker signature is rejected with

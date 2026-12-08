@@ -8,14 +8,18 @@ package buildinfo
 //
 //	-X github.com/ohanaverse/local-ai-setup/wt/internal/buildinfo.Version=v1-3-gabc1234
 var (
-	// Version is `git describe --tags --always --dirty`, or the short
-	// commit an installer passed for a tarball build.
+	// Version is `git describe --tags --always --dirty --abbrev=12`, or the
+	// first 12 characters of the commit an installer passed for a tarball
+	// build.
 	Version string
 	// Commit is the full commit sha the source came from.
 	Commit string
 	// Built is the UTC build date, YYYY-MM-DD.
 	Built string
-	// RepoRoot is the checkout the binary was built in; empty for a tarball.
+	// RepoRoot is the checkout the binary was built in, stamped only by
+	// `make install` / `install-all` (wt/Makefile's build target); empty for
+	// a client build (`make install-client`, install.sh), which updates
+	// through install.sh.
 	RepoRoot string
 	// Ref is the git ref an installer was asked for (LOCAL_AI_REF).
 	Ref string
