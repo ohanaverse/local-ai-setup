@@ -477,7 +477,7 @@ func (m *model) aliasesFrames() []tuilayout.ListFrame {
 			if spaced {
 				gap = "\n\n"
 			}
-			out := tabBar(m.theme, TabAliases) + gap
+			out := m.tabBar(TabAliases) + gap
 			if status != "" {
 				out += status + gap
 			}
@@ -561,10 +561,10 @@ func (m *model) aliasesView() string {
 		return m.syncDiffView()
 	}
 	if m.width <= 0 || m.height <= 0 {
-		return tabBar(m.theme, TabAliases)
+		return m.tabBar(TabAliases)
 	}
 	if !al.loaded {
-		return tabBar(m.theme, TabAliases) + "\n\n" + "Reading aliases..."
+		return m.tabBar(TabAliases) + "\n\n" + "Reading aliases..."
 	}
 	view := tuilayout.DrawnFrame(&al.list, m.height, m.aliasesFrames()...)(al.list.View())
 	status := m.aliasesStatus()
@@ -573,7 +573,7 @@ func (m *model) aliasesView() string {
 	}
 	// A status taller than the screen has it to itself, as on the Models tab.
 	dim := lipgloss.NewStyle().Foreground(m.theme.Token(themes.TokenDim))
-	return tuilayout.MessageAlone(tabBar(m.theme, TabAliases), status, editorkit.FitHints(m.width, aliasesHints), m.width, m.height, dim)
+	return tuilayout.MessageAlone(m.tabBar(TabAliases), status, editorkit.FitHints(m.width, aliasesHints), m.width, m.height, dim)
 }
 
 // aliasesPromptHints are the key hints under a y/N question.
@@ -582,7 +582,7 @@ var aliasesPromptHints = []string{"y yes · any other key no", "y · n"}
 // aliasPromptView is a question with the screen to itself.
 func (m *model) aliasPromptView(question string, hints []string) string {
 	dim := lipgloss.NewStyle().Foreground(m.theme.Token(themes.TokenDim))
-	return tuilayout.MessageAlone(tabBar(m.theme, TabAliases), editorkit.WrapText(question, m.width), editorkit.FitHints(m.width, hints), m.width, m.height, dim)
+	return tuilayout.MessageAlone(m.tabBar(TabAliases), editorkit.WrapText(question, m.width), editorkit.FitHints(m.width, hints), m.width, m.height, dim)
 }
 
 // aliasShrinkQuestion is the question over a save that makes the window
