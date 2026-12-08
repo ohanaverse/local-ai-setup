@@ -1184,9 +1184,15 @@ client copies on this machine
   setup left `~/.config/agent-wt/model-server.token`, which nothing reads.
 
 The fixed scan list is: the `[model-server]` token file (when it is another
-path), the remote client file, pi's `~/.pi/agent/models.json`, the slot
-profiles `~/.config/agent-wt/slot-profiles.toml` (the legacy or native-mode copy; it stays in the scan after `wt-model profile import`, which never deletes it) and
-`~/.config/agent-wt/config.toml`. Each file is read up to 4 MiB at each end
+path), the remote client file, pi's `~/.pi/agent/models.json`, the session's
+`~/.config/agent-wt/slot-profiles.toml`, `config.toml`, `profiles.toml` (the
+legacy or native-mode profile copies stay in the scan after `wt-model profile
+import`, which never deletes them) and `profiles-cache.json` (the session's
+cached copy of the server's profiles), the host's
+`~/.config/wt-model/profiles.toml` and `slot-profiles.toml` (a profile's `env`
+can carry the token), and their dated backups in `~/.config/wt-model/backups/`
+(`profiles.toml.bak-*`, `slot-profiles.toml.bak-*`; the directory is named in
+the checked list). Each file is read up to 4 MiB at each end
 (first and last); a larger or unreadable one is named as not fully scanned.
 Names only, never a line of any file.
 
