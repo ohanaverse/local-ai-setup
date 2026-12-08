@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/agents"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/buildinfo"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/cleanup"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
@@ -21,11 +22,6 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/worktree"
 	"github.com/spf13/cobra"
 )
-
-// version is set at build time via -ldflags:
-//
-//	go build -ldflags "-X main.version=1.2.3" ./cmd/wt-session
-var version = "0.1.0"
 
 // tuiRun is the entry point for the interactive TUI. It is a package-level
 // variable so tests can stub it (see TestWorktreeWithAgentWithoutModelShowsModelPicker)
@@ -408,7 +404,7 @@ func rootCmdWith(h hooks) *cobra.Command {
 			}
 
 			if showVersion {
-				fmt.Println("wt", version)
+				fmt.Println("wt", buildinfo.Current().String())
 				return nil
 			}
 
