@@ -32,7 +32,10 @@ func TestCompare(t *testing.T) {
 		{"epoch zero is not reported", local, modelapi.Ping{Version: "v1", Commit: commitA}, Match},
 		{"epoch equal", local, modelapi.Ping{Version: "v1", Commit: commitA, Epoch: modelapi.ClientServerEpoch}, Match},
 		{"no version", local, modelapi.Ping{}, NotReported},
-		{"local unknown", buildinfo.Info{Version: "unknown"}, modelapi.Ping{Version: "v1", Commit: commitA}, Unknown},
+		{"epoch differs, no version or commit", local, modelapi.Ping{Epoch: modelapi.ClientServerEpoch + 1}, EpochDiffers},
+		{"epoch differs, no version", local, modelapi.Ping{Commit: commitB, Epoch: modelapi.ClientServerEpoch + 1}, EpochDiffers},
+		{"epoch zero, no version (older server)", local, modelapi.Ping{}, NotReported},
+		{"local unknown", buildinfo.Info{Version: "unknown", Commit: commitA}, modelapi.Ping{Version: "v1", Commit: commitA}, Unknown},
 		{"ping commit empty", local, modelapi.Ping{Version: "v1"}, Unknown},
 		{"local commit empty", buildinfo.Info{Version: "v1"}, modelapi.Ping{Version: "v1", Commit: commitA}, Unknown},
 	}

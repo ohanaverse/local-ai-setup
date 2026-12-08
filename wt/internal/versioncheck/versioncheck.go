@@ -52,10 +52,10 @@ func Compare(local buildinfo.Info, p modelapi.Ping) Result {
 		ServerEpoch: p.Epoch,
 	}
 	switch {
-	case p.Version == "":
-		r.Kind = NotReported
 	case p.Epoch != 0 && p.Epoch != modelapi.ClientServerEpoch:
 		r.Kind = EpochDiffers
+	case p.Version == "":
+		r.Kind = NotReported
 	case !local.Known() || local.Commit == "" || p.Commit == "":
 		r.Kind = Unknown
 	case prefix(local.Commit) == prefix(p.Commit):
