@@ -25,20 +25,28 @@ SRCDIR := bin
 # tolerates no .git (a tarball build): then LOCAL_AI_COMMIT, from install.sh,
 # stands in, and with neither the binary reports "unknown".
 BUILDINFO := github.com/ohanaverse/local-ai-setup/wt/internal/buildinfo
-GIT_DESCRIBE := $(shell git describe --tags --always --dirty 2>/dev/null || true)
-GIT_COMMIT := $(shell git rev-parse HEAD 2>/dev/null || true)
-GIT_ROOT := $(shell git rev-parse --show-toplevel 2>/dev/null || true)
+# git is trusted only when wt/'s own repository holds it (its toplevel is wt/'s parent): a
+# tarball unpacked inside another repository (HOME as a dotfiles repo) must not take that
+# repository's describe, commit or root.
+GIT_ROOT := $(shell top=$$(git rev-parse --show-toplevel 2>/dev/null) && [ "$$top" = "$$(cd .. && pwd -P)" ] && printf '%s' "$$top" || true)
+GIT_DESCRIBE := $(if $(GIT_ROOT),$(shell git describe --tags --always --dirty 2>/dev/null || true))
+GIT_COMMIT := $(if $(GIT_ROOT),$(shell git rev-parse HEAD 2>/dev/null || true))
 BUILD_VERSION := $(or $(GIT_DESCRIBE),$(shell printf '%.7s' '$(LOCAL_AI_COMMIT)'))
 BUILD_COMMIT := $(or $(GIT_COMMIT),$(LOCAL_AI_COMMIT))
 BUILD_DATE := $(shell date -u +%Y-%m-%d)
-LDFLAGS := -X $(BUILDINFO).Version=$(BUILD_VERSION) -X $(BUILDINFO).Commit=$(BUILD_COMMIT) \
-	-X $(BUILDINFO).Built=$(BUILD_DATE) -X $(BUILDINFO).RepoRoot=$(GIT_ROOT) -X $(BUILDINFO).Ref=$(LOCAL_AI_REF)
+# go splits -ldflags on spaces, so each -X value is single-quoted (a path with a space survives);
+# a value holding a single quote is left out of the stamp. The flags travel in the environment
+# ("$$WT_LDFLAGS" in the recipes) so the shell never re-reads them.
+SQ := '
+xflag = $(if $(findstring $(SQ),$(2)),,-X $(SQ)$(BUILDINFO).$(1)=$(2)$(SQ))
+export WT_LDFLAGS := $(call xflag,Version,$(BUILD_VERSION)) $(call xflag,Commit,$(BUILD_COMMIT)) \
+	$(call xflag,Built,$(BUILD_DATE)) $(call xflag,RepoRoot,$(GIT_ROOT)) $(call xflag,Ref,$(LOCAL_AI_REF))
 
 build:                  # Build wt-session, wt (a copy of it) and wt-model
 	@echo "Building wt-session, wt and wt-model..."
-	go build -ldflags "$(LDFLAGS)" -o bin/wt-session ./cmd/wt-session
+	go build -ldflags "$$WT_LDFLAGS" -o bin/wt-session ./cmd/wt-session
 	cp bin/wt-session bin/wt
-	go build -ldflags "$(LDFLAGS)" -o bin/wt-model ./cmd/wt-model
+	go build -ldflags "$$WT_LDFLAGS" -o bin/wt-model ./cmd/wt-model
 ifeq ($(shell uname -s),Darwin)
 	@# Re-seal the ad-hoc code signature so AMFI doesn't SIGKILL the binary
 	@# on launch (a stale/drifted linker signature is rejected with
@@ -67,7 +75,7 @@ endif
 
 build-client:           # Build wt-session and wt (a copy of it); never wt-model
 	@echo "Building wt-session and wt..."
-	go build -ldflags "$(LDFLAGS)" -o bin/wt-session ./cmd/wt-session
+	go build -ldflags "$$WT_LDFLAGS" -o bin/wt-session ./cmd/wt-session
 	cp bin/wt-session bin/wt
 ifeq ($(shell uname -s),Darwin)
 	@# Same re-seal as `build`: AMFI rejects a stale linker signature.

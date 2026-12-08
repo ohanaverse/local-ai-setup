@@ -91,8 +91,8 @@ check_prereqs() {
 
 # learn_commit TARBALL -> sets LOCAL_AI_COMMIT to the full sha of the fetched source, or leaves it
 # empty. It is only stamped into the build as its identity, so a failure never fails the install.
-# The codeload tarball's top directory is local-ai-setup-<sha> when the ref resolved to a commit
-# (a sha or a tag's commit is named by the sha; a branch by its own name), else one API call asks.
+# codeload names the tarball top directory local-ai-setup-<sha> only for a commit ref; for a tag
+# or a branch it is local-ai-setup-<tag or branch>, and then one API call asks for the sha.
 learn_commit() {
     local top sha
     LOCAL_AI_COMMIT=${LOCAL_AI_COMMIT:-}
