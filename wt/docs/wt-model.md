@@ -792,7 +792,7 @@ warning says so), 1 a plain error or a refused file, 3 approval missing.
 What `apply` does not do: it **never removes** an alias the file omits (use
 `rm`), and it creates **no models**, no slot profile and no provider rows:
 register the targets first (`wt-model model add`, `wt-model cloud-sync`) and
-add a slot profile on each session machine with `wt profile slots add`.
+add a slot profile on this host with `wt-model profile slots add`.
 
 `rm` removes the aliases and, through the sync that follows, their rows; the
 models they target are not touched. It asks on the terminal (`--yes` skips;
@@ -847,13 +847,13 @@ redirect points at the old id: remove those with `alias rm --finished`
 first), the new id must not exist, and an alias that a redirect points at is
 not removed until the redirect is (`alias rm alias/new` names the redirects;
 one `rm` of both works in either order). `--dry-run` prints the plan and the
-rows the sync would write. The output ends with the line for the session
-machines, `next, on each machine that launches slot profiles: wt profile slots
-repoint alias/old alias/new`: `wt-model` cannot reach another machine's
-`slot-profiles.toml`, so [repointing](wt-agents/slot-profiles.md#repointing-a-renamed-alias)
+rows the sync would write. The output ends with the line `next, move the slot
+profiles that use it: wt-model profile slots repoint alias/old alias/new`: the
+one slot-profiles file lives in this host's wt-model home, but a rename never
+edits it, so [repointing](wt-agents/slot-profiles.md#repointing-a-renamed-alias)
 is explicit. A slot launch on a redirect prints `wt: note: alias/old is
-renamed to alias/new; run 'wt profile slots repoint alias/old alias/new'` and
-goes on. Once no profile uses the old id, `wt-model alias rm --finished`
+renamed to alias/new; run 'wt-model profile slots repoint alias/old alias/new'
+on the model server's host` and goes on. Once no profile uses the old id, `wt-model alias rm --finished`
 removes every redirect no client session uses (it keeps and names the ones in
 use; with the running server's sessions unreadable it refuses, exit 3,
 unless `--force-in-use`, which also removes redirects in use); a plain
@@ -1056,12 +1056,27 @@ The wt-model home holds the one copy of the two profile files that sessions
 pull from the model server: `profiles.toml` (automatic profiles) and
 `slot-profiles.toml` (slot profiles). `list` prints both. `on|off` switch
 automatic profiles for every session. `slots add|set|rm|repoint` take the
-same flags as `wt profile slots`, but they edit the host file, and a slot id
-must be a model or an alias of this host's registry (no model server is
-asked). Every edit keeps the file's comments, is checked against the agents'
+the flags `wt profile slots` used to take (it is now a pointer to these
+commands, exit 1), and they edit the host file; a slot id must be a model or
+an alias of this host's registry (no model server is asked). Every edit keeps the file's comments, is checked against the agents'
 capability tables (`internal/agentcaps`), backs the old file up into
 `<home>/backups` (the newest 20 are kept) and is refused when the file changed
 while the command ran. Exit 0 written, 1 nothing was changed.
+
+The same files are edited by the Profiles and Slot profiles tabs of
+`wt-model model` (tab order Models, Aliases, Profiles, Slot profiles, Setup):
+each lists the entries with their status, shows one in detail (environment
+keys only, never values) and offers add, edit and remove with a y/N prompt;
+the Profiles tab also toggles the global `enabled` switch. A save is refused,
+and the file read again, when its modification time changed since the tab read
+it.
+
+`wt-model serve` serves the two files' raw text at `GET /control/v1/profiles`
+([wt-model-server.md](wt-model-server.md)); a session with a model server
+fetches them at every launch. Anyone holding the server token can change what
+every session launches, and values are applied exactly as written.
+`wt profile list`, `show`, `status` and `slots usage|candidates` read the
+served copy on a session.
 
 `import` copies the session-side `~/.config/agent-wt/profiles.toml` and
 `slot-profiles.toml` (or the two files in `--from DIR`) into the home once.

@@ -8,12 +8,11 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
 )
 
-// The command-line half of a slot-profile edit, shared by `wt-model profile
-// slots add|set|rm|repoint` (host side, ids from the registry) and the
-// session's `wt profile slots` commands (ids from the model server's
-// catalog): the flag parsing, the patch a set builds and the Apply options.
-// The caller supplies the drivers (agentcaps.SlotDrivers on the host,
-// agents.SlotDrivers on the session) and the model ids, so this package
+// The command-line half of a slot-profile edit, used on the model host by
+// `wt-model profile slots add|set|rm|repoint` (ids from the registry; a
+// session's `wt profile slots` writes are pointers to them): the flag
+// parsing, the patch a set builds and the Apply options. The caller supplies
+// the drivers (agentcaps.SlotDrivers) and the model ids, so this package
 // links neither.
 
 // ParseKV splits a repeated "key=value" flag into pairs, in order.

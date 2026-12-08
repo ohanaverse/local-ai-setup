@@ -29,8 +29,8 @@ None — this is a reference doc, not a procedure.
 | `~/.config/agent-wt/models.conf` | you by hand (pre-wt bash era) | `wt` first-run migration (read-only input) | Legacy bash rotation config |
 | `~/.config/agent-wt/usage.jsonl` | `wt` | `wt` (the model picker's launch columns, `wt profile slots usage`) | Launch log ([06-wt-agents-and-models](06-wt-agents-and-models.md) §8) |
 | `~/.config/agent-wt/last-picked.state` | `wt` | `wt` | The row launched last, a model or a slot profile; the launcher's model picker takes its `> ` marker and starting cursor from it (the `wt smoke` and `wt start` pickers always open on their first row) |
-| `~/.config/agent-wt/slot-profiles.toml` | you by hand, or `wt profile slots add\|set\|rm` (backs up, validates) | `wt` | Slot profiles: named sets that map each of Claude Code's model slots to a registry model ([06-wt-agents-and-models](06-wt-agents-and-models.md) §10). Absent by default |
-| `~/.config/agent-wt/profiles.toml` | you by hand; `wt profile on\|off` sets its `enabled` line | `wt` | Local-model launch profiles ([06-wt-agents-and-models](06-wt-agents-and-models.md) §9). Absent by default; `profile-backups/` beside it holds wt's snapshots of the files a profile rewrites |
+| `~/.config/wt-model/slot-profiles.toml` | you by hand, or `wt-model profile slots add\|set\|rm\|repoint` and the Slot profiles tab of `wt-model model` (backs up, validates), on the model host | `wt-model serve` (serves it to sessions); `wt` (the served copy, or this file in native mode) | Slot profiles: named sets that map each of Claude Code's model slots to a registry model ([06-wt-agents-and-models](06-wt-agents-and-models.md) §10). Absent by default |
+| `~/.config/wt-model/profiles.toml` | you by hand; `wt-model profile on\|off` sets its `enabled` line, on the model host | `wt-model serve` (serves it to sessions); `wt` (the served copy, or this file in native mode) | Local-model launch profiles ([06-wt-agents-and-models](06-wt-agents-and-models.md) §9). Absent by default; `~/.config/agent-wt/profile-backups/` holds wt's snapshots of the files a profile rewrites |
 | `~/.config/agent-wt/survey.jsonl` | `wt` (the post-session survey, which is switched off) | nothing (`wt stats`, which reported it, is retired) | Recorded survey answers, a leftover: nothing writes or prunes the file while the survey is off, so it is left as it is (the 30-day pruning applies again only if the survey is switched back on) |
 | `~/Library/LaunchAgents/local.litellm.proxy.plist` | you, or wt (created when absent; one key rotated on request) — `wt-model setup`, [14-litellm-install-and-configuration](14-litellm-install-and-configuration.md) | launchd | LiteLLM proxy on :4000 |
 | `~/Library/LaunchAgents/local.wt-model.serve.plist` | wt (`wt-model setup`, local mode; a plist without wt's `managed by wt` marker is yours and is never overwritten) | launchd | `wt-model serve` at login. `WT_MODEL_LABEL=local.wt-model.<name>` makes setup, restart and token rotate use `<label>.plist` and that label instead, for a scratch run; a redirected `HOME` or `XDG_CONFIG_HOME` alone still reaches the real agent, and the LiteLLM job `local.litellm.proxy` is never redirected ([wt-model-server.md](../../wt/docs/wt-model-server.md#a-scratch-launchagent-label-wt_model_label)) |
@@ -271,10 +271,10 @@ Example (illustrative — your id will differ):
 profile/<name>
 ```
 
-### `~/.config/agent-wt/slot-profiles.toml`
+### `~/.config/wt-model/slot-profiles.toml`
 
-- **Owner:** you, by hand, or `wt profile slots add|set|rm`, the only wt commands that write it (each keeps a `slot-profiles.toml.bak-<stamp>` backup and validates first). Absent by default; a missing file means no profile rows.
-- **Consumers:** `wt` (the claude model picker, `-M profile/<name>`, `wt profile list`, `wt profile show`).
+- **Owner:** you, by hand, or `wt-model profile slots add|set|rm|repoint` and the Slot profiles tab of `wt-model model`, the only commands that write it, on the model host (each keeps a `backups/slot-profiles.toml.<stamp>` backup, the newest 20, and validates first; `slot-profiles.toml.lock` serializes writers). Absent by default; a missing file means no profile rows. `wt profile slots add|set|rm|repoint` on a session only points here (exit 1, changes nothing). `wt-model profile import` copies a file from the older `~/.config/agent-wt/` home once.
+- **Consumers:** `wt-model serve` serves its raw text at `GET /control/v1/profiles`; a session with a model server configured fetches it at every launch and reads no local copy (it caches the last good one in `~/.config/agent-wt/profiles-cache.json`, keyed by server URL, and labels it stale when used). Native or unset mode reads the file in `~/.config/agent-wt/` as before. `wt` uses it for the claude model picker, `-M profile/<name>`, `wt profile list` and `wt profile show`.
 - **Purpose:** slot profiles. Each `[[profile]]` names an agent, assigns a registry model id to some or all of the agent's model slots, and names the slot the session starts on.
 
 Shape (the ids are placeholders — take real ones from `wt-model model list`):
@@ -298,7 +298,7 @@ wt profile list                                # from: any dir, read-only
 wt profile show -A claude -M profile/<name>    # from: any dir; probes local providers, changes nothing
 ```
 
-Manage it with `wt profile slots add|set|rm|usage|candidates` (see [08 §8](08-maintenance-and-troubleshooting.md)).
+Manage it on the host with `wt-model profile slots add|set|rm|repoint`; review it with `wt profile slots usage|candidates` (see [08 §8](08-maintenance-and-troubleshooting.md)).
 
 Full reference: [wt/docs/wt-agents/slot-profiles.md](../../wt/docs/wt-agents/slot-profiles.md).
 
@@ -350,7 +350,7 @@ While the Ollama.app window is running, transient `application.com.electron.olla
 - **Legacy files are not config:** `~/.config/local-ai/config.yaml` and `~/.config/local-ai/families/*.yaml` are read by nothing (see "Left on disk, read by nothing" above), and `~/.config/agent-wt/models.conf` only by wt's first-run migration. Fix models in the new files, don't resurrect the old ones.
 - **Secrets on disk:** OpenRouter `api_key` values in `~/.config/litellm/config.yaml`; `OPENROUTER_API_KEY`, `LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY`, `UI_PASSWORD`, `DATABASE_URL` (the latter may embed the local Postgres password) in the litellm LaunchAgent plist; the LiteLLM API key in modelman's leftover `~/.config/local-ai/modelman.toml` ([08-maintenance-and-troubleshooting](08-maintenance-and-troubleshooting.md), "Files modelman left behind"), and the proxy's own api key in `~/.config/wt-model/litellm.key`. Redact before pasting any of them into issues, docs, or chats.
 - **Files appear on first run of their owner:** `themes.toml` only after the first `wt config theme set <name>`, `last-picked.state` / `usage.jsonl` after the first `wt` launch, `~/.config/local-ai/benchmarks/` after `llmbench run`, `scores.toml` and `~/.cache/local-ai/modeltiers/` after `modeltiers run`. Don't create them by hand.
-- Stray siblings are uninteresting: `config.toml.bak`, `*.plist.qwen3.8.bak`, `config.yaml.qwen3.8.bak` are manual backups; `usage.jsonl.lock`, `survey.jsonl.lock`, `config.toml.lock` and `slot-profiles.toml.lock` are wt's lock files, and `identity.toml.lock` in `~/.config/wt-model/` is the lock `wt-model identity add` takes on the overlay. An existing install may also still hold `refcount.jsonl` and `refcount.jsonl.lock` beside them (the in-use counting behind the old stop picker, replaced by the model server's client sessions); nothing reads or writes them any more and wt never deletes them — remove them by hand when you are ready.
+- Stray siblings are uninteresting: `config.toml.bak`, `*.plist.qwen3.8.bak`, `config.yaml.qwen3.8.bak` are manual backups; `usage.jsonl.lock`, `survey.jsonl.lock`, `config.toml.lock` and `slot-profiles.toml.lock` (in `~/.config/agent-wt/`) are wt's lock files; `profiles.toml.lock` and `slot-profiles.toml.lock` in `~/.config/wt-model/` are the host edit locks, and `identity.toml.lock` in `~/.config/wt-model/` is the lock `wt-model identity add` takes on the overlay. An existing install may also still hold `refcount.jsonl` and `refcount.jsonl.lock` beside them (the in-use counting behind the old stop picker, replaced by the model server's client sessions); nothing reads or writes them any more and wt never deletes them — remove them by hand when you are ready.
 
 ## Going deeper
 

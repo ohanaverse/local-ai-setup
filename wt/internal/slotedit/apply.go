@@ -66,7 +66,7 @@ type profKey struct{ agent, name string }
 //
 // The whole read-edit-write runs under a flock on <path>.lock
 // (config.WithFileLock), like every other read-modify-write wt performs:
-// two concurrent `wt profile slots` edits otherwise both start from the
+// two concurrent `wt-model profile slots` edits otherwise both start from the
 // same bytes, and the second rename silently drops the first edit.
 //
 // Apply refuses, leaving the file untouched and writing no backup, when the

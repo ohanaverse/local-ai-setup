@@ -1,6 +1,6 @@
 ---
 name: wt-manage-slot-profiles
-description: Keep Claude Code slot profiles (~/.config/agent-wt/slot-profiles.toml) healthy with `wt profile slots` - refresh the scores when stale, remove profiles no longer launched, propose better models for each slot, create new profiles (including an ollama/openrouter twin pair), research thinly scored models and smoke-test the chosen ones. Asks before every write. Use when the user wants to create, clean up or review slot profiles, asks which models to put in a slot, or says new models were released.
+description: Keep Claude Code slot profiles (~/.config/wt-model/slot-profiles.toml, on the model host) healthy with `wt profile slots` (review) and `wt-model profile slots` (writes) - refresh the scores when stale, remove profiles no longer launched, propose better models for each slot, create new profiles (including an ollama/openrouter twin pair), research thinly scored models and smoke-test the chosen ones. Asks before every write. Use when the user wants to create, clean up or review slot profiles, asks which models to put in a slot, or says new models were released.
 ---
 
 ## When to use
@@ -13,9 +13,9 @@ A slot profile gives each of Claude Code's four slots (`fable`, `opus`, `sonnet`
 
 Do the steps that fit the request, in this order. A plain "clean up my profiles" is steps 1-3; "make me a profile" is steps 1, 4, 5 and 6. Steps 2-4 change the file, so step 6 follows any of them.
 
-Every write goes through `wt profile slots add|set|rm`, which backs the file up (`slot-profiles.toml.bak-<stamp>`), keeps every other entry and comment byte for byte, checks slot ids against the registry and refuses a result that would leave a profile unusable. Each command prints the backup path and then the `wt profile list` slot section; read it, and stop and report if any profile there is not `ok`.
+**This skill needs the model host.** The profile files live in `~/.config/wt-model/` on the machine that runs `wt-model serve`, and every write is a `wt-model profile slots add|set|rm` command that runs there. On a session machine `wt profile slots add|set|rm|repoint` only print a pointer to those commands (exit 1, nothing changed), so when this session is not on the host, say so, do the read-only steps (`wt profile slots candidates|usage`, `wt profile list`) and ask the user to run each write on the host (or to start this skill there). Each write backs the file up (into `~/.config/wt-model/backups/`, newest 20), keeps every other entry and comment byte for byte, checks slot ids against the host's registry (models and `alias/<name>`; `wt-model model list`, `wt-model alias list`) and refuses a result that would leave a profile unusable or the file changed while the command ran. Each command prints the backup path and then the slot profile list; read it, and stop and report if any profile there is not `ok`.
 
-**With a model server** (the mode is local or remote: `[model-server]` in config.toml, or `WT_MODEL_URL` plus a token): `wt profile slots candidates|add|set` and `wt profile show -M profile/<name>` read the server's catalog and fail when it does not answer (exit 1; `add`/`set` say `nothing was changed` and leave the file alone). Tell the user the server is unreachable and stop; do not retry the write another way. `wt profile slots rm|usage` and `wt profile list` need no server. On such a machine a slot id must be a row of the server's catalog (a model or an `alias/<name>`; see `wt-model alias list` on the host), not of a local registry, and the scorer's refresh below runs on the model-server host: ask the user to run it there (or to say where it runs) instead of running it here. Exiting a launched profile ends its client session; the server stops an unused local model after its idle grace, so there is nothing to stop by hand. See `wt/docs/wt-agents/slot-profiles.md`, "On a client session (model server)".
+**With a model server** (the mode is local or remote: `[model-server]` in config.toml, or `WT_MODEL_URL` plus a token): `wt profile slots candidates` and `wt profile show -M profile/<name>` read the server's catalog and fail when it does not answer (exit 1). Tell the user the server is unreachable and stop. `wt profile slots usage` and `wt profile list` read the served copy of the profiles (or its cache, labelled stale). The scorer's refresh below runs on the model-server host: ask the user to run it there (or to say where it runs) instead of running it here when this is a session machine. Exiting a launched profile ends its client session; the server stops an unused local model after its idle grace, so there is nothing to stop by hand. See `wt/docs/wt-agents/slot-profiles.md`, "On a client session (model server)".
 
 ## 1 Freshness
 
@@ -51,7 +51,7 @@ Each element is `{name, launches_30d, last_launch, comment, slots}`. Usage histo
 Ask about each one separately ("Remove `<name>`?"). Remove only the ones the user confirms, one command per profile:
 
 ```bash
-wt profile slots rm <name>
+wt-model profile slots rm <name>
 ```
 
 `rm` also removes the comment block directly above the entry. A profile launched recently is not a removal candidate unless the user names it.
@@ -76,7 +76,7 @@ Propose a swap only when it gains something, and say what:
 Present the proposals for one profile as a short table (slot, current model, proposed model, label and score of each, price of each, reason), then ask which to apply. Apply the accepted ones with one command for that profile:
 
 ```bash
-wt profile slots set <name> --slot sonnet=<model-id> --slot haiku=<model-id>
+wt-model profile slots set <name> --slot sonnet=<model-id> --slot haiku=<model-id>
 ```
 
 `set` also takes `--default <slot|opusplan>`, `--context N` (the profile's own context window in tokens), `--env K=V` and `--unset-env K`. It cannot change the comment above the entry; if a swap makes that comment wrong, say so and leave the edit to the user.
@@ -94,14 +94,14 @@ Walk the user through the profile, one decision at a time:
 Show the full command and ask before running it:
 
 ```bash
-wt profile slots add <name> --slot fable=<model-id> --slot opus=<model-id> \
+wt-model profile slots add <name> --slot fable=<model-id> --slot opus=<model-id> \
   --slot sonnet=<model-id> --slot haiku=<model-id> --default sonnet \
   --env REMEMBER_MODEL=<cloud-model-id> --comment "Added <YYYY-MM-DD>: <reason>"
 ```
 
 Names are lowercase letters, digits and hyphens. `add` refuses a name already in the file.
 
-**Aliases as slot targets.** A slot may name an alias (`alias/<name>`: one id for a model or a priority group), which `candidates` does not rank: take the id from the user, and rate it by its targets. An alias and its own local target count as one local model (a profile may name one), a cloud-first group with a local fallback counts as cloud, and the alias's window is its own `context_window` when the registry gives it one, else the smallest of its targets' windows (a target with no stated window counts at the default 262144). To give an alias a window of its own, run `wt-model alias set <alias> --context-window N` on the host (`0` removes the override, and an alias with none reads the smallest over its targets); without `--target` the alias must exist and keeps its stored targets and orders. With `--target`, `set` replaces the whole target list, so read the current targets first with `wt-model alias list` (or `alias list --toml`) and restate every one of them with its `:ORDER`; a mistyped target re-points live routing. To move a profile to another alias, `wt profile slots set` it (the alias must exist; creating or re-pointing one is `wt-model alias set` on the host, not this skill).
+**Aliases as slot targets.** A slot may name an alias (`alias/<name>`: one id for a model or a priority group), which `candidates` does not rank: take the id from the user, and rate it by its targets. An alias and its own local target count as one local model (a profile may name one), a cloud-first group with a local fallback counts as cloud, and the alias's window is its own `context_window` when the registry gives it one, else the smallest of its targets' windows (a target with no stated window counts at the default 262144). To give an alias a window of its own, run `wt-model alias set <alias> --context-window N` on the host (`0` removes the override, and an alias with none reads the smallest over its targets); without `--target` the alias must exist and keeps its stored targets and orders. With `--target`, `set` replaces the whole target list, so read the current targets first with `wt-model alias list` (or `alias list --toml`) and restate every one of them with its `:ORDER`; a mistyped target re-points live routing. To move a profile to another alias, `wt-model profile slots set` it (after an alias rename, `wt-model profile slots repoint alias/old alias/new`) (the alias must exist; creating or re-pointing one is `wt-model alias set` on the host, not this skill).
 
 **Twin pair.** When the user wants to switch between ollama and openrouter by picking the other row in the picker, build two independent profiles named `<stem>-ollama` and `<stem>-openrouter`. The models need not be the same on both sides. Choose one side first (or start from an existing profile), then for each of its slot models run `wt profile slots candidates --near <that-model-id> --provider <the other provider> --json` and let the user pick each slot of the other side from those nearest-scoring models. Show both profiles side by side (slot, model, label, score, price) before writing, then run two `add` commands, each confirmed. Give both the same `default` and options, and a comment that names its twin.
 
@@ -138,7 +138,7 @@ A local model is started by smoke on the model server, and smoke asks nothing wh
 
 ## Rules
 
-- Never edit `slot-profiles.toml` by hand, and never write it with anything but `wt profile slots`. If the user asks for something those commands cannot do (an `args`, `wrapper` or `config_content` change, a comment edit), say so and leave the hand edit to them.
+- Never edit `slot-profiles.toml` by hand, and never write it with anything but `wt-model profile slots` on the host. If the user asks for something those commands cannot do (an `args`, `wrapper` or `config_content` change, a comment edit), say so and leave the hand edit to them.
 - Every write is shown and confirmed first. Removals are confirmed and run one profile at a time; review proposals are presented one profile at a time.
 - Open weights first and score first; price second.
 - Say plainly when confidence is low, a model is unrated, tool calling is unknown, or the scores are stale. Never present a subscription price as comparable with a per-token one.
