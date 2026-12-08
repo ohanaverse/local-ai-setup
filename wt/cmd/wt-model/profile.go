@@ -465,9 +465,13 @@ func runHostRepoint(w io.Writer, h *host, from, to string, dryRun bool) error {
 type importFile struct {
 	src, dst string
 	data     []byte
-	mode     os.FileMode
 	replaces bool // the target exists (only with --force)
 }
+
+// importMode is the mode an imported host file is written with, whatever
+// the source's: profile env can carry tokens, and slotedit.Apply keeps a
+// file's mode on every later edit.
+const importMode os.FileMode = 0o600
 
 func profileImportCmd(h *host) *cobra.Command {
 	var from string
@@ -572,6 +576,11 @@ func planImport(dir string, force bool) ([]importFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w; %s", err, importStill)
 		}
+		// Only a regular file is read (a symlink to one included: Stat
+		// follows it): a FIFO or a device would block the read or never end.
+		if !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s is not a regular file; %s", src, importStill)
+		}
 		data, err := os.ReadFile(src)
 		if err != nil {
 			return nil, fmt.Errorf("%w; %s", err, importStill)
@@ -588,7 +597,7 @@ func planImport(dir string, force bool) ([]importFile, error) {
 		if exists && !force {
 			return nil, fmt.Errorf("%s already exists: pass --force to replace it (it is backed up first); %s", p.dst, importStill)
 		}
-		plan = append(plan, importFile{src: src, dst: p.dst, data: data, mode: st.Mode().Perm(), replaces: exists})
+		plan = append(plan, importFile{src: src, dst: p.dst, data: data, replaces: exists})
 	}
 	if len(plan) == 0 {
 		return nil, fmt.Errorf("nothing to import: neither profiles.toml nor slot-profiles.toml is in %s", dir)
@@ -598,7 +607,7 @@ func planImport(dir string, force bool) ([]importFile, error) {
 
 // writeImport copies f under the target's lock: an existing target is
 // backed up first (only with force; one created since the plan is refused
-// without it) and the bytes land atomically with the source's mode.
+// without it) and the bytes land atomically with mode 0600 (importMode).
 func writeImport(f importFile, force bool) (backup string, err error) {
 	err = config.WithFileLock(f.dst+".lock", func() error {
 		_, serr := os.Stat(f.dst)
@@ -615,7 +624,7 @@ func writeImport(f importFile, force bool) (backup string, err error) {
 			}
 			backup = b
 		}
-		return config.WriteFileAtomic(f.dst, f.data, f.mode)
+		return config.WriteFileAtomic(f.dst, f.data, importMode)
 	})
 	return backup, err
 }

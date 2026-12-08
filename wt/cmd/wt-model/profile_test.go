@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -137,6 +138,74 @@ func TestImportDryRunWritesNothing(t *testing.T) {
 	}
 	assertMissing(t, profilehome.SlotPath())
 	assertMissing(t, profilehome.AutoPath())
+	// Nothing at all: not the home, no backups directory, no lock file.
+	homeDir := filepath.Dir(profilehome.SlotPath())
+	assertMissing(t, homeDir)
+	assertMissing(t, filepath.Join(homeDir, "backups"))
+	assertMissing(t, profilehome.SlotPath()+".lock")
+	assertMissing(t, profilehome.AutoPath()+".lock")
+}
+
+// TestImportWritesMode0600 checks that an import writes the host file 0600
+// whatever the source's mode: profile env can carry tokens, and a 0666
+// source must not leave the one copy every session launches from writable by
+// group or world (later edits keep the file's mode).
+func TestImportWritesMode0600(t *testing.T) {
+	h, _ := profileHost(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "profiles.toml")
+	writeFile(t, src, importAuto)
+	if err := os.Chmod(src, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := execWTModel(t, h, "profile", "import", "--from", dir, "--yes"); err != nil {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+	st, err := os.Stat(profilehome.AutoPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Mode().Perm(); got != 0o600 {
+		t.Errorf("host file mode = %o, want 600", got)
+	}
+}
+
+// TestImportRefusesNonRegularSource checks that a source that is not a
+// regular file (here a FIFO named profiles.toml) is refused with exit 1
+// before it is read: reading a FIFO blocks the import forever.
+func TestImportRefusesNonRegularSource(t *testing.T) {
+	h, _ := profileHost(t)
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "profiles.toml"), 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	_, _, err := execWTModel(t, h, "profile", "import", "--from", dir, "--yes")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v (code %d), want exit 1", err, exitcode.Of(err))
+	}
+	if !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("err = %v, want it to say the source is not a regular file", err)
+	}
+	assertMissing(t, profilehome.AutoPath())
+}
+
+// TestImportReadsThroughASymlink checks that a source that is a symlink to a
+// regular file is still read (only the source's kind is judged, through the
+// link), and the host file is a regular file holding its bytes.
+func TestImportReadsThroughASymlink(t *testing.T) {
+	h, _ := profileHost(t)
+	dir := t.TempDir()
+	real := filepath.Join(t.TempDir(), "real.toml")
+	writeFile(t, real, importAuto)
+	if err := os.Symlink(real, filepath.Join(dir, "profiles.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := execWTModel(t, h, "profile", "import", "--from", dir, "--yes"); err != nil {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+	if got := mustRead(t, profilehome.AutoPath()); got != importAuto {
+		t.Errorf("host file = %q, want the linked file's bytes", got)
+	}
 }
 
 // TestImportWithoutYesExits3 checks that an import with no --yes and no

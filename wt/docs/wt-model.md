@@ -1081,8 +1081,10 @@ served copy on a session.
 `import` copies the session-side `~/.config/agent-wt/profiles.toml` and
 `slot-profiles.toml` (or the two files in `--from DIR`) into the home once.
 It never merges. A target that exists is refused unless `--force`, which backs
-it up first. A source that is not valid TOML stops the whole import, and that
-is the only check it makes. The source files are never changed or deleted.
+it up first. A source that is not a regular file (a symlink to one is read) or
+not valid TOML stops the whole import; those are the only checks it makes.
+The host files are written mode 0600 whatever the source's mode (profile
+`env` can carry tokens). The source files are never changed or deleted.
 Start with `--dry-run`. Without `--yes` it asks on the terminal. Exit 0
 copied, 1 refused or failed, 3 approval missing.
 
