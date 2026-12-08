@@ -432,6 +432,22 @@ These run with no model server configured:
 - `wt litellm status|set` (the proxy pair's twins, below), and every
   pointer to a command that moved to `wt-model` (below).
 
+## wt version
+
+`wt version [--json]` prints this client's build (`wt <version> (<commit>, <date>)`,
+the same text as `wt --version`), then asks the configured model server for
+its build through the ping alone and says whether they match. It starts no
+client session, registers nothing and never opens the first-run mode screen:
+native mode, or no mode chosen, is "no server" and only the client line
+prints (exit 0).
+
+Exit 0 whatever the comparison says (a different build, an epoch mismatch, a
+server that "does not report a version", an unstamped build are information),
+1 when a configured server cannot be asked (the error names the reason).
+`--json` prints `{"version":1,"client":{version,commit,built},"server":{version,commit,epoch}|null,"result":R,"message":"…"}`
+with `result` one of `match`, `builds_differ`, `epoch_differs`, `not_reported`,
+`unknown`, `no_server`, `unreachable` (`server` is null for the last two).
+
 ## wt token import
 
 `wt token import` is the client half of the token lifecycle (#790): it saves

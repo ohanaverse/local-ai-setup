@@ -1039,6 +1039,14 @@ through the server. Exit 0 when the report was printed, 1 for a bad `--since`
 or usage it could not read (the chains still print, with no counts). Flags,
 the reading guide, the JSON document and exit codes: [wt-usage.md](wt-usage.md).
 
+## `wt-model version`
+
+`wt-model version [--json]` prints this binary's build and the client-server
+compatibility epoch its ping reports (the same values `wt version` compares
+against). It reads nothing from the machine and starts nothing. `--json`
+prints `{"version":1,"build":{version,commit,built},"epoch":N}`. Exit 0.
+`wt-model --version` still prints the build line alone.
+
 ## `wt-model gateway`
 
 ```text
