@@ -21,7 +21,8 @@ raw text at `GET /control/v1/profiles`. A session with a model server
 configured fetches them at every launch (first, 2 s timeout, no TTL) and reads
 no local profile file; it caches the last good copy in
 `~/.config/agent-wt/profiles-cache.json`, keyed by the server URL, and uses it
-with a stale label when the server does not answer. Native or unset mode reads
+with a stale label when the server does not answer (a copy the host could not
+fully read is used but not cached). Native or unset mode reads
 `~/.config/agent-wt/profiles.toml` as before, and a server that predates the
 endpoint (404) makes a session read the local files once, with a note.
 `WT_PROFILES=off` switches automatic profiles off for one run. Anyone holding

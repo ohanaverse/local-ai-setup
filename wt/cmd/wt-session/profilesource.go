@@ -116,8 +116,12 @@ func (a *app) readProfileSource(ctx context.Context) profileSource {
 		return cachedProfileSource(ms.ep.URL, whyBadAnswer, fmt.Errorf("profiles_version %d is not one this wt reads, %d", v, modelapi.ProfilesVersion))
 	}
 	src := profileSource{Auto: []byte(doc.Automatic.Text), Slots: []byte(doc.Slots.Text), Origin: originServer}
-	if werr := profiles.WriteCache(profiles.Cache{URL: ms.ep.URL, Automatic: doc.Automatic.Text, Slots: doc.Slots.Text}); werr != nil {
-		src.Notes = append(src.Notes, fmt.Sprintf("wt: note: could not cache the model server's profiles: %v", werr))
+	// A document the host could not fully read is used but not cached: it
+	// would replace a good cached copy with an empty or partial one.
+	if !hasReadProblem(doc) {
+		if werr := profiles.WriteCache(profiles.Cache{URL: ms.ep.URL, Automatic: doc.Automatic.Text, Slots: doc.Slots.Text}); werr != nil {
+			src.Notes = append(src.Notes, fmt.Sprintf("wt: note: could not cache the model server's profiles: %v", werr))
+		}
 	}
 	for _, p := range doc.Problems {
 		src.Notes = append(src.Notes, "wt: warning: the model server's profiles: "+p)
@@ -126,6 +130,23 @@ func (a *app) readProfileSource(ctx context.Context) profileSource {
 		src.Notes = append(src.Notes, n)
 	}
 	return src
+}
+
+// hasReadProblem reports whether doc carries a read problem for either file:
+// a problem naming the file ("profiles.toml: ...", "slot-profiles.toml:
+// ...", as the host words them) while that file's text is empty. A file the
+// host could not read is served empty; one that does not parse keeps its
+// text (and an empty file parses), so its problem is not a read problem.
+func hasReadProblem(doc modelapi.ProfileDoc) bool {
+	for _, p := range doc.Problems {
+		switch {
+		case strings.HasPrefix(p, "profiles.toml:") && doc.Automatic.Text == "":
+			return true
+		case strings.HasPrefix(p, "slot-profiles.toml:") && doc.Slots.Text == "":
+			return true
+		}
+	}
+	return false
 }
 
 // noAnswer reports whether err means the model server did not answer at all

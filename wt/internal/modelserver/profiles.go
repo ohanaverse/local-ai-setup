@@ -2,6 +2,7 @@ package modelserver
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
@@ -40,7 +41,12 @@ func defaultProfiles() func() modelapi.ProfileDoc {
 			Problems:        append([]string{}, d.Problems...),
 		}
 		if d.Automatic == "" && d.Slots == "" && len(d.Problems) > 0 && last != nil {
-			return *last
+			// The last good copy, saying so and why, on a copy: last itself
+			// stays as it was read, so the note is never said twice.
+			kept := *last
+			kept.Problems = append(append([]string{}, last.Problems...),
+				"serving the last good copy: "+strings.Join(d.Problems, "; "))
+			return kept
 		}
 		last = &doc
 		return doc

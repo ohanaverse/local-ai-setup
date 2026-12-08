@@ -642,6 +642,45 @@ func TestResetModelCachesRereadsTheProfiles(t *testing.T) {
 	}
 }
 
+// TestReadProblemKeepsTheCachedCopy verifies a served document that carries
+// a read problem for either file (the host could not read it, so its text
+// is empty) is used but not cached: caching it would replace a good cached
+// copy with an empty or partial one, which the next launch without a server
+// answer would then use. A parse problem keeps the file's text, so that
+// document is cached as served.
+func TestReadProblemKeepsTheCachedCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		doc       modelapi.ProfileDoc
+		wantCache string // the cached Automatic text afterwards
+	}{
+		{"read problem, automatic", modelapi.ProfileDoc{ProfilesVersion: 1, Slots: modelapi.ProfileFile{Text: srcSlotText},
+			Problems: []string{"profiles.toml: open profiles.toml: permission denied"}}, srcAutoText},
+		{"read problem, slots", modelapi.ProfileDoc{ProfilesVersion: 1, Automatic: modelapi.ProfileFile{Text: "enabled = false\n"},
+			Problems: []string{"slot-profiles.toml: read slot-profiles.toml: is a directory"}}, srcAutoText},
+		{"parse problem", modelapi.ProfileDoc{ProfilesVersion: 1, Automatic: modelapi.ProfileFile{Text: "[[profiles\n"},
+			Problems: []string{"profiles.toml: not valid TOML: line 1: unexpected EOF"}}, "[[profiles\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeModelServer(t)
+			doc := tc.doc
+			f.Profiles = &doc
+			a := lazyProfileApp(t, f)
+			if err := profiles.WriteCache(profiles.Cache{URL: f.URL, Automatic: srcAutoText, Slots: srcSlotText}); err != nil {
+				t.Fatal(err)
+			}
+			captureStderr(t)
+			src := a.profileSource(context.Background())
+			if src.Origin != "server" || string(src.Auto) != doc.Automatic.Text {
+				t.Errorf("source = %+v, want the served document", src)
+			}
+			if c, _ := profiles.ReadCache(f.URL); c.Automatic != tc.wantCache {
+				t.Errorf("cached automatic = %q, want %q", c.Automatic, tc.wantCache)
+			}
+		})
+	}
+}
+
 // TestProblemsPrintedAsWarnings verifies the host's own read or parse
 // problems reach the session as warnings, once, like a broken local file's.
 func TestProblemsPrintedAsWarnings(t *testing.T) {

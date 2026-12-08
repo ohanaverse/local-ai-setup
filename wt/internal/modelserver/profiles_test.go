@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
@@ -74,4 +76,107 @@ func TestProfilesEndpointMissingFiles(t *testing.T) {
 	if doc.Automatic.Text != "" || doc.Slots.Text != "" {
 		t.Fatalf("doc %+v", doc)
 	}
+}
+
+// writeProfileFiles writes both host profile files in the current wt-model
+// home, each under its lock and atomically, as the real writers do.
+func writeProfileFiles(t *testing.T, auto, slots string) {
+	t.Helper()
+	for _, f := range []struct{ path, text string }{{profilehome.AutoPath(), auto}, {profilehome.SlotPath(), slots}} {
+		if err := config.WithFileLock(f.path+".lock", func() error {
+			return config.WriteFileAtomic(f.path, []byte(f.text), 0o600)
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// TestProfilesLastGoodCopySaysSo pins that when neither file can be read the
+// last good copy is served with one problem saying so and why, and that the
+// note goes on a copy: asked again, the answer carries it once, not twice.
+// Without it a session would take a copy the host can no longer read for
+// the current one.
+func TestProfilesLastGoodCopySaysSo(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := os.MkdirAll(config.ModelHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const auto, slots = "enabled = true\n", "# slots\n"
+	writeProfileFiles(t, auto, slots)
+	read := defaultProfiles()
+	if d := read(); d.Automatic.Text != auto || len(d.Problems) != 0 {
+		t.Fatalf("first read %+v", d)
+	}
+	// Both files become unreadable: a directory where each file was.
+	for _, p := range []string{profilehome.AutoPath(), profilehome.SlotPath()} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 2 {
+		d := read()
+		if d.Automatic.Text != auto || d.Slots.Text != slots {
+			t.Fatalf("read %d: %+v, want the last good texts", i, d)
+		}
+		n := 0
+		for _, p := range d.Problems {
+			if strings.HasPrefix(p, "serving the last good copy: ") && strings.Contains(p, "profiles.toml") {
+				n++
+			}
+		}
+		if n != 1 || len(d.Problems) != 1 {
+			t.Errorf("read %d: problems = %q, want one saying the last good copy is served and why", i, d.Problems)
+		}
+	}
+}
+
+// TestProfilesConcurrentWritesServeWholeCopies pins that requests served
+// while the files are replaced (under their lock, atomically, as the
+// writers do) each get a whole old or a whole new copy of every file, never
+// a torn or empty one: a session caches what it is served.
+func TestProfilesConcurrentWritesServeWholeCopies(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := os.MkdirAll(config.ModelHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	autos := []string{"enabled = true\n# old " + strings.Repeat("a", 4096) + "\n", "enabled = false\n# new " + strings.Repeat("b", 8192) + "\n"}
+	slotsV := []string{"# old slots " + strings.Repeat("c", 4096) + "\n", "# new slots " + strings.Repeat("d", 8192) + "\n"}
+	writeProfileFiles(t, autos[0], slotsV[0])
+	d := (&fakeLife{snap: serverSnap()}).deps(serverCfg())
+	d.Profiles = defaultProfiles()
+	_, ts := newTestServerDeps(t, d, nil)
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			writeProfileFiles(t, autos[i%2], slotsV[i%2])
+		}
+	}()
+	for i := range 50 {
+		st, b := call(t, ts, "GET", "/control/v1/profiles", "")
+		if st != 200 {
+			t.Fatalf("request %d: status %d %s", i, st, b)
+		}
+		var doc modelapi.ProfileDoc
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(autos, doc.Automatic.Text) || !slices.Contains(slotsV, doc.Slots.Text) || len(doc.Problems) != 0 {
+			t.Errorf("request %d: a torn or partial copy (automatic %d bytes, slots %d bytes, problems %q)",
+				i, len(doc.Automatic.Text), len(doc.Slots.Text), doc.Problems)
+		}
+	}
+	close(done)
+	wg.Wait()
 }

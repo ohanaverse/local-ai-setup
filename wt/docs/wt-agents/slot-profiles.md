@@ -49,7 +49,8 @@ launch of Claude Code, are outside that support.
 and a session with a model server configured fetches it at every launch (first
 thing, 2 s timeout, no TTL), reading no local profile file; the last good copy
 is cached in `~/.config/agent-wt/profiles-cache.json` keyed by the server URL
-and used, labelled stale, when the server does not answer. Native or unset mode
+and used, labelled stale, when the server does not answer (a copy the host
+could not fully read is used but not cached). Native or unset mode
 reads `~/.config/agent-wt/slot-profiles.toml` as before, and a server that
 predates the endpoint (404) makes a session read that local file once, with a
 note. Editing the host file by hand is always valid. wt itself changes it only
