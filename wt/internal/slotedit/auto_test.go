@@ -39,13 +39,87 @@ func mustParseStore(t *testing.T, out []byte) profiles.Store {
 
 // autoCheck is the check a host caller passes: every profile's mechanisms
 // must be ones its agent declares, as the session's own validation says.
-func autoCheck(st profiles.Store) error {
-	return profiles.Validate(st, func(agent string) []profiles.Mechanism {
+func autoCheck(i int, p profiles.Profile) error {
+	return profiles.ValidateEntry(i, p, func(agent string) []profiles.Mechanism {
 		if pc, ok := agents.ByName(agent).(profiles.ProfileCapable); ok {
 			return pc.ProfileMechanisms()
 		}
 		return nil
 	}, nil)
+}
+
+// brokenFixture is auto_profiles.toml with one entry already invalid (a
+// claude profile with a wrapper, a mechanism claude does not declare) at
+// index 1.
+func brokenFixture(t *testing.T) string {
+	t.Helper()
+	return replaceOnce(t, readTestdata(t, "auto_profiles.toml"),
+		"agent = \"claude\"\nmatch = \"location\"\nlocation = \"local\"\n",
+		"agent = \"claude\"\nmatch = \"location\"\nlocation = \"local\"\nwrapper = { binary = \"w\", args_template = [\"{{args}}\"] }\n")
+}
+
+// TestCheckAutoRefusesOnlyNewProblems checks that an entry already invalid in
+// the file blocks no unrelated edit (the slot side's "was usable before, not
+// now" rule): the master switch still flips and another entry can still be
+// removed, the bad entry itself can be removed, but adding a second invalid
+// entry is refused, naming the new entry's index. Otherwise one typo would
+// freeze every edit until it was fixed in the same write.
+func TestCheckAutoRefusesOnlyNewProblems(t *testing.T) {
+	broken := brokenFixture(t)
+	opts := Options{Auto: true, CheckAuto: autoCheck}
+
+	p := setup(t, broken)
+	if _, err := Apply(p, func(b []byte) ([]byte, error) { return SetEnabled(b, false) }, opts); err != nil {
+		t.Fatalf("SetEnabled with an old invalid entry: %v", err)
+	}
+	p = setup(t, broken)
+	if _, err := Apply(p, func(b []byte) ([]byte, error) { return RemoveAuto(b, 0) }, opts); err != nil {
+		t.Fatalf("removing another entry (indices shift): %v", err)
+	}
+	p = setup(t, broken)
+	if _, err := Apply(p, func(b []byte) ([]byte, error) { return RemoveAuto(b, 1) }, opts); err != nil {
+		t.Fatalf("removing the invalid entry: %v", err)
+	}
+	if st := mustParseStore(t, mustRead(t, p)); len(st.Profiles) != 2 || st.Profiles[1].Agent != "codex" {
+		t.Errorf("after removing the invalid entry: %+v", st.Profiles)
+	}
+
+	p = setup(t, broken)
+	_, err := Apply(p, func(b []byte) ([]byte, error) {
+		return AddAuto(b, AutoProfile{Profile: profiles.Profile{
+			Agent: "opencode", Match: "location", Location: "local", Args: []string{"-x"},
+		}})
+	}, opts)
+	if err == nil || !strings.Contains(err.Error(), `profiles.toml[3]`) || !strings.Contains(err.Error(), `does not support mechanism "args"`) {
+		t.Fatalf("a second invalid entry: err = %v", err)
+	}
+	if strings.Contains(err.Error(), "profiles.toml[1]") {
+		t.Errorf("the refusal blames the old entry too: %v", err)
+	}
+	assertUntouched(t, p, broken)
+
+	// A copy of the old invalid entry is a new problem: one old entry
+	// excuses one new one.
+	p = setup(t, broken)
+	_, err = Apply(p, func(b []byte) ([]byte, error) {
+		return AddAuto(b, AutoProfile{Profile: profiles.Profile{
+			Agent: "claude", Match: "location", Location: "local",
+			Wrapper: &profiles.WrapperSpec{Binary: "w", ArgsTemplate: []string{"{{args}}"}},
+		}})
+	}, opts)
+	if err == nil || !strings.Contains(err.Error(), `profiles.toml[3]`) {
+		t.Fatalf("a duplicate of the invalid entry: err = %v", err)
+	}
+	assertUntouched(t, p, broken)
+}
+
+func mustRead(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // TestApplyKeepsComments runs each automatic-profile edit through Apply on a

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -35,10 +36,15 @@ type Options struct {
 	// not gain an unknown key, and must pass CheckAuto when it is set.
 	// Drivers, ModelIDs and Target are not used.
 	Auto bool
-	// CheckAuto judges the re-parsed automatic profiles (typically
-	// profiles.Validate against the agents' mechanisms); its error refuses
-	// the edit. nil checks nothing beyond the parse.
-	CheckAuto func(profiles.Store) error
+	// CheckAuto judges one automatic profile, the one at index i of the
+	// edited file. The host writers (the wt-model profile commands and the
+	// Profiles tab) set it to profiles.ValidateEntry against the agents'
+	// mechanisms; nil checks nothing beyond the parse. Apply refuses only a
+	// problem the edit makes: an entry that fails is excused when the old
+	// file holds an identical entry (each old entry excuses one new one), so
+	// a profile already broken blocks no unrelated edit, the way a slot
+	// profile that was not usable before may stay so.
+	CheckAuto func(i int, p profiles.Profile) error
 }
 
 // ErrChanged is Apply's refusal when the file changed since the caller read
@@ -65,8 +71,8 @@ type profKey struct{ agent, name string }
 // it gains a key the schema does not name. For a slot file it also refuses
 // when Target is not usable; a slot of Target names an id outside ModelIDs;
 // or a profile still present (matched by agent and name) was usable before
-// and is not now. For an automatic file (Auto) it refuses what CheckAuto
-// refuses.
+// and is not now. For an automatic file (Auto) it refuses an entry CheckAuto
+// fails that the old file did not already hold.
 func Apply(path string, edit func([]byte) ([]byte, error), o Options) (backup string, err error) {
 	inHome := underModelHome(path)
 	homePath := path // profilehome.Backup names the backup after the path the caller gave
@@ -146,7 +152,8 @@ func checkSlots(old, newData []byte, o Options) error {
 
 // checkAuto re-parses an automatic-profiles file's new text with
 // profiles.ParseStore, refuses a key the schema does not name that the old
-// text did not have, and runs o.CheckAuto.
+// text did not have, and runs o.CheckAuto on each entry, refusing only the
+// failures the old file does not already hold (newAutoProblems).
 func checkAuto(old, newData []byte, o Options) error {
 	after, err := profiles.ParseStore(newData)
 	if err != nil {
@@ -166,10 +173,44 @@ func checkAuto(old, newData []byte, o Options) error {
 	if len(added) > 0 {
 		return fmt.Errorf("edit adds unknown keys: %v", added)
 	}
-	if o.CheckAuto != nil {
-		return o.CheckAuto(after)
+	if o.CheckAuto == nil {
+		return nil
 	}
-	return nil
+	before, err := profiles.ParseStore(old)
+	if err != nil {
+		before = profiles.Store{} // a broken old file has nothing to compare against
+	}
+	return newAutoProblems(before, after, o.CheckAuto)
+}
+
+// newAutoProblems runs check on every entry of after and returns the
+// failures the edit made, joined by "; " as profiles.Validate joins them. A
+// failing entry is excused when before holds an identical entry not yet
+// used to excuse another, so an unchanged broken entry passes wherever the
+// edit moved it, and a copy of it does not.
+func newAutoProblems(before, after profiles.Store, check func(int, profiles.Profile) error) error {
+	used := make([]bool, len(before.Profiles))
+	var problems []string
+	for i, p := range after.Profiles {
+		err := check(i, p)
+		if err == nil {
+			continue
+		}
+		excused := false
+		for j, q := range before.Profiles {
+			if !used[j] && reflect.DeepEqual(p, q) {
+				used[j], excused = true, true
+				break
+			}
+		}
+		if !excused {
+			problems = append(problems, err.Error())
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(problems, "; "))
 }
 
 // autoUnknown lists the keys of a profiles.toml text that its schema does not
