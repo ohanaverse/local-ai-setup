@@ -80,6 +80,23 @@ func TestWarning(t *testing.T) {
 	}
 }
 
+// TestEpochWordingWithoutServerVersion: a server of unknown build omits its
+// version but still sends its epoch; the launch warning and `wt version`
+// must name it "an unreported build", never print an empty name.
+func TestEpochWordingWithoutServerVersion(t *testing.T) {
+	r := Result{Kind: EpochDiffers, ServerEpoch: 2}
+	for name, s := range map[string]string{"Warning": r.Warning(), "Describe": r.Describe()} {
+		if !strings.Contains(s, "an unreported build") {
+			t.Errorf("%s = %q, want \"an unreported build\"", name, s)
+		}
+		for _, bad := range []string{"(,", " ( ", "  "} {
+			if strings.Contains(s, bad) {
+				t.Errorf("%s = %q, contains %q", name, s, bad)
+			}
+		}
+	}
+}
+
 // TestDescribe: `wt version` prints a line for every kind, naming the server
 // build when there is one.
 func TestDescribe(t *testing.T) {

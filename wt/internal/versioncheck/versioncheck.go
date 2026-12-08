@@ -72,9 +72,18 @@ func (r Result) Warning() string {
 	case BuildsDiffer:
 		return fmt.Sprintf("wt: the model server runs %s, a different build than this client; update with `wt update` (client) and `wt-model update` (server)", r.Server.Version)
 	case EpochDiffers:
-		return fmt.Sprintf("wt: this client and the model server (%s, epoch %d) are incompatible; run `wt update` (client) and `wt-model update` (server) before relying on it", r.Server.Version, r.ServerEpoch)
+		return fmt.Sprintf("wt: this client and the model server (%s, epoch %d) are incompatible; run `wt update` (client) and `wt-model update` (server) before relying on it", r.serverName(), r.ServerEpoch)
 	}
 	return ""
+}
+
+// serverName is the server's version, or "an unreported build" when its ping
+// carried none (a server of unknown build still sends its epoch).
+func (r Result) serverName() string {
+	if r.Server.Version == "" {
+		return "an unreported build"
+	}
+	return r.Server.Version
 }
 
 // Describe is the server half of the `wt version` output, for every kind.
@@ -85,7 +94,7 @@ func (r Result) Describe() string {
 	case BuildsDiffer:
 		return "model server: " + r.Server.Version + " (a different build than this client)"
 	case EpochDiffers:
-		return fmt.Sprintf("model server: %s (incompatible: server epoch %d, client epoch %d)", r.Server.Version, r.ServerEpoch, modelapi.ClientServerEpoch)
+		return fmt.Sprintf("model server: %s (incompatible: server epoch %d, client epoch %d)", r.serverName(), r.ServerEpoch, modelapi.ClientServerEpoch)
 	case NotReported:
 		return "model server: version not reported (an older server)"
 	}
