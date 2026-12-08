@@ -88,6 +88,12 @@ type seams struct {
 	updateEnv    func(cmd *cobra.Command, yes bool) selfupdate.Env
 	updateRoot   func() string
 	offerRestart func(cmd *cobra.Command, rec servestate.Store) error
+	// confirmProfileImport asks before `wt-model profile import` copies the
+	// session-side profile files into the wt-model home: the y/N prompt on
+	// the controlling terminal (realConfirmRemove; cli.ErrNoTerminal with no
+	// terminal, which the command turns into exit 3). testHost refuses it
+	// unanswered.
+	confirmProfileImport func(question string) (bool, error)
 	// serviceEnv is the machine the service commands plan and act on
 	// (setupEnv in a real run). testHost keeps it: DefaultEnv's launchctl
 	// seams refuse in a test binary, so it fails closed.
@@ -293,6 +299,7 @@ func newHost() *host {
 	h.syncRoutesAfterAliasRemoval = h.realSyncRoutesAfterAliasRemoval
 	h.confirmRemove = h.realConfirmRemove
 	h.confirmChange = h.realConfirmRemove
+	h.confirmProfileImport = h.realConfirmRemove
 	h.serviceEnv = h.setupEnv
 	h.updateEnv = h.realUpdateEnv
 	h.updateRoot = func() string { return buildinfo.Current().RepoRoot }

@@ -55,6 +55,7 @@ func TestFixtureMatchesTypes(t *testing.T) {
 		"candidates":                 &CandidateList{},
 		"spend":                      &SpendReport{},
 		"usage":                      &UsageReport{},
+		"profiles":                   &ProfileDoc{},
 		"error_spend_not_configured": &APIError{},
 		"error_spend_unavailable":    &APIError{},
 

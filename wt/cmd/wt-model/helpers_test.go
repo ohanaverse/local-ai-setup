@@ -69,6 +69,10 @@ func testHost() *host {
 	h.offerRestart = func(*cobra.Command, servestate.Store) error {
 		return errors.New("offerRestart not stubbed in this test")
 	}
+	// `wt-model profile import`: no approval unless a test answers.
+	h.confirmProfileImport = func(string) (bool, error) {
+		return false, errors.New("confirmProfileImport not stubbed in this test")
+	}
 	// `wt-model token copy-to`: no test may start a real ssh, read the real
 	// known_hosts or the live service state. A test that copies a token
 	// installs fakeSSH (tokencopy_test.go).

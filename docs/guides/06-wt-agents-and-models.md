@@ -216,7 +216,7 @@ Two things read this file: the model picker's 1D/7D/30D launch-count columns (pe
 
 ### 9. Local-model launch profiles (pi + little-coder)
 
-`internal/profiles` overlays agent-specific tweaks onto any local-model launch — resolved by the same agent × model location computation wt already does. Config: `~/.config/agent-wt/profiles.toml`. **Nothing is enabled out of the box** — the file starts absent, and an absent file means every launch is unprofiled.
+`internal/profiles` overlays agent-specific tweaks onto any local-model launch — resolved by the same agent × model location computation wt already does. Config: `profiles.toml` in the model host's `~/.config/wt-model/` (with a model server configured, a session fetches it at every launch and reads no local copy; in native or unset mode it reads `~/.config/agent-wt/profiles.toml` as before). **Nothing is enabled out of the box** — the file starts absent, and an absent file means every launch is unprofiled. Edit it on the host: `wt-model profile`, the Profiles tab of `wt-model model`, or by hand; a session's `wt profile on|off` is only a pointer to `wt-model profile on|off`. `WT_PROFILES=off` switches automatic profiles off for one run. A host that already has profiles in `~/.config/agent-wt/` copies them once with `wt-model profile import --dry-run`, then `wt-model profile import` (files on a session machine: copy them to the host and run `wt-model profile import --from DIR` there). **Upgrade order:** run the import before `make install` and the `wt-model serve` restart; until it runs, every session loses its slot-profile rows and automatic profiles, with only a note that its local files are ignored.
 
 **Setup step 1 — install little-coder** (`npm install -g little-coder`). It is the wrapper binary the pi profile runs: pi plus ~27 extensions + 30 skill files tuned for small local models (see `docs/minimal-agent-harnesses/optimizing-coding-agents-for-local-models.md`). It needs **Node ≥ 22.19** (`node --version`; this machine runs node via mise), bundles its own pinned pi (`--no-extensions` + curated set), and works from any directory:
 
@@ -234,7 +234,7 @@ command -v little-coder   # must resolve — see below
 
 No `~/.config/little-coder/models.json` override is needed for wt launches: wt's pi driver syncs `~/.pi/agent/models.json` (a wt-owned `litellm` provider block pointing at the model server's gateway — its origin and the client token, never the LiteLLM key) and passes `--model litellm/<gateway id>` (the gateway id is the registry id unless the row names a `gateway_id`); little-coder forwards unrecognized args to pi and does not inject its own default model when one is supplied.
 
-**Setup step 2 — write the profile.** The verified pi snippet from `wt/docs/wt-agents/profiles.md`:
+**Setup step 2 — write the profile** (into the host's `profiles.toml`). The verified pi snippet from `wt/docs/wt-agents/profiles.md`:
 
 ```toml
 enabled = true
@@ -255,7 +255,7 @@ env = { LITTLE_CODER_PERMISSION_MODE = "accept-all" }
 wt profile list                       # every defined profile
 wt profile show -A pi -M <local-id>   # dry-run resolution, no launch
 wt profile status                     # on/off
-wt profile on / wt profile off        # global kill switch
+wt-model profile on / wt-model profile off   # global kill switch, on the model host
 ```
 
 An interactive launch that resolves a non-empty profile **asks before applying** (default yes on Enter; in the picker's popup `n` launches this once without the profile and `esc` goes back); non-interactive launches apply automatically. `wt smoke` applies profiles too (`cmd/wt-session/smoke.go` resolves per agent × model and uses the same `applyResolvedProfile` as a real launch) — so with this profile on, `wt smoke -A pi -M <local-id>` runs `little-coder`, and the row fails if `little-coder` isn't on PATH.
@@ -268,7 +268,7 @@ A slot may name an alias (`alias/<name>`, guide 04 step 7) as well as a model. F
 
 A launch names one model, and Claude Code uses several tiers (background work, subagents, a `/model` switch). A single-model launch sends every tier to the one model it names (wt sets `ANTHROPIC_DEFAULT_<SLOT>_MODEL` for all four; see `wt/docs/wt-agents/claude-wt.md`), so none of the four keeps an Anthropic id for the endpoint to reject. A **slot profile** gives the tiers different models: it maps each of Claude Code's four slots (`fable`, `opus`, `sonnet`, `haiku`) to a registry model, in one launch, always through the LiteLLM proxy. It is a different thing from the automatic profiles of §9: you write it, name it and choose it.
 
-**Step 1 — write the file.** `~/.config/agent-wt/slot-profiles.toml`, by hand, or with `wt profile slots add <name> --slot <slot>=<id> …` (see [08 §8](08-maintenance-and-troubleshooting.md)). Take the ids from `wt-model model list`; the ones below are placeholders:
+**Step 1 — write the file, on the model host.** `~/.config/wt-model/slot-profiles.toml`, by hand, or with `wt-model profile slots add <name> --slot <slot>=<id> …` or the Slot profiles tab of `wt-model model` (see [08 §8](08-maintenance-and-troubleshooting.md)); sessions fetch it from the model server at each launch. `wt profile slots add|set|rm|repoint` on a session only points to those commands. Take the ids from `wt-model model list`; the ones below are placeholders:
 
 ```toml
 [[profile]]
