@@ -421,6 +421,15 @@ func TestImportNoteNamesOnlyTheFilesThatExist(t *testing.T) {
 			if !strings.Contains(n, "wt-model profile import") || !strings.Contains(n, "removed") {
 				t.Errorf("note = %q, want the import command and that the files can be removed", n)
 			}
+			// A session machine that is not the host has no wt-model home to
+			// import into: the note says to copy the files there and import
+			// them with --from.
+			if !strings.Contains(n, "copy") || !strings.Contains(n, "to the model host") || !strings.Contains(n, "wt-model profile import --from DIR") {
+				t.Errorf("note = %q, want it to say to copy the files to the host and run 'wt-model profile import --from DIR' there", n)
+			}
+			if strings.Contains(n, "\n") {
+				t.Errorf("note = %q, want one line", n)
+			}
 			if got := strings.Contains(n, profiles.Path()); got != (tc.auto != "") {
 				t.Errorf("note = %q: names %s = %v, want %v", n, profiles.Path(), got, tc.auto != "")
 			}

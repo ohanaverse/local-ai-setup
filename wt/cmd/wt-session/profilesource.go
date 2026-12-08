@@ -183,8 +183,9 @@ func cachedProfileSource(url, why string, cause error) profileSource {
 
 // ignoredLocalFilesNote is the one note for this machine's profile files
 // while a model server serves profiles: it names (by path) only the files
-// that exist, the command that copies them to the host and that they can be
-// removed once imported. "" when neither exists. Only a stat; neither file
+// that exist, how they reach the host (copied there and imported with
+// `wt-model profile import --from DIR`, or imported in place on the host
+// itself) and that they can be removed once imported. "" when neither exists. Only a stat; neither file
 // is read.
 func ignoredLocalFilesNote() string {
 	var present []string
@@ -197,9 +198,9 @@ func ignoredLocalFilesNote() string {
 	case 0:
 		return ""
 	case 1:
-		return "wt: note: " + present[0] + " is ignored while a model server serves profiles; copy it to the host with 'wt-model profile import', then it can be removed"
+		return "wt: note: " + present[0] + " is ignored while a model server serves profiles; copy it to the model host and run 'wt-model profile import --from DIR' there (on the host itself, without --from), then it can be removed"
 	}
-	return "wt: note: " + present[0] + " and " + present[1] + " are ignored while a model server serves profiles; copy them to the host with 'wt-model profile import', then they can be removed"
+	return "wt: note: " + present[0] + " and " + present[1] + " are ignored while a model server serves profiles; copy them to the model host and run 'wt-model profile import --from DIR' there (on the host itself, without --from), then they can be removed"
 }
 
 // localProfileSource reads this machine's two files. A missing file is empty
