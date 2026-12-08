@@ -77,7 +77,7 @@ func updateCmd(h *host, rec servestate.Store) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			env := h.updateEnv(cmd, yes)
 			if _, ok := selfupdate.CheckoutScript(h.updateRoot(), env); !ok {
-				return exitcode.New(1, errors.New("wt-model is not installed by install.sh, so an update needs the repo checkout it was built from (none is usable here); update it there with 'wt-model update' or 'make install-all'"), false)
+				return exitcode.New(1, errors.New("this wt-model build records no checkout (it was not made by make install or install-all), so an update needs the repo checkout it was built from (none is usable here); update it there with 'wt-model update' or 'make install-all'"), false)
 			}
 			code, err := selfupdate.RunCheckout(cmd.Context(), h.updateRoot(), check, env)
 			if err := selfupdate.Result(code, err); err != nil {

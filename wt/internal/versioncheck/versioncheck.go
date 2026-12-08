@@ -8,6 +8,7 @@ package versioncheck
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/buildinfo"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
@@ -24,7 +25,7 @@ const (
 	BuildsDiffer
 	// EpochDiffers: the server reports a compatibility epoch the client lacks.
 	EpochDiffers
-	// NotReported: the server sent no version (an older server).
+	// NotReported: the server sent no version (an older or unstamped server).
 	NotReported
 	// Unknown: the local build is unstamped, or a commit is missing.
 	Unknown
@@ -41,6 +42,7 @@ type Result struct {
 const commitLen = 12
 
 func prefix(s string) string {
+	s = strings.ToLower(s)
 	if len(s) > commitLen {
 		return s[:commitLen]
 	}
@@ -112,7 +114,7 @@ func (r Result) Describe() string {
 	case EpochDiffers:
 		return fmt.Sprintf("model server: %s (incompatible: server epoch %d, client epoch %d)", r.serverName(), r.ServerEpoch, modelapi.ClientServerEpoch)
 	case NotReported:
-		return "model server: does not report a version (an older server)"
+		return "model server: does not report a version (an older or unstamped server)"
 	}
 	if v := r.serverVersion(); v != "" {
 		return "model server: " + v + " (cannot compare: a build commit is unknown)"

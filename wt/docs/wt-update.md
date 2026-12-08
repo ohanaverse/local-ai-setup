@@ -68,8 +68,10 @@ wt: note: the checkout this build was made in (<root>) is gone; updating as a re
 ```
 
 A usable checkout always wins; only `wt update` has this path, and `wt-model update` with no checkout
-exits 1 saying `wt-model` is not installed by `install.sh` and an update needs
-the checkout.
+exits 1 saying this build records no checkout and an update needs one. A
+`make install` run from a linked worktree stamps the primary checkout (the
+parent of the shared `.git`), so removing the worktree does not strand the
+build.
 
 `--ref REF` names the branch, tag or commit; the default is the ref this build
 was installed from (stamped by `install.sh`), else `HEAD`. A ref may hold only

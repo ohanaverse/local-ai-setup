@@ -337,6 +337,9 @@ func tuiSubscriptionGuard(a *app, ms *modelSession, scfg *config.Config) tui.Sub
 		// version note and the tls_off note (each once per session). The ping
 		// is the client's cached one; a failed ping says nothing here and
 		// leaves the guard's own result alone.
+		if ms == nil {
+			return subscriptionGuardTo(ctx, w, ms, rows, keys, a.hooks.login)
+		}
 		if p, err := ms.client.Ping(ctx); err == nil {
 			ms.noteTLSOff(w, p)
 			ms.noteVersion(w, p)

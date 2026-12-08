@@ -47,7 +47,12 @@ export WT_LDFLAGS := $(call xflag,Version,BUILD_VERSION) $(call xflag,Commit,BUI
 # updates from its checkout. A client (`build-client`: make install-client, install.sh) carries
 # none, so it updates by re-running install.sh into the directory it runs from, never with a
 # whole-machine install-all.
-export WT_LDFLAGS_ROOT := $(call xflag,RepoRoot,GIT_ROOT)
+# The stamp names the primary checkout (the parent of the shared .git directory), not a linked
+# worktree: this repo works in .worktrees/, and a stamped worktree is gone once its PR merges,
+# which would leave `wt update` and `wt-model update` with no checkout. Empty (no stamp) when the
+# shared git directory is not named .git (a bare repository).
+STAMP_ROOT := $(if $(GIT_ROOT),$(shell c=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ "$$(basename "$$c")" = .git ] && dirname "$$c" || true))
+export WT_LDFLAGS_ROOT := $(call xflag,RepoRoot,STAMP_ROOT)
 
 build:                  # Build wt-session, wt (a copy of it) and wt-model
 	@echo "Building wt-session, wt and wt-model..."

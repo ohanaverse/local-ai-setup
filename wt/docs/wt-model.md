@@ -1055,7 +1055,7 @@ update on a terminal it offers `wt-model restart` (its own plan and question,
 naming live client sessions), because the running server keeps the old binary
 until restarted; with no terminal it says to run `wt-model restart`. Full
 reference, exit codes and `--check`: [wt-update.md](wt-update.md). With no
-usable checkout it exits 1: `wt-model` is not installed by `install.sh`, so an
+usable checkout it exits 1: this build records no checkout, so an
 update needs the checkout (`wt update` has the repo-less path, for `wt` alone).
 
 ## `wt-model gateway`

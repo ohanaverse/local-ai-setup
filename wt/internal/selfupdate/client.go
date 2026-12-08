@@ -280,7 +280,19 @@ func fetchWith(hc *http.Client, accept string) func(context.Context, string) ([]
 			return nil, errors.New("not a valid URL")
 		}
 		if u.Scheme == "file" {
-			return os.ReadFile(u.Path)
+			f, err := os.Open(u.Path)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			b, err := io.ReadAll(io.LimitReader(f, maxBody+1))
+			if err != nil {
+				return nil, err
+			}
+			if len(b) > maxBody {
+				return nil, errors.New("the answer is too large")
+			}
+			return b, nil
 		}
 		if u.Scheme != "https" && u.Scheme != "http" {
 			return nil, fmt.Errorf("unsupported URL scheme %q", u.Scheme)

@@ -102,7 +102,7 @@ func TestOfferRestartWithoutTerminalSaysSo(t *testing.T) {
 }
 
 // TestUpdateWithoutCheckoutRefuses proves `wt-model update` with no usable
-// checkout is exit 1 saying wt-model is not installed by install.sh, and makes
+// checkout is exit 1 saying this build records no checkout, and makes
 // no Fetch or Run call. Why: only wt has a client install path.
 func TestUpdateWithoutCheckoutRefuses(t *testing.T) {
 	var touched bool
@@ -125,7 +125,7 @@ func TestUpdateWithoutCheckoutRefuses(t *testing.T) {
 	root.SetErr(&bytes.Buffer{})
 	root.SetArgs([]string{"update", "--yes"})
 	err := root.Execute()
-	if exitcode.Of(err) != 1 || touched || err == nil || !strings.Contains(err.Error(), "not installed by install.sh") {
+	if exitcode.Of(err) != 1 || touched || err == nil || !strings.Contains(err.Error(), "records no checkout") {
 		t.Errorf("err %v exit %d touched %v", err, exitcode.Of(err), touched)
 	}
 }
