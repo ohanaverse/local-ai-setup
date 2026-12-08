@@ -23,6 +23,7 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/agentcaps"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/profileadmin"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profilehome"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/slotedit"
@@ -35,10 +36,6 @@ const profileStill = "nothing was changed"
 
 // importStill is what a refused import says is still true.
 const importStill = "nothing was imported"
-
-// idsInRegistry is how a host edit's refusal of an unknown slot id names
-// where the ids came from (slotedit.Options.IDsWhere).
-const idsInRegistry = "in the registry (`wt-model model list`, `wt-model alias list`)"
 
 func profileCmd(h *host) *cobra.Command {
 	c := &cobra.Command{
@@ -58,31 +55,12 @@ func profileCmd(h *host) *cobra.Command {
 	return c
 }
 
-// hostCheckAuto judges one automatic profile against the agents' profile
-// mechanisms (the tables agentcaps shares with the session).
-func hostCheckAuto(i int, p profiles.Profile) error {
-	return profiles.ValidateEntry(i, p, agentcaps.ProfileMechanisms, agentcaps.RequiredMechanism)
-}
-
 // homePath is path, or a refusal when there is no config home to hold it.
 func homePath(path string) (string, error) {
 	if path == "" {
 		return "", errors.New("there is no config home (HOME and XDG_CONFIG_HOME are unset); " + profileStill)
 	}
 	return path, nil
-}
-
-// loadMTime is path's modification time when the command reads it, the
-// zero time when it does not exist (no guard: there was nothing to change).
-func loadMTime(path string) (time.Time, error) {
-	st, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return time.Time{}, nil
-	}
-	if err != nil {
-		return time.Time{}, err
-	}
-	return st.ModTime(), nil
 }
 
 // applyHostEdit runs edit on path through slotedit.Apply, refusing when the
@@ -228,14 +206,14 @@ func profileToggleCmd(use string, on bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			mtime, err := loadMTime(path)
+			mtime, err := profileadmin.MTime(path)
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
 			if _, err := applyHostEdit(out, path, mtime, func(src []byte) ([]byte, error) {
 				return slotedit.SetEnabled(src, on)
-			}, slotedit.Options{Auto: true, CheckAuto: hostCheckAuto}); err != nil {
+			}, slotedit.Options{Auto: true, CheckAuto: profileadmin.CheckAuto}); err != nil {
 				return err
 			}
 			fmt.Fprintf(out, "profiles: %s\n", use)
@@ -269,23 +247,7 @@ func hostSlotOptions(h *host, target string) (slotedit.Options, error) {
 	if err != nil {
 		return slotedit.Options{}, fmt.Errorf("%w; %s", config.ConfigError(err), profileStill)
 	}
-	return slotedit.EditOptions(agentcaps.SlotDrivers(), hostModelIDs(cfg), target, idsInRegistry), nil
-}
-
-// hostModelIDs is every id a slot may name on this host: each registry
-// model's and each alias's that has the alias/ prefix (the rows the model
-// server's catalog serves for them).
-func hostModelIDs(cfg *config.Config) []string {
-	ids := make([]string, 0, len(cfg.Models)+len(cfg.Aliases))
-	for _, m := range cfg.Models {
-		ids = append(ids, m.ID)
-	}
-	for _, a := range cfg.Aliases {
-		if strings.HasPrefix(a.ID, config.AliasIDPrefix) {
-			ids = append(ids, a.ID)
-		}
-	}
-	return ids
+	return profileadmin.SlotEditOptions(profileadmin.ModelIDs(cfg), target), nil
 }
 
 // runHostSlotEdit applies edit to the host slot file and prints the slot
@@ -295,7 +257,7 @@ func runHostSlotEdit(w io.Writer, edit func([]byte) ([]byte, error), o slotedit.
 	if err != nil {
 		return err
 	}
-	mtime, err := loadMTime(path)
+	mtime, err := profileadmin.MTime(path)
 	if err != nil {
 		return err
 	}
@@ -409,7 +371,7 @@ func profileSlotsRmCmd() *cobra.Command {
 			name := args[0]
 			return runHostSlotEdit(cmd.OutOrStdout(), func(src []byte) ([]byte, error) {
 				return slotedit.Remove(src, name)
-			}, slotedit.RemoveOptions(agentcaps.SlotDrivers()))
+			}, profileadmin.SlotRemoveOptions())
 		},
 	}
 }
@@ -455,7 +417,7 @@ func runHostRepoint(w io.Writer, h *host, from, to string, dryRun bool) error {
 	if err != nil {
 		return err
 	}
-	mtime, err := loadMTime(path)
+	mtime, err := profileadmin.MTime(path)
 	if err != nil {
 		return err
 	}
@@ -491,7 +453,7 @@ func runHostRepoint(w io.Writer, h *host, from, to string, dryRun bool) error {
 		out, names, err := slotedit.Repoint(b, from, to)
 		done = names
 		return out, err
-	}, slotedit.RemoveOptions(agentcaps.SlotDrivers())); err != nil {
+	}, profileadmin.SlotRemoveOptions()); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, "repointed %s -> %s in: %s\n", cli.VisibleID(from), cli.VisibleID(to), strings.Join(done, ", "))
