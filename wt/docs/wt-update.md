@@ -14,22 +14,28 @@ Only `make install` / `make install-all` stamp the root: a client installed
 with `make install-client` or `install.sh` updates by re-running `install.sh`
 (below); only a machine installed with `make install` / `install-all` updates
 from its checkout.
+
 The update is `make -C <checkout> install-all`: it rebuilds `wt`, `wt-session`
-and `wt-model`, installs them, and refreshes the `wt-repo-cleanup` skill for
-each agent found on `PATH`. The install removes each installed file before
+and `wt-model` from the checkout as it stands, installs them, installs
+llmbench and modeltiers (their uv venvs, so `uv` must be on `PATH`), and
+refreshes the `wt-repo-cleanup` skill for each agent found on `PATH`. The install removes each installed file before
 copying, so the running binary is replaced by a new file rather than rewritten
 in place (rewriting a running ad-hoc-signed executable can get it killed on
 macOS, and fails on Linux). It never runs `git pull`: the checkout is updated
-by you.
+by you, so `git pull` it first for newer commits.
 
 `--check` runs the checkout's `bin/update/wt --check` and nothing else. Its
 `[update:wt] <status> — <detail>` line maps to: `current` prints
 `Up to date: ...` (exit 0), `stale` prints `Update available: ...` (exit 0),
 `failed` exits 2, and a manual step (`manual`, `not-installed`, script exit 3)
-exits 3 with the detail.
+exits 3 with the detail. Every exit-0 report adds one line: the check compares
+the checkout as it stands (`git pull` it first for newer commits), and an
+update runs `make install-all`, which also installs llmbench and modeltiers.
 
 Without `--yes` the command asks one question on the controlling terminal; the
-question names `make -C <checkout> install-all` and the checkout. With no
+question names `make -C <checkout> install-all` and the checkout, says the
+build is of the checkout as it stands (`git pull` first for newer commits) and
+that it also installs llmbench and modeltiers (uv venvs). With no
 terminal and no `--yes` it prints the approval-missing line, exits 3 and runs
 nothing; answering no is also exit 3.
 
@@ -40,12 +46,28 @@ refusal, or a restart that cannot start, it prints a line saying to run
 `wt-model restart` and the exit stays 0. A restart that was issued and did not
 answer is exit 2.
 
+`install-all` rebuilds `wt-model` from `wt update` too, but only
+`wt-model update` offers the restart. After a successful checkout update,
+`wt update` prints one stderr line instead (not after a failure, not with
+`--check`):
+
+```
+wt: note: a running wt-model serve keeps the old build until 'wt-model restart'
+```
+
 ## A client with no checkout
 
 A binary with no usable checkout (a client built by `install.sh` or
-`make install-client`, which records none; a moved or deleted checkout: no executable `bin/update/wt` and no `Makefile` at the
-stamped root) updates through the installer instead. A usable checkout always
-wins; only `wt update` has this path, and `wt-model update` with no checkout
+`make install-client`, which records none; a moved or deleted checkout: no
+executable `bin/update/wt` and no `Makefile` at the stamped root) updates
+through the installer instead. When the build recorded a checkout that is no
+longer usable, `wt update` first says so on stderr:
+
+```
+wt: note: the checkout this build was made in (<root>) is gone; updating as a repo-less client
+```
+
+A usable checkout always wins; only `wt update` has this path, and `wt-model update` with no checkout
 exits 1 saying `wt-model` is not installed by `install.sh` and an update needs
 the checkout.
 

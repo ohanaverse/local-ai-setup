@@ -25,11 +25,16 @@ func updateCmd(envFor func(cmd *cobra.Command, yes bool) selfupdate.Env, root fu
 		Use:   "update",
 		Short: "Rebuild and reinstall wt from the checkout it was built in",
 		Long: "Update wt, wt-session and wt-model from the repo checkout this binary was\n" +
-			"built in: it runs 'make -C <checkout> install-all', which also refreshes\n" +
-			"the wt-repo-cleanup skill for each agent on PATH. It asks first (--yes\n" +
-			"answers; with no terminal and no --yes: exit 3, nothing run).\n" +
-			"--check runs the checkout's bin/update/wt --check instead and changes nothing.\n\n" +
-			"With no usable checkout (a client installed by install.sh) it downloads\n" +
+			"built in (only make install / install-all record one): it runs\n" +
+			"'make -C <checkout> install-all' on the checkout as it stands ('git pull'\n" +
+			"it first for newer commits), which also installs llmbench and modeltiers\n" +
+			"(uv venvs) and refreshes the wt-repo-cleanup skill for each agent on PATH.\n" +
+			"It asks first (--yes answers; with no terminal and no --yes: exit 3,\n" +
+			"nothing run). A running wt-model serve keeps the old build until\n" +
+			"'wt-model restart'. --check runs the checkout's bin/update/wt --check\n" +
+			"instead and changes nothing.\n\n" +
+			"With no usable checkout (a client installed by install.sh or make\n" +
+			"install-client, or a checkout that is gone) it downloads\n" +
 			"install.sh for --ref (default: the ref this build was installed from, else\n" +
 			"HEAD), shows its URL and size, asks, and runs it with bash. --check there\n" +
 			"compares this build's commit with the ref's head and runs nothing; it exits 0\n" +
@@ -46,6 +51,11 @@ func updateCmd(envFor func(cmd *cobra.Command, yes bool) selfupdate.Env, root fu
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			env := envFor(cmd, yes)
 			if _, ok := selfupdate.CheckoutScript(root(), env); !ok {
+				if r := root(); r != "" {
+					// A full install records its checkout; say why install.sh
+					// runs instead of make.
+					fmt.Fprintf(cmd.ErrOrStderr(), "wt: note: the checkout this build was made in (%s) is gone; updating as a repo-less client\n", r)
+				}
 				if !cmd.Flags().Changed("ref") {
 					ref = buildinfo.Current().Ref
 					if ref == "" {
@@ -59,6 +69,11 @@ func updateCmd(envFor func(cmd *cobra.Command, yes bool) selfupdate.Env, root fu
 				fmt.Fprintf(cmd.ErrOrStderr(), "wt: --ref applies only to a machine without a checkout; updating from %s\n", root())
 			}
 			code, err := selfupdate.RunCheckout(cmd.Context(), root(), check, env)
+			if code == 0 && err == nil && !check {
+				// install-all rebuilt wt-model too, but only `wt-model update`
+				// offers the restart that loads it.
+				fmt.Fprintln(cmd.ErrOrStderr(), "wt: note: a running wt-model serve keeps the old build until 'wt-model restart'")
+			}
 			return selfupdate.Result(code, err)
 		},
 	}

@@ -13,8 +13,8 @@ import (
 )
 
 // updateRig runs `wt-model update args...` over a fake checkout at /r whose
-// make exits with makeExit, and reports the commands run and whether the
-// restart was offered.
+// make exits with makeExit, and reports its stdout and stderr together, the
+// commands run and whether the restart was offered.
 func updateRig(t *testing.T, makeExit int, args ...string) (out string, err error, calls []string, offered bool) {
 	t.Helper()
 	h := testHost()
@@ -38,7 +38,7 @@ func updateRig(t *testing.T, makeExit int, args ...string) (out string, err erro
 	root := rootCmdWith(fakeDeps, h)
 	var buf bytes.Buffer
 	root.SetOut(&buf)
-	root.SetErr(&bytes.Buffer{})
+	root.SetErr(&buf)
 	root.SetArgs(append([]string{"update"}, args...))
 	err = root.Execute()
 	return buf.String(), err, calls, offered
@@ -63,6 +63,19 @@ func TestUpdateNoRestartOfferOnFailureOrCheck(t *testing.T) {
 	out, err, calls, offered := updateRig(t, 0, "--check")
 	if err != nil || offered || len(calls) != 1 || !strings.Contains(out, "Update available") {
 		t.Errorf("check: out %q err %v offered %v calls %q", out, err, offered, calls)
+	}
+}
+
+// TestUpdateLeavesTheServerNoteToWt proves wt-model update prints none of
+// wt update's "a running wt-model serve keeps the old build" note, on success
+// or with --check. Why: wt-model update offers the restart itself, so the note
+// would repeat it.
+func TestUpdateLeavesTheServerNoteToWt(t *testing.T) {
+	for _, args := range [][]string{{"--yes"}, {"--check"}} {
+		out, err, _, _ := updateRig(t, 0, args...)
+		if err != nil || strings.Contains(out, "keeps the old build") {
+			t.Errorf("%v: err %v out %q", args, err, out)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,13 @@ import (
 // updateRun runs `wt update args...` with a fake Env over a checkout at /r and
 // returns stdout, the error and the commands the fake ran.
 func updateRun(t *testing.T, tty bool, exit int, args ...string) (string, error, []string) {
+	t.Helper()
+	out, _, err, calls := updateRunErr(t, tty, exit, args...)
+	return out, err, calls
+}
+
+// updateRunErr is updateRun that also returns stderr.
+func updateRunErr(t *testing.T, tty bool, exit int, args ...string) (string, string, error, []string) {
 	t.Helper()
 	var calls []string
 	envFor := func(cmd *cobra.Command, yes bool) selfupdate.Env {
@@ -29,13 +37,39 @@ func updateRun(t *testing.T, tty bool, exit int, args ...string) (string, error,
 			Out:         cmd.OutOrStdout(),
 		}
 	}
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	c := updateCmd(envFor, func() string { return "/r" })
 	c.SetOut(&out)
-	c.SetErr(&bytes.Buffer{})
+	c.SetErr(&errOut)
 	c.SetArgs(args)
 	err := c.Execute()
-	return out.String(), err, calls
+	return out.String(), errOut.String(), err, calls
+}
+
+// serverNote is the stderr line a successful checkout update from wt prints.
+const serverNote = "wt: note: a running wt-model serve keeps the old build until 'wt-model restart'"
+
+// TestUpdateSaysTheServerKeepsTheOldBuild proves a successful checkout update
+// prints one stderr note that a running wt-model serve keeps the old build
+// until 'wt-model restart', and that a failed update, --check and an
+// unapproved run print none. Why: wt update rebuilds wt-model too, but only
+// wt-model update offers the restart, so a wt user would otherwise keep
+// talking to the old server without knowing.
+func TestUpdateSaysTheServerKeepsTheOldBuild(t *testing.T) {
+	out, errOut, err, _ := updateRunErr(t, false, 0, "--yes")
+	if err != nil || strings.Count(errOut, serverNote) != 1 || strings.Contains(out, serverNote) {
+		t.Errorf("success: err %v stdout %q stderr %q", err, out, errOut)
+	}
+	for name, args := range map[string][]string{"failure": {"--yes"}, "check": {"--check"}, "no approval": nil} {
+		exit := 0
+		if name == "failure" {
+			exit = 2
+		}
+		_, errOut, _, _ := updateRunErr(t, false, exit, args...)
+		if strings.Contains(errOut, "keeps the old build") {
+			t.Errorf("%s: stderr %q", name, errOut)
+		}
+	}
 }
 
 // TestUpdateCheckReportsAndRunsOnlyTheScript proves `wt update --check` runs
@@ -83,6 +117,14 @@ func TestUpdateMakeFailureIsExit2(t *testing.T) {
 // fetched and the commands run.
 func clientRun(t *testing.T, tty bool, args ...string) (string, error, []string, []string) {
 	t.Helper()
+	out, _, err, fetched, calls := clientRunAt(t, "/vanished", tty, args...)
+	return out, err, fetched, calls
+}
+
+// clientRunAt is clientRun with the stamped root given ("" for a build that
+// records none), returning stderr too.
+func clientRunAt(t *testing.T, root string, tty bool, args ...string) (string, string, error, []string, []string) {
+	t.Helper()
 	var fetched, calls []string
 	envFor := func(cmd *cobra.Command, yes bool) selfupdate.Env {
 		return selfupdate.Env{
@@ -104,13 +146,32 @@ func clientRun(t *testing.T, tty bool, args ...string) (string, error, []string,
 			Out:         cmd.OutOrStdout(),
 		}
 	}
-	var out bytes.Buffer
-	c := updateCmd(envFor, func() string { return "/vanished" })
+	var out, errOut bytes.Buffer
+	c := updateCmd(envFor, func() string { return root })
 	c.SetOut(&out)
-	c.SetErr(&bytes.Buffer{})
+	c.SetErr(&errOut)
 	c.SetArgs(args)
 	err := c.Execute()
-	return out.String(), err, fetched, calls
+	return out.String(), errOut.String(), err, fetched, calls
+}
+
+// TestUpdateSaysTheStampedCheckoutIsGone proves a build whose stamped checkout
+// is unusable prints one stderr note naming it before it takes the repo-less
+// path (update and --check alike), and a build that records no checkout (a
+// client) prints none. Why: a person who built from a checkout expects an
+// update from it, and must learn why install.sh runs instead.
+func TestUpdateSaysTheStampedCheckoutIsGone(t *testing.T) {
+	const note = "wt: note: the checkout this build was made in (/vanished) is gone; updating as a repo-less client"
+	for _, args := range [][]string{{"--yes"}, {"--check"}} {
+		_, errOut, _, _, calls := clientRunAt(t, "/vanished", false, args...)
+		if strings.Count(errOut, note) != 1 || slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "make ") }) {
+			t.Errorf("%v: stderr %q calls %q", args, errOut, calls)
+		}
+	}
+	_, errOut, err, fetched, _ := clientRunAt(t, "", false, "--yes")
+	if err != nil || strings.Contains(errOut, "is gone") || len(fetched) != 1 {
+		t.Errorf("no stamped root: err %v stderr %q fetched %q", err, errOut, fetched)
+	}
 }
 
 // TestUpdateWithVanishedRootUsesClientPath proves a root that no longer exists

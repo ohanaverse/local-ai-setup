@@ -135,6 +135,37 @@ func TestUpdateAsksThenRunsMake(t *testing.T) {
 	}
 }
 
+// TestCheckoutUpdateSaysWhatItInstalls proves the approval question and a
+// --check report (current and stale) both say the update is of the checkout
+// as it stands ('git pull' first for newer commits) and that install-all also
+// installs llmbench and modeltiers (uv venvs). Why: the update never pulls,
+// and installs more than the wt binaries; the person approving must know both.
+func TestCheckoutUpdateSaysWhatItInstalls(t *testing.T) {
+	want := []string{"as it stands", "'git pull'", "llmbench", "modeltiers", "uv"}
+	f := checkout()
+	f.answer = true
+	if code, err := RunCheckout(context.Background(), "/r", false, f.env()); code != 0 || err != nil || len(f.asked) != 1 {
+		t.Fatalf("code = %d, err = %v, asked %q", code, err, f.asked)
+	}
+	for _, w := range want {
+		if !strings.Contains(f.asked[0], w) {
+			t.Errorf("question %q lacks %q", f.asked[0], w)
+		}
+	}
+	for _, trailer := range []string{"[update:wt] current — v1\n", "[update:wt] stale — v1 (newer source)\n"} {
+		f := checkout()
+		f.stdout = trailer
+		if code, err := RunCheckout(context.Background(), "/r", true, f.env()); code != 0 || err != nil {
+			t.Fatalf("check: code = %d, err = %v", code, err)
+		}
+		for _, w := range want {
+			if !strings.Contains(f.out.String(), w) {
+				t.Errorf("check report %q lacks %q", f.out.String(), w)
+			}
+		}
+	}
+}
+
 // TestUpdateYesSkipsTheQuestion proves --yes runs make without asking. Why:
 // scripts and a terminal-less run have no one to answer.
 func TestUpdateYesSkipsTheQuestion(t *testing.T) {
