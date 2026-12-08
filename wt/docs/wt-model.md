@@ -1088,6 +1088,14 @@ The host files are written mode 0600 whatever the source's mode (profile
 Start with `--dry-run`. Without `--yes` it asks on the terminal. Exit 0
 copied, 1 refused or failed, 3 approval missing.
 
+**Upgrade order.** When upgrading to the build that moved profiles here, run
+the import on the machine that holds the profile files **before** `make
+install` and the `wt-model serve` restart; for files on a session machine,
+copy them to the host and run `wt-model profile import --from DIR` there.
+Once the new server runs, sessions stop reading their own files: until the
+import, every session loses its slot-profile rows and automatic profiles,
+with only the note that the local files are ignored.
+
 ## `wt-model gateway`
 
 ```text
