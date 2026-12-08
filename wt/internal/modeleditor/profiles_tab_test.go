@@ -400,6 +400,45 @@ func TestSlotProfilesTabAddFormValidatesModelID(t *testing.T) {
 	}
 }
 
+// TestSlotProfilesTabLocksControlCharacterFields pins that the slot form
+// locks a field whose value in the file holds a control character (the
+// default, and the slots when a slot name holds one), as the Profiles form
+// does: the text input drops control characters from what it is given, so an
+// editable field would show a different value and a save would silently
+// rewrite it. The file keeps the raw bytes after a save attempt.
+func TestSlotProfilesTabLocksControlCharacterFields(t *testing.T) {
+	const raw = `# slot profiles
+[[profile]]
+name    = "odd"
+agent   = "claude"
+default = "son\u001bnet"
+
+[profile.slots]
+sonnet = "openrouter/anthropic--claude-sonnet-4.5-thinking"
+"ha\u001biku" = "omlx/Qwen3.8-27B-Instruct-MLX-6bit"
+`
+	tm := newTabMachine(t, tabRegistry)
+	pm := newProfileMachine(t, "", raw)
+	m := profilesEditor(t, tm, pm, TabSlotProfiles, 120, 24)
+	m = pkeys(t, m, "enter")
+	f := m.slots.form
+	if f == nil || !f.edit {
+		t.Fatalf("enter should open the edit form:\n%s", m.View())
+	}
+	for _, field := range []int{sfDefault, sfSlots} {
+		if f.editable(field) {
+			t.Errorf("field %d (%s) is editable; its value holds a control character", field, slotFormLabels[field])
+		}
+	}
+	if !f.editable(sfEnv) || !f.editable(sfContext) {
+		t.Error("the fields without a control character should stay editable")
+	}
+	m = pkeys(t, m, "ctrl+s")
+	if got := readFileT(t, pm.slotPath); got != raw {
+		t.Errorf("the file changed:\n%q\nwant\n%q", got, raw)
+	}
+}
+
 // TestSlotProfilesTabEditAndRemove walks the slot tab's edit and remove: an
 // edit changes a slot and the default in place, a removal asks first; and a
 // save after the file changed behind the tab is refused, the file read again.

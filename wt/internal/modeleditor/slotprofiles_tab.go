@@ -492,12 +492,21 @@ func (m *model) openSlotForm(idx int) {
 	f.set(sfName, p.Name, "lowercase letters, digits and hyphens")
 	slots := slotText(p)
 	f.set(sfSlots, slots, "slot=model-id, slot=model-id")
-	for _, id := range p.Slots {
+	for slot, id := range p.Slots {
 		if !oneLineSafe(id) || strings.ContainsAny(id, " =") {
 			f.locked[sfSlots] = "(a model id holds a comma or a space: edit the file by hand)"
 		}
+		// The text input drops control characters, so a slot name holding
+		// one would be saved as another name: locked, as the Profiles form
+		// locks such a field.
+		if visible(slot) != slot {
+			f.locked[sfSlots] = "(a slot name holds a control character: edit the file by hand)"
+		}
 	}
 	f.set(sfDefault, p.Default, "the slot the session starts on")
+	if visible(p.Default) != p.Default {
+		f.locked[sfDefault] = "(holds a control character: edit the file by hand)"
+	}
 	env, envLock := pairsText(p.Env)
 	f.set(sfEnv, env, "KEY=VALUE, KEY=VALUE")
 	f.locked[sfEnv] = envLock
