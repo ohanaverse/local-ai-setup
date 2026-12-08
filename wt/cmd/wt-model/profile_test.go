@@ -1,0 +1,276 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/exitcode"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/profilehome"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/slotedit"
+)
+
+// importSlots is a valid session-side slot-profiles.toml with a comment
+// that an import must carry over byte for byte.
+const importSlots = `# my slot profiles
+[[profile]]
+name    = "alpha"
+agent   = "claude"
+default = "sonnet"
+
+[profile.slots]
+sonnet = "ollama/gemma4:9b"
+`
+
+// importAuto is a valid session-side profiles.toml.
+const importAuto = `# automatic profiles
+enabled = true
+
+[[profiles]]
+agent = "codex"
+match = "location"
+location = "local"
+args = ["-c", "x=1"]
+`
+
+// profileHost is a test host over a throwaway home: HOME and
+// XDG_CONFIG_HOME point into a temp dir, the registry (writeRegistry: the
+// models ollama/gemma4:9b and openrouter/a--b) is WT_REGISTRY and
+// WT_LITELLM_CONFIG names a scratch config.yaml, so nothing reaches the
+// developer's config home. It returns the host and the session-side profile
+// directory (config.Dir(), agent-wt).
+func profileHost(t *testing.T) (*host, string) {
+	t.Helper()
+	registry := modelHome(t, writeRegistry)
+	t.Setenv("WT_REGISTRY", registry)
+	t.Setenv("WT_LITELLM_CONFIG", filepath.Join(filepath.Dir(registry), "config.yaml"))
+	home := os.Getenv("XDG_CONFIG_HOME")
+	return testHost(), filepath.Join(home, "agent-wt")
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertMissing(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s exists (err %v); want nothing written", path, err)
+	}
+}
+
+// TestImportRefusesExistingTarget checks that import never overwrites a host
+// file without --force: the host copy is the one every session reads, so a
+// second import from another machine must not silently replace it (exit 1,
+// the host file unchanged, no backup made, --force named).
+func TestImportRefusesExistingTarget(t *testing.T) {
+	h, src := profileHost(t)
+	writeFile(t, filepath.Join(src, "slot-profiles.toml"), importSlots)
+	writeFile(t, profilehome.SlotPath(), "# host copy\n")
+	_, _, err := execWTModel(t, h, "profile", "import", "--yes")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v (code %d), want a refusal with exit 1", err, exitcode.Of(err))
+	}
+	if !strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("err = %v, want it to say the target exists and name --force", err)
+	}
+	if got := mustRead(t, profilehome.SlotPath()); got != "# host copy\n" {
+		t.Errorf("host file = %q, want it unchanged", got)
+	}
+	assertMissing(t, filepath.Join(filepath.Dir(profilehome.SlotPath()), "backups"))
+}
+
+// TestImportForceBacksUp checks that --force replaces an existing host file
+// only after copying it into the home's backups, and that the source is left
+// in place: an import is reversible and never deletes the session's copy.
+func TestImportForceBacksUp(t *testing.T) {
+	h, src := profileHost(t)
+	writeFile(t, filepath.Join(src, "slot-profiles.toml"), importSlots)
+	writeFile(t, profilehome.SlotPath(), "# host copy\n")
+	out, _, err := execWTModel(t, h, "profile", "import", "--yes", "--force")
+	if err != nil {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+	if got := mustRead(t, profilehome.SlotPath()); got != importSlots {
+		t.Errorf("host file = %q, want the source bytes", got)
+	}
+	baks, _ := filepath.Glob(filepath.Join(filepath.Dir(profilehome.SlotPath()), "backups", "slot-profiles.toml.bak-*"))
+	if len(baks) != 1 {
+		t.Fatalf("backups = %v, want one", baks)
+	}
+	if got := mustRead(t, baks[0]); got != "# host copy\n" {
+		t.Errorf("backup = %q, want the old host file", got)
+	}
+	if !strings.Contains(out, "backup: ") {
+		t.Errorf("output does not name the backup:\n%s", out)
+	}
+	if got := mustRead(t, filepath.Join(src, "slot-profiles.toml")); got != importSlots {
+		t.Errorf("source changed: %q", got)
+	}
+}
+
+// TestImportDryRunWritesNothing checks that --dry-run prints the plan (both
+// files, with their targets) and writes nothing, with no --yes needed: the
+// dry run is what a user reads before approving.
+func TestImportDryRunWritesNothing(t *testing.T) {
+	h, src := profileHost(t)
+	writeFile(t, filepath.Join(src, "slot-profiles.toml"), importSlots)
+	writeFile(t, filepath.Join(src, "profiles.toml"), importAuto)
+	out, _, err := execWTModel(t, h, "profile", "import", "--dry-run")
+	if err != nil {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	for _, want := range []string{profilehome.SlotPath(), profilehome.AutoPath(), "dry run: nothing was changed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	assertMissing(t, profilehome.SlotPath())
+	assertMissing(t, profilehome.AutoPath())
+}
+
+// TestImportWithoutYesExits3 checks that an import with no --yes and no
+// terminal to ask on is exit 3 (approval missing, style guide C9) and writes
+// nothing, so a script cannot import by accident.
+func TestImportWithoutYesExits3(t *testing.T) {
+	h, src := profileHost(t)
+	h.confirmProfileImport = func(string) (bool, error) { return false, cli.ErrNoTerminal }
+	writeFile(t, filepath.Join(src, "profiles.toml"), importAuto)
+	_, _, err := execWTModel(t, h, "profile", "import")
+	if exitcode.Of(err) != cli.ExitApprovalMissing {
+		t.Fatalf("err = %v (code %d), want exit 3", err, exitcode.Of(err))
+	}
+	if !strings.Contains(err.Error(), "--yes") {
+		t.Errorf("err = %v, want it to name --yes", err)
+	}
+	assertMissing(t, profilehome.AutoPath())
+}
+
+// TestImportRejectsUnparseableTOML checks that a source file that is not
+// valid TOML stops the whole import (exit 1) before anything is written,
+// the valid file beside it included: a half import would leave the host
+// with one kind of profile from one machine. It reads from --from DIR.
+func TestImportRejectsUnparseableTOML(t *testing.T) {
+	h, _ := profileHost(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "slot-profiles.toml"), importSlots)
+	writeFile(t, filepath.Join(dir, "profiles.toml"), "enabled = [not toml\n")
+	_, _, err := execWTModel(t, h, "profile", "import", "--from", dir, "--yes")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v (code %d), want exit 1", err, exitcode.Of(err))
+	}
+	if !strings.Contains(err.Error(), "profiles.toml") || !strings.Contains(err.Error(), "not valid TOML") {
+		t.Errorf("err = %v, want it to name the file and say it is not valid TOML", err)
+	}
+	assertMissing(t, profilehome.SlotPath())
+	assertMissing(t, profilehome.AutoPath())
+}
+
+// TestSlotsAddValidatesModelIDsAgainstHostRegistry checks that `wt-model
+// profile slots add` accepts a slot id the host registry holds and refuses
+// one it does not, naming the registry (not the model server): the host has
+// no server to ask, and a typo must never reach the one copy every session
+// launches from. The session-side file is never written.
+func TestSlotsAddValidatesModelIDsAgainstHostRegistry(t *testing.T) {
+	h, src := profileHost(t)
+	_, _, err := execWTModel(t, h, "profile", "slots", "add", "bad", "--slot", "sonnet=ollama/nope")
+	if err == nil || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	if !strings.Contains(err.Error(), `"ollama/nope"`) || !strings.Contains(err.Error(), "registry") {
+		t.Errorf("err = %v, want it to name the id and the registry", err)
+	}
+	assertMissing(t, profilehome.SlotPath())
+
+	out, _, err := execWTModel(t, h, "profile", "slots", "add", "good", "--slot", "sonnet=ollama/gemma4:9b")
+	if err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	if got := mustRead(t, profilehome.SlotPath()); !strings.Contains(got, `name    = "good"`) && !strings.Contains(got, `"good"`) {
+		t.Errorf("host file lacks the profile:\n%s", got)
+	}
+	if !strings.Contains(out, "created ") || !strings.Contains(out, "profile/good") {
+		t.Errorf("output = %q, want the created line and the slot list", out)
+	}
+	assertMissing(t, filepath.Join(src, "slot-profiles.toml"))
+}
+
+// TestSlotsAddWritesBackupAndKeepsComments checks that an add to an existing
+// host file keeps every byte of it (comments included), backs the old file
+// up into the home's backups and prints the backup path: the host file is
+// hand-edited too, and each write must be undoable.
+func TestSlotsAddWritesBackupAndKeepsComments(t *testing.T) {
+	h, _ := profileHost(t)
+	writeFile(t, profilehome.SlotPath(), importSlots)
+	out, _, err := execWTModel(t, h, "profile", "slots", "add", "beta", "--slot", "sonnet=openrouter/a--b", "--comment", "second one")
+	if err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	got := mustRead(t, profilehome.SlotPath())
+	if !strings.HasPrefix(got, importSlots) {
+		t.Errorf("old content not kept verbatim:\n%s", got)
+	}
+	if !strings.Contains(got, "# second one") || !strings.Contains(got, `"beta"`) {
+		t.Errorf("new entry missing:\n%s", got)
+	}
+	baks, _ := filepath.Glob(filepath.Join(filepath.Dir(profilehome.SlotPath()), "backups", "slot-profiles.toml.bak-*"))
+	if len(baks) != 1 || mustRead(t, baks[0]) != importSlots {
+		t.Fatalf("backups = %v, want one holding the old file", baks)
+	}
+	if !strings.Contains(out, "backup: "+baks[0]) {
+		t.Errorf("output does not name the backup %s:\n%s", baks[0], out)
+	}
+}
+
+// TestHostEditRefusesAChangedFile checks the stale-edit guard: a write whose
+// file changed after the command read it (its mtime moved) is refused with
+// exit 1, a line saying to run the command again, and nothing written.
+func TestHostEditRefusesAChangedFile(t *testing.T) {
+	profileHost(t)
+	path := profilehome.SlotPath()
+	writeFile(t, path, importSlots)
+	stale := time.Now().Add(-time.Hour)
+	var out strings.Builder
+	_, err := applyHostEdit(&out, path, stale, func(b []byte) ([]byte, error) { return append(b, "# x\n"...), nil }, slotedit.Options{})
+	if err == nil || !strings.Contains(err.Error(), "run the command again") || exitcode.Of(err) != 1 {
+		t.Fatalf("err = %v, want the changed-file refusal", err)
+	}
+	if got := mustRead(t, path); got != importSlots {
+		t.Errorf("file written: %q", got)
+	}
+}
+
+// TestProfileOnOffWritesHostFile checks `wt-model profile off|on`: the
+// enabled line of the host profiles.toml is switched in place, the
+// comments kept, and `list` reports both kinds from the host files.
+func TestProfileOnOffWritesHostFile(t *testing.T) {
+	h, _ := profileHost(t)
+	writeFile(t, profilehome.AutoPath(), importAuto)
+	writeFile(t, profilehome.SlotPath(), importSlots)
+	if out, _, err := execWTModel(t, h, "profile", "off"); err != nil || !strings.Contains(out, "profiles: off") {
+		t.Fatalf("off: %v\n%s", err, out)
+	}
+	got := mustRead(t, profilehome.AutoPath())
+	if !strings.Contains(got, "enabled = false") || !strings.HasPrefix(got, "# automatic profiles") {
+		t.Errorf("file = %s", got)
+	}
+	out, _, err := execWTModel(t, h, "profile", "list")
+	if err != nil {
+		t.Fatalf("list: %v\n%s", err, out)
+	}
+	for _, want := range []string{"automatic profiles: off", "codex: match=location location=local", "slot profiles:", "profile/alpha ok"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list lacks %q:\n%s", want, out)
+		}
+	}
+}

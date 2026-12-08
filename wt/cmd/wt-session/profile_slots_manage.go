@@ -40,56 +40,11 @@ func slotsCmd(a *app) *cobra.Command {
 	return c
 }
 
-// parseKV splits a repeated "key=value" flag into pairs, in order.
-func parseKV(flag string, vals []string) ([][2]string, error) {
-	out := make([][2]string, 0, len(vals))
-	for _, v := range vals {
-		k, val, ok := strings.Cut(v, "=")
-		if !ok || k == "" {
-			return nil, fmt.Errorf("--%s %q: want KEY=VALUE", flag, v)
-		}
-		out = append(out, [2]string{k, val})
-	}
-	return out, nil
-}
-
 // parseSlotFlags turns repeated --slot name=id values into a map, refusing a
-// slot the agent does not declare and a slot given twice.
+// slot the agent does not declare and a slot given twice
+// (slotedit.ParseSlotFlags, shared with `wt-model profile slots`).
 func parseSlotFlags(vals []string) (map[string]string, error) {
-	pairs, err := parseKV("slot", vals)
-	if err != nil {
-		return nil, err
-	}
-	declared := agents.SlotDrivers().Slots(slotAgent)
-	slots := map[string]string{}
-	for _, kv := range pairs {
-		if !slices.Contains(declared, kv[0]) {
-			return nil, fmt.Errorf("--slot %s=%s: %s declares the slots %s", kv[0], kv[1], slotAgent, strings.Join(declared, ", "))
-		}
-		if _, dup := slots[kv[0]]; dup {
-			return nil, fmt.Errorf("--slot %s given twice", kv[0])
-		}
-		slots[kv[0]] = kv[1]
-	}
-	return slots, nil
-}
-
-// parseEnvFlags turns repeated --env KEY=VALUE flags into a map, refusing a
-// key given twice: like a repeated --slot, a duplicate is a mistake to
-// correct, not a value to silently overwrite.
-func parseEnvFlags(flag string, vals []string) (map[string]string, error) {
-	pairs, err := parseKV(flag, vals)
-	if err != nil {
-		return nil, err
-	}
-	env := map[string]string{}
-	for _, kv := range pairs {
-		if _, dup := env[kv[0]]; dup {
-			return nil, fmt.Errorf("--%s %s given twice", flag, kv[0])
-		}
-		env[kv[0]] = kv[1]
-	}
-	return env, nil
+	return slotedit.ParseSlotFlags(agents.SlotDrivers(), slotAgent, vals)
 }
 
 // slotEditStill is what a refused `profile slots add|set|rm` says is still
@@ -115,14 +70,14 @@ func slotEditOptions(ctx context.Context, a *app, target string) (slotedit.Optio
 	for _, r := range cat.Rows {
 		ids = append(ids, r.ID)
 	}
-	return slotedit.Options{Drivers: agents.SlotDrivers(), ModelIDs: ids, Target: target}, nil
+	return slotedit.EditOptions(agents.SlotDrivers(), ids, target, ""), nil
 }
 
 // slotRemoveOptions builds the Apply options for a removal: no target and no
 // model ids (a removal checks no profile's ids), so `profile slots rm` needs
 // neither a registry nor a model server.
 func slotRemoveOptions() slotedit.Options {
-	return slotedit.Options{Drivers: agents.SlotDrivers()}
+	return slotedit.RemoveOptions(agents.SlotDrivers())
 }
 
 // applySlotEdit runs edit through slotedit.Apply on slot-profiles.toml, then
@@ -166,7 +121,7 @@ func slotsAddCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			env, err := parseEnvFlags("env", envFlags)
+			env, err := slotedit.ParseEnvFlags("env", envFlags)
 			if err != nil {
 				return err
 			}
@@ -206,28 +161,21 @@ func slotsSetCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			env, err := parseEnvFlags("env", envFlags)
+			env, err := slotedit.ParseEnvFlags("env", envFlags)
 			if err != nil {
 				return err
 			}
-			if len(slots) == 0 && len(env) == 0 && len(unsetFlags) == 0 && !cmd.Flags().Changed("default") && !cmd.Flags().Changed("context") {
-				return fmt.Errorf("nothing to change: give at least one of --slot, --default, --env, --unset-env, --context")
-			}
-			patch := slotedit.Patch{UnsetEnv: unsetFlags}
-			if len(slots) > 0 {
-				patch.Slots = slots
-			}
-			if len(env) > 0 {
-				patch.SetEnv = env
-			}
+			var defP *string
+			var ctxP *int
 			if cmd.Flags().Changed("default") {
-				patch.Default = &def
+				defP = &def
 			}
 			if cmd.Flags().Changed("context") {
-				if ctxTokens < 0 {
-					return fmt.Errorf("--context %d: use a token count, or 0 to derive the window again", ctxTokens)
-				}
-				patch.Context = &ctxTokens
+				ctxP = &ctxTokens
+			}
+			patch, err := slotedit.NewPatch(slots, env, unsetFlags, defP, ctxP)
+			if err != nil {
+				return err
 			}
 			o, err := slotEditOptions(cmd.Context(), a, name)
 			if err != nil {
@@ -323,7 +271,7 @@ func runSlotsRepoint(ctx context.Context, w io.Writer, a *app, from, to string, 
 		return nil
 	}
 	var done []string
-	o := slotedit.Options{Drivers: agents.SlotDrivers()}
+	o := slotRemoveOptions()
 	if err := applySlotEdit(w, a, func(b []byte) ([]byte, error) {
 		out, names, err := slotedit.Repoint(b, from, to)
 		done = names

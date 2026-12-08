@@ -21,6 +21,9 @@ import (
 type Options struct {
 	Drivers  profiles.SlotDrivers
 	ModelIDs []string // catalog row ids (models and aliases) a slot of Target may name
+	// IDsWhere names where ModelIDs came from in the refusal of an unknown
+	// id ("in the registry" on the host); "" means "on the model server".
+	IDsWhere string
 	// Target is the profile that must be usable afterwards; "" for a
 	// removal, where no profile is checked for usability or ids.
 	Target string
@@ -283,7 +286,11 @@ func check(before, after profiles.SlotStore, o Options) error {
 			}
 			for _, slot := range sortedKeys(p.Slots) {
 				if id := p.Slots[slot]; !slices.Contains(o.ModelIDs, id) {
-					return fmt.Errorf("profile %q slot %s names %q, which is not a model or alias on the model server", p.Name, slot, id)
+					where := o.IDsWhere
+					if where == "" {
+						where = "on the model server"
+					}
+					return fmt.Errorf("profile %q slot %s names %q, which is not a model or alias %s", p.Name, slot, id, where)
 				}
 			}
 		}
