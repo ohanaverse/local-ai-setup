@@ -90,13 +90,13 @@ func (r Result) serverName() string {
 func (r Result) Describe() string {
 	switch r.Kind {
 	case Match:
-		return "model server: " + r.Server.Version + " (same build as this client)"
+		return "model server: " + r.Server.Version + " matches this client"
 	case BuildsDiffer:
 		return "model server: " + r.Server.Version + " (a different build than this client)"
 	case EpochDiffers:
 		return fmt.Sprintf("model server: %s (incompatible: server epoch %d, client epoch %d)", r.serverName(), r.ServerEpoch, modelapi.ClientServerEpoch)
 	case NotReported:
-		return "model server: version not reported (an older server)"
+		return "model server: does not report a version (an older server)"
 	}
 	if r.Server.Version != "" {
 		return "model server: " + r.Server.Version + " (cannot compare: a build commit is unknown)"

@@ -164,3 +164,25 @@ func TestVersionJSONCarriesTheResult(t *testing.T) {
 		t.Errorf("doc = %+v", doc)
 	}
 }
+
+// TestVersionReachedThroughTheRealRoot proves `wt version`, run through the
+// whole root command, reaches the version command and not the bare-wt
+// positional "model id" path. Why: the root also takes positional arguments,
+// and a word that collided with a subcommand name would launch instead.
+func TestVersionReachedThroughTheRealRoot(t *testing.T) {
+	withLocalBuild(t, "v1", versionCommit)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("WT_MODEL_MODE", "native")
+	stubStdinTTY(t, false)
+	root := rootCmdWith(testHooks())
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"version"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("err = %v, want exit 0", err)
+	}
+	if !strings.HasPrefix(out.String(), "wt v1") || strings.Count(out.String(), "\n") != 1 {
+		t.Errorf("stdout = %q, want the client line from the version command", out.String())
+	}
+}

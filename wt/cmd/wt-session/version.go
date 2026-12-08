@@ -50,6 +50,8 @@ func versionResultName(k versioncheck.Kind) string {
 	return "unknown"
 }
 
+// versionCmd is `wt version [--json]`: the client's build and, when a model
+// server is configured, whether its build matches (see runVersion).
 func versionCmd(a *app) *cobra.Command {
 	var asJSON bool
 	c := &cobra.Command{
@@ -113,12 +115,6 @@ func runVersion(ctx context.Context, out io.Writer, a *app, asJSON bool) error {
 	}
 	r := versioncheck.Compare(local, p)
 	msg := r.Describe()
-	switch r.Kind {
-	case versioncheck.Match:
-		msg = "model server: " + p.Version + " matches this client"
-	case versioncheck.NotReported:
-		msg = "model server: does not report a version (an older server)"
-	}
 	doc.Result, doc.Message = versionResultName(r.Kind), msg
 	doc.Server = &versionServer{Version: p.Version, Commit: p.Commit, Epoch: p.Epoch}
 	if !asJSON {

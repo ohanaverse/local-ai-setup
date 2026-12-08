@@ -109,4 +109,10 @@ func TestDescribe(t *testing.T) {
 	if d := (Result{Kind: Match, Server: srv}).Describe(); !strings.Contains(d, "v2") {
 		t.Errorf("Describe = %q, want the server version", d)
 	}
+	if d := (Result{Kind: Match, Server: srv}).Describe(); !strings.Contains(d, "matches this client") {
+		t.Errorf("Match Describe = %q, want \"matches this client\"", d)
+	}
+	if d := (Result{Kind: NotReported}).Describe(); !strings.Contains(d, "does not report a version") {
+		t.Errorf("NotReported Describe = %q, want \"does not report a version\"", d)
+	}
 }
