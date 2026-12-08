@@ -42,12 +42,13 @@ func (pp *precomputedProfiles) fileName() string {
 
 // errText is how a warning words err, one of pp's two errors, naming the file
 // once: the load error already names it (ensureProfiles), a validation error
-// does not and gets fileName in front.
+// does not and gets fileName in front. The text quotes the model server's
+// profiles, so it is cleaned for display (cli.VisibleID).
 func (pp *precomputedProfiles) errText(err error) string {
 	if pp != nil && err == pp.loadErr {
-		return err.Error()
+		return cli.VisibleID(err.Error())
 	}
-	return pp.fileName() + ": " + err.Error()
+	return cli.VisibleID(pp.fileName() + ": " + err.Error())
 }
 
 // confirmProfile is a seam for tests: production asks on /dev/tty whether
@@ -69,7 +70,7 @@ func promptProfile(rp profiles.ResolvedProfile) (bool, error) {
 		return true, nil
 	}
 	defer f.Close()
-	if _, err := fmt.Fprintf(f, "wt: local-model profile available for this launch (%s) — apply? [Y/n] ", strings.Join(rp.Sources, ", ")); err != nil {
+	if _, err := fmt.Fprintf(f, "wt: local-model profile available for this launch (%s) — apply? [Y/n] ", cli.VisibleID(strings.Join(rp.Sources, ", "))); err != nil {
 		return false, err
 	}
 	return cli.ReadYesNo(f, true)

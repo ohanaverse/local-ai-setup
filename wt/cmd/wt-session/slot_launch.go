@@ -13,6 +13,7 @@ import (
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/agents"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/catalog"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
@@ -53,6 +54,10 @@ func slotWarningsRemote(a *app) []string {
 	}
 	for _, note := range slotContentNotes(a) {
 		out = append(out, "wt: "+note)
+	}
+	// The lines quote the model server's text: shown cleaned.
+	for i := range out {
+		out[i] = cli.VisibleID(out[i])
 	}
 	return out
 }

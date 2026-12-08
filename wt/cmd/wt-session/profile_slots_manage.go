@@ -68,7 +68,7 @@ func slotsUsageCmd(a *app) *cobra.Command {
 			src := ps.Slots
 			store, err := profiles.ParseSlots(src)
 			if err != nil {
-				return relabelParseErr(err, profileFileFrom(ps.Origin, "slot-profiles.toml"))
+				return visibleErr(relabelParseErr(err, profileFileFrom(ps.Origin, "slot-profiles.toml")))
 			}
 			comments := slotedit.LeadingComments(src)
 			asOf := time.Now()
@@ -108,8 +108,10 @@ func slotsUsageCmd(a *app) *cobra.Command {
 				if r.LastLaunch != nil {
 					lastS = *r.LastLaunch
 				}
-				fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%s\n", r.Name, all[i].OneDay, all[i].SevenDay, all[i].ThirtyDay, lastS,
-					strings.ReplaceAll(r.Comment, "\n", " "))
+				// The name and comment are the model server's text: shown
+				// cleaned (a tab in a comment would also shift the columns).
+				fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%s\n", cli.VisibleID(r.Name), all[i].OneDay, all[i].SevenDay, all[i].ThirtyDay, lastS,
+					cli.VisibleID(strings.ReplaceAll(r.Comment, "\n", " ")))
 			}
 			return tw.Flush()
 		},

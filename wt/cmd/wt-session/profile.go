@@ -7,9 +7,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/catalog"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/cli"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
@@ -27,6 +29,32 @@ func matchValueForDisplay(p profiles.Profile) string {
 	default:
 		return fmt.Sprintf("match=%q (invalid)", p.Match)
 	}
+}
+
+// printVisible prints one display line of profile text, formatted, with
+// every character that is not a visible one spelled out (cli.VisibleID): the
+// text is the model server's (the host's file), and TOML lets an ESC or a CR
+// into a string, which printed raw would repaint the terminal. Only what is
+// shown is cleaned; the values a launch applies are never passed through
+// here.
+func printVisible(w io.Writer, format string, args ...any) {
+	fmt.Fprintln(w, cli.VisibleID(fmt.Sprintf(format, args...)))
+}
+
+// visibleError is an error whose text is shown through cli.VisibleID. It
+// unwraps to the error it shows, so an exit code it carries still counts.
+type visibleError struct{ err error }
+
+func (e visibleError) Error() string { return cli.VisibleID(e.err.Error()) }
+func (e visibleError) Unwrap() error { return e.err }
+
+// visibleErr is err with its text cleaned for display (visibleError): nil
+// for nil, and err itself when its text needs no cleaning.
+func visibleErr(err error) error {
+	if err == nil || cli.VisibleID(err.Error()) == err.Error() {
+		return err
+	}
+	return visibleError{err}
 }
 
 // profilesOffLine is the line `wt profile list` adds under the origin line
@@ -58,16 +86,16 @@ func profileCmd(a *app) *cobra.Command {
 			// is printed first, and this error is the one returned.
 			if a.profilesLoadErr != nil {
 				_ = writeSlotProfileList(out, a)
-				return a.profilesLoadErr // it names its file
+				return visibleErr(a.profilesLoadErr) // it names its file
 			}
 			if len(a.profiles.Profiles) == 0 {
 				fmt.Fprintln(out, "(no profiles defined)")
 			} else {
 				for _, p := range a.profiles.Profiles {
-					fmt.Fprintf(out, "%s: match=%s %s\n", p.Agent, p.Match, matchValueForDisplay(p))
+					printVisible(out, "%s: match=%s %s", p.Agent, p.Match, matchValueForDisplay(p))
 				}
 				if a.profilesValidateErr != nil {
-					fmt.Fprintf(out, "warning: %s failed validation — profiles are disabled for every launch: %v\n", a.profileFile("profiles.toml"), a.profilesValidateErr)
+					printVisible(out, "warning: %s failed validation — profiles are disabled for every launch: %v", a.profileFile("profiles.toml"), a.profilesValidateErr)
 				}
 			}
 			return writeSlotProfileList(out, a)
@@ -95,10 +123,10 @@ func profileCmd(a *app) *cobra.Command {
 				return showSlotProfileRemote(cmd.Context(), cmd.OutOrStdout(), a, showAgent, showModel)
 			}
 			if a.profilesLoadErr != nil {
-				return a.profilesLoadErr // it names its file
+				return visibleErr(a.profilesLoadErr) // it names its file
 			}
 			if a.profilesValidateErr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "(profiles disabled for every launch — %s failed validation: %v)\n", a.profileFile("profiles.toml"), a.profilesValidateErr)
+				printVisible(cmd.OutOrStdout(), "(profiles disabled for every launch — %s failed validation: %v)", a.profileFile("profiles.toml"), a.profilesValidateErr)
 				return nil
 			}
 			// -M is optional (design spec: `wt profile show -A <agent> [-M
@@ -125,20 +153,22 @@ func profileCmd(a *app) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "(no matching profile)")
 				return nil
 			}
+			// What would apply, shown cleaned (printVisible); a launch
+			// applies rp's values as they are.
 			for k, v := range rp.Env {
-				fmt.Fprintf(cmd.OutOrStdout(), "env: %s=%s\n", k, v)
+				printVisible(cmd.OutOrStdout(), "env: %s=%s", k, v)
 			}
 			if len(rp.ExtraArgs) > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "args: %v\n", rp.ExtraArgs)
+				printVisible(cmd.OutOrStdout(), "args: %v", rp.ExtraArgs)
 			}
 			if len(rp.ConfigContent) > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "config_content: %v\n", rp.ConfigContent)
+				printVisible(cmd.OutOrStdout(), "config_content: %v", rp.ConfigContent)
 			}
 			if len(rp.ConfigDefaults) > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "config_defaults: %v\n", rp.ConfigDefaults)
+				printVisible(cmd.OutOrStdout(), "config_defaults: %v", rp.ConfigDefaults)
 			}
 			if rp.Wrapper != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "wrapper: %s %v\n", rp.Wrapper.Binary, rp.Wrapper.ArgsTemplate)
+				printVisible(cmd.OutOrStdout(), "wrapper: %s %v", rp.Wrapper.Binary, rp.Wrapper.ArgsTemplate)
 			}
 			return nil
 		},
@@ -151,7 +181,7 @@ func profileCmd(a *app) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.ensureProfiles()
 			if a.profilesLoadErr != nil {
-				return a.profilesLoadErr // it names its file
+				return visibleErr(a.profilesLoadErr) // it names its file
 			}
 			switch {
 			case profilesOff():
