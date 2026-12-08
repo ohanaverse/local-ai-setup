@@ -1061,7 +1061,7 @@ commands, exit 1), and they edit the host file; a slot id must be a model or
 an alias of this host's registry (no model server is asked). Every edit keeps the file's comments, is checked against the agents'
 capability tables (`internal/agentcaps`), backs the old file up into
 `<home>/backups` (the newest 20 are kept) and is refused when the file changed
-while the command ran. Exit 0 written, 1 nothing was changed.
+while the command ran. Exit 0 written (or, for `repoint`, no change needed), 1 nothing was changed; these commands never exit 3.
 
 The same files are edited by the Profiles and Slot profiles tabs of
 `wt-model model` (tab order Models, Aliases, Profiles, Slot profiles, Setup):
@@ -1183,7 +1183,7 @@ client copies on this machine
 
 The fixed scan list is: the `[model-server]` token file (when it is another
 path), the remote client file, pi's `~/.pi/agent/models.json`, the slot
-profiles `~/.config/agent-wt/slot-profiles.toml` and
+profiles `~/.config/agent-wt/slot-profiles.toml` (the legacy or native-mode copy; it stays in the scan after `wt-model profile import`, which never deletes it) and
 `~/.config/agent-wt/config.toml`. Each file is read up to 4 MiB at each end
 (first and last); a larger or unreadable one is named as not fully scanned.
 Names only, never a line of any file.
