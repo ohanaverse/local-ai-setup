@@ -1,0 +1,116 @@
+// Package profilehome is the host-side store of the two profile files, which
+// live in the wt-model home: profiles.toml (automatic profiles) and
+// slot-profiles.toml (slot profiles). It reads them as text, reports a
+// malformed file as a problem without altering what was read, and backs a
+// file up before a writer changes it.
+package profilehome
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+)
+
+const (
+	autoName   = "profiles.toml"
+	slotName   = "slot-profiles.toml"
+	keepBackup = 20
+)
+
+// Doc is what the two files hold: each file's bytes as text ("" when the
+// file is missing or unreadable) and one line per problem found.
+type Doc struct {
+	Automatic string
+	Slots     string
+	Problems  []string
+}
+
+// AutoPath is the automatic-profiles file in the wt-model home, or "" when
+// there is no config home.
+func AutoPath() string { return homeFile(autoName) }
+
+// SlotPath is the slot-profiles file in the wt-model home, or "" when there
+// is no config home.
+func SlotPath() string { return homeFile(slotName) }
+
+func homeFile(name string) string {
+	home := config.ModelHome()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, name)
+}
+
+// Read returns both files' text. A missing file is empty and no problem; a
+// file that is not valid TOML keeps its text and adds one problem naming it.
+func Read() Doc {
+	var d Doc
+	d.Automatic = readOne(AutoPath(), &d.Problems)
+	d.Slots = readOne(SlotPath(), &d.Problems)
+	return d
+}
+
+func readOne(path string, problems *[]string) string {
+	if path == "" {
+		return ""
+	}
+	var data []byte
+	var rerr error
+	lerr := config.WithFileLockShared(path+".lock", func() error {
+		data, rerr = os.ReadFile(path)
+		return nil
+	})
+	if lerr != nil && rerr == nil && data == nil {
+		rerr = lerr
+	}
+	if rerr != nil {
+		if !os.IsNotExist(rerr) {
+			*problems = append(*problems, fmt.Sprintf("%s: %v", filepath.Base(path), rerr))
+		}
+		return ""
+	}
+	var v map[string]any
+	if _, err := toml.Decode(string(data), &v); err != nil {
+		*problems = append(*problems, fmt.Sprintf("%s: not valid TOML: %v", filepath.Base(path), err))
+	}
+	return string(data)
+}
+
+// Backup copies path into <model home>/backups and prunes that file's
+// backups to the newest 20.
+func Backup(path string) error {
+	if _, err := config.BackupHomeFile(path, time.Now()); err != nil {
+		return err
+	}
+	dir := filepath.Join(config.ModelHome(), "backups")
+	prefix := filepath.Base(path) + ".bak-"
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), prefix) {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) <= keepBackup {
+		return nil
+	}
+	// The stamp is fixed-width, so name order is time order; a "-N" suffix
+	// from a same-second collision sorts after its base.
+	sort.Strings(names)
+	for _, n := range names[:len(names)-keepBackup] {
+		if err := os.Remove(filepath.Join(dir, n)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}

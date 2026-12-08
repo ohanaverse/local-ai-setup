@@ -1,0 +1,94 @@
+package profilehome
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+)
+
+func home(t *testing.T) string {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	h := config.ModelHome()
+	if err := os.MkdirAll(h, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// TestReadMissingFilesIsEmptyNoProblems pins that absent files are a normal state, not a problem.
+func TestReadMissingFilesIsEmptyNoProblems(t *testing.T) {
+	home(t)
+	d := Read()
+	if d.Automatic != "" || d.Slots != "" || len(d.Problems) != 0 {
+		t.Fatalf("got %+v", d)
+	}
+}
+
+// TestReadMalformedTOMLKeepsTextAndReportsProblem pins that a bad file is shown as written, so the editor can repair it.
+func TestReadMalformedTOMLKeepsTextAndReportsProblem(t *testing.T) {
+	home(t)
+	bad := "[[oops\nx = \n"
+	if err := os.WriteFile(SlotPath(), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	good := "[a]\nb = 1\n"
+	if err := os.WriteFile(AutoPath(), []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := Read()
+	if d.Slots != bad || d.Automatic != good {
+		t.Fatalf("text changed: %+v", d)
+	}
+	if len(d.Problems) != 1 || !strings.Contains(d.Problems[0], "slot-profiles.toml") {
+		t.Fatalf("problems = %v", d.Problems)
+	}
+}
+
+// TestBackupKeepsNewest20 pins the prune: only the written name loses its oldest backups.
+func TestBackupKeepsNewest20(t *testing.T) {
+	h := home(t)
+	src := SlotPath()
+	if err := os.WriteFile(src, []byte("x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h, "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 25; i++ {
+		name := "slot-profiles.toml.bak-" + base.Add(time.Duration(i)*time.Second).Format("20060102-150405")
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := filepath.Join(dir, "profiles.toml.bak-20250101-000000")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Backup(src); err != nil {
+		t.Fatal(err)
+	}
+	ents, _ := os.ReadDir(dir)
+	n := 0
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), "slot-profiles.toml.bak-") {
+			n++
+		}
+	}
+	if n != 20 {
+		t.Fatalf("%d backups remain, want 20", n)
+	}
+	oldest := "slot-profiles.toml.bak-" + base.Format("20060102-150405")
+	if _, err := os.Stat(filepath.Join(dir, oldest)); err == nil {
+		t.Fatal("oldest backup survived")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("other name's backup pruned: %v", err)
+	}
+}

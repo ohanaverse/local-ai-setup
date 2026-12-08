@@ -179,7 +179,7 @@ var otherPackages = []string{
 	"internal/claudelogin", "internal/config", "internal/depcheck", "internal/dirtsnap",
 	"internal/exitcode", "internal/gitenv", "internal/gittest",
 	"internal/guard", "internal/initseed", "internal/launchwarn",
-	"internal/modelapi", "internal/provider", "internal/rootclaim",
+	"internal/modelapi", "internal/profilehome", "internal/provider", "internal/rootclaim",
 	"internal/scratchdir", "internal/sessionclaim", "internal/slotedit",
 	"internal/themes", "internal/tlsfile",
 	"internal/tlstest", "internal/tokenfile",
