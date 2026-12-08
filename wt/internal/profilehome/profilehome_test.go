@@ -71,8 +71,12 @@ func TestBackupKeepsNewest20(t *testing.T) {
 	if err := os.WriteFile(other, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Backup(src); err != nil {
+	bak, err := Backup(src)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(bak); err != nil {
+		t.Fatalf("returned backup %q: %v", bak, err)
 	}
 	ents, _ := os.ReadDir(dir)
 	n := 0

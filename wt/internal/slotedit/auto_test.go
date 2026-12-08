@@ -1,0 +1,250 @@
+package slotedit
+
+import (
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/agents"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/profilehome"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
+)
+
+var update = flag.Bool("update", false, "rewrite the testdata golden files from the current output")
+
+func ptr[T any](v T) *T { return &v }
+
+func readTestdata(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// mustParseStore fails the test unless out parses as profiles.toml.
+func mustParseStore(t *testing.T, out []byte) profiles.Store {
+	t.Helper()
+	st, err := profiles.ParseStore(out)
+	if err != nil {
+		t.Fatalf("result does not parse: %v\n%s", err, out)
+	}
+	return st
+}
+
+// autoCheck is the check a host caller passes: every profile's mechanisms
+// must be ones its agent declares, as the session's own validation says.
+func autoCheck(st profiles.Store) error {
+	return profiles.Validate(st, func(agent string) []profiles.Mechanism {
+		if pc, ok := agents.ByName(agent).(profiles.ProfileCapable); ok {
+			return pc.ProfileMechanisms()
+		}
+		return nil
+	}, nil)
+}
+
+// TestApplyKeepsComments runs each automatic-profile edit through Apply on a
+// hand-annotated profiles.toml in the wt-model home and compares the result
+// with a golden file: the file belongs to the user, so an edit changes only
+// the lines it targets and every comment survives (profiles.Save, which
+// re-encodes the file, is exactly what these editors must not be). It also
+// checks the model-home backup: the old bytes land in <home>/backups, never
+// beside the file.
+func TestApplyKeepsComments(t *testing.T) {
+	fixture := readTestdata(t, "auto_profiles.toml")
+	cases := []struct {
+		name, golden string
+		edit         func([]byte) ([]byte, error)
+	}{
+		{"add", "auto_add.golden", func(b []byte) ([]byte, error) {
+			return AddAuto(b, AutoProfile{
+				Profile: profiles.Profile{
+					Agent: "opencode", Match: "provider", Provider: "ollama",
+					ConfigContent: map[string]any{"compaction": map[string]any{"auto": true, "reserved": 10000}},
+				},
+				Comment: "opencode: compaction on ollama models.",
+			})
+		}},
+		{"set", "auto_set.golden", func(b []byte) ([]byte, error) {
+			return SetAuto(b, 1, AutoPatch{
+				Location:       ptr("local"),
+				Env:            &map[string]string{"MAX_THINKING_TOKENS": "8192"},
+				ConfigContent:  &map[string]any{},
+				ConfigDefaults: &map[string]any{"permissions": map[string]any{"defaultMode": "default"}},
+			})
+		}},
+		{"remove", "auto_remove.golden", func(b []byte) ([]byte, error) { return RemoveAuto(b, 1) }},
+		{"enabled", "auto_enabled.golden", func(b []byte) ([]byte, error) { return SetEnabled(b, false) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			p := profilehome.AutoPath()
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(fixture), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			st, _ := os.Stat(p)
+			bak, err := Apply(p, c.edit, Options{Auto: true, CheckAuto: autoCheck, ExpectMTime: st.ModTime()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(p)
+			mustParseStore(t, got)
+			if *update {
+				if err := os.WriteFile(filepath.Join("testdata", c.golden), got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if want := readTestdata(t, c.golden); string(got) != want {
+				t.Errorf("result differs from %s:\n--- got ---\n%s--- want ---\n%s", c.golden, got, want)
+			}
+			if !strings.HasPrefix(bak, filepath.Join(config.ModelHome(), "backups", "profiles.toml.bak-")) {
+				t.Errorf("backup = %q, want one under the model home's backups", bak)
+			}
+			if b, _ := os.ReadFile(bak); string(b) != fixture {
+				t.Errorf("backup content differs: %q", b)
+			}
+			if m, _ := filepath.Glob(p + ".bak-*"); len(m) != 0 {
+				t.Errorf("backup written beside the file: %v", m)
+			}
+		})
+	}
+}
+
+// TestAddAutoRejectsUnknownMechanismViaCheck checks that Apply runs the
+// caller's CheckAuto on the re-parsed result and refuses before any write: a
+// claude profile with a wrapper would load and then be dropped with a
+// warning at every launch, so the editor must never put one on disk.
+func TestAddAutoRejectsUnknownMechanismViaCheck(t *testing.T) {
+	fixture := readTestdata(t, "auto_profiles.toml")
+	p := setup(t, fixture)
+	_, err := Apply(p, func(b []byte) ([]byte, error) {
+		return AddAuto(b, AutoProfile{Profile: profiles.Profile{
+			Agent: "claude", Match: "model", Model: "ollama/x",
+			Wrapper: &profiles.WrapperSpec{Binary: "w", ArgsTemplate: []string{"{{args}}"}},
+		}})
+	}, Options{Auto: true, CheckAuto: autoCheck})
+	if err == nil || !strings.Contains(err.Error(), `does not support mechanism "wrapper"`) {
+		t.Fatalf("err = %v", err)
+	}
+	assertUntouched(t, p, fixture)
+}
+
+// TestSetEnabledAddsLineWhenAbsent checks that the master switch is written
+// as an explicit line when the file has none (an absent key means on): it
+// goes above the first entry's comment block, after any file header, and an
+// empty file gets the one line.
+func TestSetEnabledAddsLineWhenAbsent(t *testing.T) {
+	src := "# header\n\n# first\n[[profiles]]\nagent = \"codex\"\nmatch = \"location\"\nlocation = \"local\"\n"
+	out, err := SetEnabled([]byte(src), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# header\n\nenabled = false\n\n# first\n[[profiles]]\nagent = \"codex\"\nmatch = \"location\"\nlocation = \"local\"\n"
+	if string(out) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	}
+	if st := mustParseStore(t, out); st.Enabled || len(st.Profiles) != 1 {
+		t.Errorf("store = %+v", st)
+	}
+	out, err = SetEnabled(nil, true)
+	if err != nil || string(out) != "enabled = true\n" {
+		t.Errorf("empty file: %q, %v", out, err)
+	}
+}
+
+// TestAutoEditsRefuseWhatTheyCannotFollow checks the editor's refusals: an
+// index past the entries, a value spanning lines (a multi-line array), a key
+// written as a sub-table, and entries written as an inline array (no
+// [[profiles]] header to anchor an index) — each is left for a hand edit
+// rather than guessed at.
+func TestAutoEditsRefuseWhatTheyCannotFollow(t *testing.T) {
+	fixture := readTestdata(t, "auto_profiles.toml")
+	if _, err := RemoveAuto([]byte(fixture), 3); err == nil {
+		t.Error("index 3 of 3 entries: want refusal")
+	}
+	if _, err := SetAuto([]byte(fixture), -1, AutoPatch{Agent: ptr("x")}); err == nil {
+		t.Error("index -1: want refusal")
+	}
+	multi := "[[profiles]]\nagent = \"codex\"\nmatch = \"location\"\nlocation = \"local\"\nargs = [\n  \"-c\",\n]\n"
+	if _, err := SetAuto([]byte(multi), 0, AutoPatch{Args: &[]string{"x"}}); err == nil {
+		t.Error("multi-line args: want refusal")
+	}
+	sub := "[[profiles]]\nagent = \"codex\"\nmatch = \"location\"\nlocation = \"local\"\n[profiles.env]\nK = \"v\"\n"
+	if _, err := SetAuto([]byte(sub), 0, AutoPatch{Env: &map[string]string{"K": "w"}}); err == nil {
+		t.Error("env as a sub-table: want refusal")
+	}
+	inline := "profiles = [{ agent = \"codex\", match = \"location\", location = \"local\" }]\n"
+	if _, err := RemoveAuto([]byte(inline), 0); err == nil {
+		t.Error("inline array of profiles: want refusal")
+	}
+	if _, err := AddAuto(nil, AutoProfile{Profile: profiles.Profile{Agent: "codex"}}); err == nil {
+		t.Error("empty match: want refusal")
+	}
+}
+
+// TestSetAutoWrapperAndArgs checks the remaining patch fields: a wrapper is
+// written as an inline table in its own field order and removed with
+// UnsetWrapper, args as a one-line array; the result reads back as the
+// profile the patch describes.
+func TestSetAutoWrapperAndArgs(t *testing.T) {
+	src := "[[profiles]]\nagent = \"pi\"\nmatch = \"location\"\nlocation = \"local\"\nwrapper = { binary = \"a\", args_template = [\"{{args}}\"] }\n"
+	out, err := SetAuto([]byte(src), 0, AutoPatch{UnsetWrapper: true, Args: &[]string{"--x", `q"t`}, Match: ptr("model"), Location: ptr(""), Model: ptr("ollama/m")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[[profiles]]\nagent = \"pi\"\nmatch = \"model\"\nmodel = \"ollama/m\"\nargs = [\"--x\", \"q\\\"t\"]\n"
+	if string(out) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	}
+	out, err = SetAuto(out, 0, AutoPatch{Wrapper: &profiles.WrapperSpec{Binary: "b", ArgsTemplate: []string{"--", "{{args}}"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mustParseStore(t, out)
+	if w := st.Profiles[0].Wrapper; w == nil || w.Binary != "b" || len(w.ArgsTemplate) != 2 {
+		t.Errorf("wrapper = %+v\n%s", w, out)
+	}
+	if !strings.Contains(string(out), `wrapper = { binary = "b", args_template = ["--", "{{args}}"] }`) {
+		t.Errorf("wrapper line:\n%s", out)
+	}
+}
+
+// TestApplyAutoRefusesNewUnknownKey checks the automatic file's unknown-key
+// rule, the twin of the slot file's: wt warns about unknown keys at load, so
+// an edit may never add one, while one already there blocks nothing.
+func TestApplyAutoRefusesNewUnknownKey(t *testing.T) {
+	fixture := readTestdata(t, "auto_profiles.toml")
+	p := setup(t, fixture)
+	_, err := Apply(p, replace(`agent = "codex"`, "agent = \"codex\"\nbogus = 1"), Options{Auto: true})
+	if err == nil || !strings.Contains(err.Error(), "unknown keys") {
+		t.Fatalf("err = %v", err)
+	}
+	assertUntouched(t, p, fixture)
+
+	withUnknown := "bogus = 1\n" + fixture
+	p = setup(t, withUnknown)
+	if _, err := Apply(p, func(b []byte) ([]byte, error) { return SetEnabled(b, false) }, Options{Auto: true}); err != nil {
+		t.Fatalf("a pre-existing unknown key must not block an edit: %v", err)
+	}
+}
+
+// TestApplyAutoRefusesUnparseableResult checks that an automatic edit whose
+// text no longer parses is refused before the file or a backup is touched.
+func TestApplyAutoRefusesUnparseableResult(t *testing.T) {
+	fixture := readTestdata(t, "auto_profiles.toml")
+	p := setup(t, fixture)
+	_, err := Apply(p, replace("[[profiles]]", "[[profiles]"), Options{Auto: true})
+	if err == nil || errors.Is(err, ErrChanged) {
+		t.Fatalf("err = %v", err)
+	}
+	assertUntouched(t, p, fixture)
+}

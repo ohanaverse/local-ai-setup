@@ -83,12 +83,19 @@ func readOne(path string, problems *[]string) string {
 	return string(data)
 }
 
-// Backup copies path into <model home>/backups and prunes that file's
-// backups to the newest 20.
-func Backup(path string) error {
-	if _, err := config.BackupHomeFile(path, time.Now()); err != nil {
-		return err
+// Backup copies path into <model home>/backups, prunes that file's backups
+// to the newest 20 and returns the new backup's path. A missing path is the
+// read error; a caller creating the file skips the backup.
+func Backup(path string) (string, error) {
+	bak, err := config.BackupHomeFile(path, time.Now())
+	if err != nil {
+		return "", err
 	}
+	return bak, prune(path)
+}
+
+// prune removes all but the newest keepBackup backups of path.
+func prune(path string) error {
 	dir := filepath.Join(config.ModelHome(), "backups")
 	prefix := filepath.Base(path) + ".bak-"
 	ents, err := os.ReadDir(dir)
