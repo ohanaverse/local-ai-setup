@@ -146,8 +146,8 @@ automatic-profile editor's internals, backup-rotation count, tab key bindings an
 
 ## Trust
 
-The token holder can now change what every session launches (env, args, a pi wrapper command). Accepted
-for this single-user setup: profile text is applied byte-exact; `clean*` covers only strings shown in
+The token holder can now change what every session launches (env, args, a pi wrapper command). Accepted by the user (2026-12-07), no
+allow-list, for this single-user setup: profile text is applied byte-exact; `clean*` covers only strings shown in
 notes and rows, never launch values. Profiles that name a missing binary degrade to an unprofiled launch with a warning.
 
 ## Calls I made (not agreed in conversation)
