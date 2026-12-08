@@ -232,6 +232,133 @@ func TestSlotsAddWritesBackupAndKeepsComments(t *testing.T) {
 	}
 }
 
+// TestHostSlotWritesRefuseBeforeTouchingTheFile carries over the refusals the
+// session's retired `wt profile slots add|set|rm` pinned, now the host's: a
+// bad profile name, an undeclared slot, a negative --context, a set with
+// nothing to change, an unknown profile name and an id the registry does not
+// hold each fail with exit 1 and leave the host file byte for byte as it was,
+// with no backup. A refused write that still touched the one copy every
+// session reads would be worse than a session-side slip.
+func TestHostSlotWritesRefuseBeforeTouchingTheFile(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"bad name", []string{"add", "Bad_Name", "--slot", "sonnet=ollama/gemma4:9b"}, "profile name"},
+		{"undeclared slot", []string{"add", "mine", "--slot", "nope=ollama/gemma4:9b"}, "nope"},
+		{"slot given twice", []string{"add", "mine", "--slot", "sonnet=ollama/gemma4:9b", "--slot", "sonnet=openrouter/a--b"}, "sonnet"},
+		{"negative context on add", []string{"add", "mine", "--slot", "sonnet=ollama/gemma4:9b", "--context", "-5"}, "--context"},
+		{"negative context on set", []string{"set", "alpha", "--context", "-5"}, "context"},
+		{"nothing to change", []string{"set", "alpha"}, "nothing to change"},
+		{"unknown profile on set", []string{"set", "nope", "--default", "haiku"}, "nope"},
+		{"unknown profile on rm", []string{"rm", "nope"}, "nope"},
+		{"unknown model on set", []string{"set", "alpha", "--slot", "haiku=nope/x"}, "nope/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := profileHost(t)
+			writeFile(t, profilehome.SlotPath(), importSlots)
+			_, _, err := execWTModel(t, h, append([]string{"profile", "slots"}, tc.args...)...)
+			if err == nil || exitcode.Of(err) != 1 || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v (code %d), want exit 1 naming %q", err, exitcode.Of(err), tc.want)
+			}
+			if got := mustRead(t, profilehome.SlotPath()); got != importSlots {
+				t.Errorf("host file changed:\n%s", got)
+			}
+			assertMissing(t, filepath.Join(filepath.Dir(profilehome.SlotPath()), "backups"))
+		})
+	}
+}
+
+// repointRegistry is aliasRegistry plus a rename's aliases: alias/new with a
+// target, alias/old a redirect to it, and alias/chain another redirect.
+const repointRegistry = aliasRegistry + `
+[[aliases]]
+id = "alias/new"
+targets = [{ model = "openrouter/big" }]
+
+[[aliases]]
+id = "alias/old"
+redirect_to = "alias/new"
+
+[[aliases]]
+id = "alias/chain"
+redirect_to = "alias/new"
+`
+
+// repointSlots has one profile on alias/old and one on a plain model.
+const repointSlots = `[[profile]]
+name = "base"
+agent = "claude"
+default = "sonnet"
+
+[profile.slots]
+sonnet = "alias/old"
+haiku = "openrouter/small"
+
+[[profile]]
+name = "other"
+agent = "claude"
+default = "sonnet"
+
+[profile.slots]
+sonnet = "openrouter/big"
+`
+
+// TestHostRepointMovesProfilesAndIsIdempotent carries over #687 decision 4
+// from the session's retired `wt profile slots repoint`: the dry run names the
+// profiles and writes nothing; the real run rewrites only the matching slot
+// line in one backed-up write and names the profiles changed; a second run
+// says `no change` and writes no second backup.
+func TestHostRepointMovesProfilesAndIsIdempotent(t *testing.T) {
+	h, _, _ := aliasEnv(t, repointRegistry)
+	writeFile(t, profilehome.SlotPath(), repointSlots)
+	backups := func() []string {
+		m, _ := filepath.Glob(filepath.Join(filepath.Dir(profilehome.SlotPath()), "backups", "slot-profiles.toml.bak-*"))
+		return m
+	}
+	out, _, err := execAlias(t, h, "profile", "slots", "repoint", "alias/old", "alias/new", "--dry-run")
+	if err != nil || !strings.Contains(out, "would repoint alias/old -> alias/new in: base") || mustRead(t, profilehome.SlotPath()) != repointSlots || len(backups()) != 0 {
+		t.Fatalf("dry run: err %v out %q backups %v", err, out, backups())
+	}
+	out, _, err = execAlias(t, h, "profile", "slots", "repoint", "alias/old", "alias/new")
+	if err != nil {
+		t.Fatalf("repoint: %v\n%s", err, out)
+	}
+	want := strings.Replace(repointSlots, `sonnet = "alias/old"`, `sonnet = "alias/new"`, 1)
+	if got := mustRead(t, profilehome.SlotPath()); got != want || !strings.Contains(out, "repointed alias/old -> alias/new in: base") || len(backups()) != 1 {
+		t.Fatalf("file:\n%s\nout %q backups %v", got, out, backups())
+	}
+	out, _, err = execAlias(t, h, "profile", "slots", "repoint", "alias/old", "alias/new")
+	if err != nil || !strings.HasPrefix(out, "no change: no slot profile uses alias/old") || len(backups()) != 1 {
+		t.Fatalf("second run: err %v out %q backups %v", err, out, backups())
+	}
+}
+
+// TestHostRepointRefusals carries over what repoint refuses before writing:
+// ids that are not aliases, the same id twice, a new id the registry does not
+// hold, and a new id that is itself a redirect (naming where it leads). The
+// file stays as it was in each case.
+func TestHostRepointRefusals(t *testing.T) {
+	h, _, _ := aliasEnv(t, repointRegistry)
+	writeFile(t, profilehome.SlotPath(), repointSlots)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"openrouter/big", "alias/new"}, "is not an alias id"},
+		{[]string{"alias/old", "openrouter/big"}, "is not an alias id"},
+		{[]string{"alias/old", "alias/old"}, "both the old and the new id"},
+		{[]string{"alias/old", "alias/ghost"}, "not an alias in the registry"},
+		{[]string{"alias/old", "alias/chain"}, "itself a redirect to alias/new"},
+	} {
+		_, _, err := execAlias(t, h, append([]string{"profile", "slots", "repoint"}, tc.args...)...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || mustRead(t, profilehome.SlotPath()) != repointSlots {
+			t.Errorf("%v: err %v, want %q and the file unchanged", tc.args, err, tc.want)
+		}
+	}
+}
+
 // TestHostEditRefusesAChangedFile checks the stale-edit guard: a write whose
 // file changed after the command read it (its mtime moved) is refused with
 // exit 1, a line saying to run the command again, and nothing written.

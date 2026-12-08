@@ -1,12 +1,12 @@
-// wt profile — inspect and toggle the local-model profile layer
-// (internal/profiles). See docs/wt-agents/profiles.md.
+// wt profile — inspect the profile layer (internal/profiles) as this session
+// reads it: the model server's copy, or this machine's files in native mode.
+// The writes (on|off, slots add|set|rm|repoint) moved to `wt-model profile`
+// (moved.go). See docs/wt-agents/profiles.md.
 package main
 
 import (
 	"context"
 	"fmt"
-	"os"
-	"regexp"
 	"strings"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/catalog"
@@ -29,10 +29,14 @@ func matchValueForDisplay(p profiles.Profile) string {
 	}
 }
 
+// profilesOffLine is the line `wt profile list` adds under the origin line
+// while WT_PROFILES=off switches the automatic profiles off for the run.
+const profilesOffLine = "automatic profiles: off for this run (WT_PROFILES=off)"
+
 func profileCmd(a *app) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "profile",
-		Short: "Inspect and toggle local-model launch profiles (internal/profiles)",
+		Short: "Inspect launch profiles and slot profiles (edit them with wt-model profile)",
 	}
 
 	listC := &cobra.Command{
@@ -43,6 +47,9 @@ func profileCmd(a *app) *cobra.Command {
 			if line := a.profileOriginLine(); line != "" {
 				fmt.Fprintln(out, line)
 			}
+			if profilesOff() {
+				fmt.Fprintln(out, profilesOffLine)
+			}
 			// A load error means profiles.toml is malformed/unreadable —
 			// a.profiles is NOT real data (it's the zero-value Store{}), so
 			// rendering it as "(no profiles defined)" would misreport a
@@ -51,7 +58,7 @@ func profileCmd(a *app) *cobra.Command {
 			// is printed first, and this error is the one returned.
 			if a.profilesLoadErr != nil {
 				_ = writeSlotProfileList(out, a)
-				return fmt.Errorf("%s: %w", a.profileFile("profiles.toml"), a.profilesLoadErr)
+				return a.profilesLoadErr // it names its file
 			}
 			if len(a.profiles.Profiles) == 0 {
 				fmt.Fprintln(out, "(no profiles defined)")
@@ -88,7 +95,7 @@ func profileCmd(a *app) *cobra.Command {
 				return showSlotProfileRemote(cmd.Context(), cmd.OutOrStdout(), a, showAgent, showModel)
 			}
 			if a.profilesLoadErr != nil {
-				return fmt.Errorf("%s: %w", a.profileFile("profiles.toml"), a.profilesLoadErr)
+				return a.profilesLoadErr // it names its file
 			}
 			if a.profilesValidateErr != nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "(profiles disabled for every launch — %s failed validation: %v)\n", a.profileFile("profiles.toml"), a.profilesValidateErr)
@@ -140,47 +147,26 @@ func profileCmd(a *app) *cobra.Command {
 	showC.Flags().StringVarP(&showModel, "model", "M", "", "model id to resolve for, or profile/<name> for a slot profile")
 
 	statusC := &cobra.Command{
-		Use: "status", Short: "Show whether the profile layer is enabled", Args: cobra.NoArgs, SilenceUsage: true,
+		Use: "status", Short: "Show whether the automatic profiles are on", Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.ensureProfiles()
 			if a.profilesLoadErr != nil {
-				return fmt.Errorf("%s: %w", a.profileFile("profiles.toml"), a.profilesLoadErr)
+				return a.profilesLoadErr // it names its file
 			}
-			if a.profiles.Enabled {
+			switch {
+			case profilesOff():
+				// The copy may say on: say why this run is off.
+				fmt.Fprintln(cmd.OutOrStdout(), "profiles: off (WT_PROFILES=off for this run)")
+			case a.profiles.Enabled:
 				fmt.Fprintln(cmd.OutOrStdout(), "profiles: on")
-			} else {
+			default:
 				fmt.Fprintln(cmd.OutOrStdout(), "profiles: off")
 			}
 			return nil
 		},
 	}
 
-	toggle := func(use, short string, enabled bool) *cobra.Command {
-		return &cobra.Command{
-			Use: use, Short: short, Args: cobra.NoArgs, SilenceUsage: true,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				// A load error means profiles.toml failed to parse: writing
-				// now would re-encode whatever a.profiles currently holds
-				// (the zero-value Store{}), silently destroying every
-				// existing [[profiles]] entry and comment in the real file.
-				// Refuse and tell the user to fix the file first. A
-				// validation-only error is safe to toggle — the file
-				// parsed correctly, so store.Profiles is real data.
-				a.ensureProfiles()
-				if a.profilesLoadErr != nil {
-					return fmt.Errorf("profiles.toml: %w (fix the file before toggling — 'on'/'off' refuses to write over a file it couldn't parse)", a.profilesLoadErr)
-				}
-				if err := writeProfilesEnabled(enabled); err != nil {
-					return err
-				}
-				a.profiles.Enabled = enabled
-				fmt.Fprintf(cmd.OutOrStdout(), "profiles: %s\n", map[bool]string{true: "on", false: "off"}[enabled])
-				return nil
-			},
-		}
-	}
-
-	c.AddCommand(listC, showC, statusC, slotsCmd(a), toggle("on", "Enable the profile layer", true), toggle("off", "Disable the profile layer", false))
+	c.AddCommand(listC, showC, statusC, slotsCmd(a))
 	return c
 }
 
@@ -200,79 +186,4 @@ func showResolveModel(ctx context.Context, a *app, id string) (config.Model, err
 		return config.Model{}, remoteExit(modelclient.Still(err, showStill))
 	}
 	return catalog.ToModel(row), nil
-}
-
-// topLevelEnabledLineRe matches a top-level `enabled = true|false` line,
-// capturing whatever trailing same-line content follows it (group 1: any
-// run of spaces/tabs, then an optional `#` comment) plus an optional
-// trailing `\r` (group 2) for a CRLF-terminated file. Profile's Go struct
-// (internal/profiles.Profile) has no field named "enabled", so this can
-// only ever match the file's own top-level toggle — but the search is
-// still scoped to the text BEFORE the first "[[profiles]]" table header
-// (see setEnabledLine) so a future field addition, or a profile entry
-// with stray top-level-looking text in a string value, can never be
-// mistaken for the toggle line. Group 1 is NOT itself optional — its own
-// pieces (`[ \t]*` and the `#...` comment) can each match zero-width — so
-// bare trailing whitespace with no comment is captured too (a `(...)?`
-// wrapping the whole group, as an earlier version of this regex had,
-// requires the WHOLE group to fail together on a comment-free line with
-// trailing whitespace, which then made `$` unable to match past that
-// whitespace at all — the exact invalid-duplicate-`enabled`-key bug this
-// regex exists to prevent, just triggered by trailing whitespace instead
-// of a trailing comment). `[ \t]`/`[^\r\n]` (not `\s`) keep both groups
-// from ever crossing a newline and swallowing an unrelated comment on the
-// FOLLOWING line (e.g. one documenting the first [[profiles]] entry
-// below it).
-var topLevelEnabledLineRe = regexp.MustCompile(`(?m)^enabled\s*=\s*(?:true|false)([ \t]*(?:#[^\r\n]*)?)(\r?)$`)
-
-// setEnabledLine returns content with its top-level `enabled = ...` line
-// set to want, editing only that one line (or inserting one at the top
-// when absent) — everything else in the file (comments, [[profiles]]
-// entries, their own formatting) is byte-for-byte untouched, including a
-// same-line trailing comment on the enabled line itself (preserved via
-// topLevelEnabledLineRe's capture group — a naive regex without it used to
-// fail to match such a line at all, falling through to PREPENDING a second
-// enabled line and producing invalid, duplicate-key TOML). The search for
-// an existing line is scoped to the text before the first "[[profiles]]"
-// occurrence, so a hypothetical profile field that also happened to be
-// named "enabled" inside a table body could never be mismatched (Profile
-// has no such field today; this is defense in depth).
-func setEnabledLine(content string, want bool) string {
-	newLine := fmt.Sprintf("enabled = %t", want)
-	head, tail := content, ""
-	if i := strings.Index(content, "[[profiles]]"); i >= 0 {
-		head, tail = content[:i], content[i:]
-	}
-	if loc := topLevelEnabledLineRe.FindStringSubmatchIndex(head); loc != nil {
-		// Groups 1 (trailing whitespace/comment) and 2 (an optional \r)
-		// are adjacent in the pattern with nothing between them, so the
-		// span from the start of group 1 to the end of group 2 is exactly
-		// their concatenation.
-		trailing := head[loc[2]:loc[5]]
-		return head[:loc[0]] + newLine + trailing + head[loc[1]:] + tail
-	}
-	return newLine + "\n\n" + head + tail
-}
-
-// writeProfilesEnabled sets profiles.toml's top-level `enabled` flag via a
-// surgical, line-level text edit: it replaces (or inserts) only the
-// `enabled = ...` line and leaves the rest of the file — comments, unknown
-// keys, [[profiles]] entries and their formatting — byte-for-byte
-// untouched. This is deliberately NOT a full profiles.Save() re-encode:
-// Profile's Go struct doesn't preserve TOML comments, and the TOML
-// encoder's output formatting differs from arbitrary hand-written TOML, so
-// re-encoding the whole Store on every `on`/`off` toggle would silently
-// strip a user's comments and reformat their file. When profiles.toml does
-// not exist yet (the very first toggle, nothing on disk to preserve), this
-// falls back to profiles.Save's whole-file encode.
-func writeProfilesEnabled(enabled bool) error {
-	data, err := os.ReadFile(profiles.Path())
-	if os.IsNotExist(err) {
-		return profiles.Save(profiles.Store{Enabled: enabled})
-	}
-	if err != nil {
-		return err
-	}
-	newContent := setEnabledLine(string(data), enabled)
-	return config.WriteFileAtomic(profiles.Path(), []byte(newContent), 0o644)
 }

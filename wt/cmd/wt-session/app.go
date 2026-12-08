@@ -201,17 +201,16 @@ type app struct {
 	// profilesLoadErr is set ONLY when profiles.Load() itself fails (a
 	// genuine parse/IO failure — the file is malformed or unreadable). When
 	// set, a.profiles is the zero-value Store{} (empty, Enabled: false),
-	// NOT real data, so `wt profile on|off` must refuse to write (it would
-	// silently overwrite the malformed file with just "enabled = false",
-	// destroying every hand-authored profile and comment) and
-	// list/show/status must report the error instead of rendering an
-	// empty/default profiles view.
+	// NOT real data, so list/show/status must report the error instead of
+	// rendering an empty/default profiles view. It names its file once
+	// (ensureProfiles: "parse <where it came from>: ...", or a read error's
+	// path), so a message prints it as it is.
 	profilesLoadErr error
 	// profilesValidateErr is set ONLY when profiles.Validate() fails, which
 	// only runs when Load succeeded — a.profiles therefore still holds the
 	// file's real, correctly-parsed data (some profile just names a
 	// mechanism its agent doesn't declare support for). This is safe to
-	// toggle/list/show since nothing was lost; it only means that specific
+	// list/show since nothing was lost; it only means that specific
 	// profile can never actually apply at launch time (applyProfileForLaunch
 	// also runs Validate and degrades gracefully on failure).
 	profilesValidateErr error
@@ -233,12 +232,14 @@ type app struct {
 	// profileSource (one model-server request per command) and clears it. An
 	// app built as a literal (a test) uses the fields as given.
 	profilesLazy bool
-	// profSrc is profileSource's memo; profilesOrigin and profilesStale are
-	// the origin and stale label of the source the fields were filled from
-	// ("" for fields given directly).
+	// profSrc is profileSource's memo; profilesOrigin, profilesStale and
+	// profilesWhy are the origin, stale label and reason (profileSource.Why)
+	// of the source the fields were filled from ("" for fields given
+	// directly).
 	profSrc        *profileSource
 	profilesOrigin string
 	profilesStale  bool
+	profilesWhy    string
 
 	// The session's config and model-server handle (models.go), both read on
 	// first use and cached.

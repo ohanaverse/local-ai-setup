@@ -443,10 +443,10 @@ func (a *app) runSmokeRows(ctx context.Context, stderr io.Writer, cfg *config.Co
 	pp := a.profileState()
 	store, loadErr, validateErr := pp.store, pp.loadErr, pp.validateErr
 	if loadErr != nil {
-		fmt.Fprintf(stderr, "wt: %s: %v (profiles disabled for smoke)\n", pp.fileName(), loadErr)
+		fmt.Fprintf(stderr, "wt: %s (profiles disabled for smoke)\n", pp.errText(loadErr))
 	}
 	if validateErr != nil {
-		fmt.Fprintf(stderr, "wt: %s: %v (profiles disabled for smoke)\n", pp.fileName(), validateErr)
+		fmt.Fprintf(stderr, "wt: %s (profiles disabled for smoke)\n", pp.errText(validateErr))
 	}
 
 	rows = make([]smoke.RowResult, 0, len(agentsToRun))

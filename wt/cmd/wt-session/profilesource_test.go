@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelclient"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/profiles"
 )
 
@@ -196,10 +199,322 @@ func TestSourceNativeReadsLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{hooks: testHooks(), profilesLazy: true}
+	// The mode must be native specifically: any other refusal of the server
+	// setting would also reach no server, and it must not read local files.
+	if _, err := a.buildModels(""); !modelclient.IsNativeMode(err) {
+		t.Fatalf("buildModels = %v, want the native-mode answer", err)
+	}
 
 	src := a.profileSource(context.Background())
 	if src.Origin != "local" || src.Stale || len(src.Notes) != 0 || string(src.Auto) != srcAutoText || string(src.Slots) != srcSlotText {
 		t.Fatalf("source = %+v, want the local files and no note", src)
+	}
+}
+
+// TestSourceUnsetModeReadsLocal verifies a machine with no mode chosen at all
+// (nothing configured) reads its own files, as native does: there is no
+// server whose copy could be the profiles.
+func TestSourceUnsetModeReadsLocal(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	writeLocalProfileFiles(t, srcAutoText, srcSlotText)
+	a := &app{hooks: testHooks(), profilesLazy: true}
+	if _, err := a.buildModels(""); !modelclient.IsModeUnset(err) {
+		t.Fatalf("buildModels = %v, want the mode-unset answer", err)
+	}
+	src := a.profileSource(context.Background())
+	if src.Origin != "local" || string(src.Auto) != srcAutoText || string(src.Slots) != srcSlotText {
+		t.Fatalf("source = %+v, want the local files", src)
+	}
+}
+
+// TestSourceBrokenServerSettingNeverReadsLocal verifies a server mode whose
+// setting cannot be used (here remote with a url and no token) never reads
+// this machine's files: the spec allows that only for a 404. It uses the
+// cached copy of the server the setting names (stale, saying the setting is
+// the problem), else no profiles at all.
+func TestSourceBrokenServerSettingNeverReadsLocal(t *testing.T) {
+	const url = "http://127.0.0.1:9"
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%v", cached), func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Setenv("WT_MODEL_TOKEN", "")
+			t.Setenv("WT_MODEL_TOKEN_FILE", "")
+			t.Setenv("WT_MODEL_URL", "")
+			writeLocalProfileFiles(t, srcAutoText, srcSlotText)
+			if err := os.WriteFile(filepath.Join(config.Dir(), "config.toml"), []byte("[model-server]\nmode = \"remote\"\nurl = \""+url+"\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if cached {
+				if err := profiles.WriteCache(profiles.Cache{URL: url, Slots: "# cached\n"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := &app{hooks: testHooks(), profilesLazy: true}
+			if _, err := a.buildModels(""); err == nil || modelclient.IsNativeMode(err) || modelclient.IsModeUnset(err) {
+				t.Fatalf("buildModels = %v, want a refused server setting", err)
+			}
+			captureStderr(t)
+			src := a.profileSource(context.Background())
+			if string(src.Auto) == srcAutoText || string(src.Slots) == srcSlotText || src.Origin == "local" {
+				t.Fatalf("source = %+v: this machine's files were read", src)
+			}
+			wantOrigin, wantLine := "none", "profiles from: none (the model server setting is not usable and no copy is cached)"
+			if cached {
+				wantOrigin, wantLine = "cache", "profiles from: the cached copy of the model server's profiles (stale: the model server setting is not usable)"
+				if string(src.Slots) != "# cached\n" || !src.Stale {
+					t.Errorf("source = %+v, want the cached copy, stale", src)
+				}
+			}
+			if src.Origin != wantOrigin || notesWith(src.Notes, "setting is not usable") != 1 {
+				t.Errorf("origin %q, notes %q; want %q and one note naming the setting", src.Origin, src.Notes, wantOrigin)
+			}
+			a.ensureProfiles()
+			if got := a.profileOriginLine(); got != wantLine {
+				t.Errorf("origin line = %q, want %q", got, wantLine)
+			}
+		})
+	}
+}
+
+// TestSourceVersionZeroIsSkew verifies only profiles_version 1 is read: a
+// document claiming 0 (an empty or broken answer) is skew like a newer one,
+// so the stale cached copy is used and the cache is never overwritten with it.
+func TestSourceVersionZeroIsSkew(t *testing.T) {
+	f := newFakeModelServer(t)
+	f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 0, Automatic: modelapi.ProfileFile{Text: "zero = 1\n"}, Problems: []string{}}
+	a := lazyProfileApp(t, f)
+	if err := profiles.WriteCache(profiles.Cache{URL: f.URL, Automatic: srcAutoText}); err != nil {
+		t.Fatal(err)
+	}
+	captureStderr(t)
+	src := a.profileSource(context.Background())
+	if src.Origin != "cache" || !src.Stale || string(src.Auto) != srcAutoText {
+		t.Fatalf("source = %+v, want the cached copy", src)
+	}
+	if notesWith(src.Notes, "profiles_version 0") != 1 {
+		t.Errorf("notes = %q, want one naming profiles_version 0", src.Notes)
+	}
+	if c, _ := profiles.ReadCache(f.URL); c.Automatic != srcAutoText {
+		t.Errorf("cache = %+v, want it left alone", c)
+	}
+}
+
+// TestStaleWordingSaysWhetherTheServerAnswered verifies the stale note and
+// the origin line tell "the server did not answer" (try again later) from
+// "it answered with something this wt cannot use" (update wt, or the server):
+// the two need different fixes, so one wording for both misleads.
+func TestStaleWordingSaysWhetherTheServerAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		setup              func(f *fakeModelServer)
+		note, line, notSay string
+	}{
+		{"no answer", func(f *fakeModelServer) { f.Close() },
+			"the model server did not answer for profiles",
+			"profiles from: the cached copy of the model server's profiles (stale: the model server did not answer)",
+			"could not be used"},
+		{"newer document", func(f *fakeModelServer) {
+			f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 2, Problems: []string{}}
+		},
+			"the model server answered with profiles this wt cannot use",
+			"profiles from: the cached copy of the model server's profiles (stale: the model server's answer could not be used)",
+			"did not answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeModelServer(t)
+			a := lazyProfileApp(t, f)
+			if err := profiles.WriteCache(profiles.Cache{URL: f.URL, Automatic: srcAutoText}); err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(f)
+			captureStderr(t)
+			src := a.profileSource(context.Background())
+			if notesWith(src.Notes, tc.note) != 1 || notesWith(src.Notes, tc.notSay) != 0 {
+				t.Errorf("notes = %q, want one with %q and none with %q", src.Notes, tc.note, tc.notSay)
+			}
+			a.ensureProfiles()
+			if got := a.profileOriginLine(); got != tc.line {
+				t.Errorf("origin line = %q, want %q", got, tc.line)
+			}
+		})
+	}
+}
+
+// TestNoneOriginLineSaysWhy verifies the `none` origin line says why there
+// are no profiles in the same two words: a server that did not answer, or
+// one whose answer could not be used, with no cached copy either way.
+func TestNoneOriginLineSaysWhy(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fakeModelServer)
+		line  string
+	}{
+		{"no answer", func(f *fakeModelServer) { f.Close() }, "profiles from: none (the model server did not answer and no copy is cached)"},
+		{"bad answer", func(f *fakeModelServer) { f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 2, Problems: []string{}} },
+			"profiles from: none (the model server's answer could not be used and no copy is cached)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeModelServer(t)
+			a := lazyProfileApp(t, f)
+			tc.setup(f)
+			captureStderr(t)
+			out, err := runProfileCmd(t, a, "list")
+			if err != nil {
+				t.Fatalf("profile list: %v", err)
+			}
+			if first, _, _ := strings.Cut(out, "\n"); first != tc.line {
+				t.Errorf("first line = %q, want %q\n%s", first, tc.line, out)
+			}
+		})
+	}
+}
+
+// TestLocalOriginLineInNativeMode verifies `wt profile list` in native mode
+// starts with the local origin line, so a user can tell this machine's files
+// from the server's copy.
+func TestLocalOriginLineInNativeMode(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	writeLocalProfileFiles(t, srcAutoText, "")
+	if err := os.WriteFile(filepath.Join(config.Dir(), "config.toml"), []byte("[model-server]\nmode = \"native\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{hooks: testHooks(), profilesLazy: true}
+	out, err := runProfileCmd(t, a, "list")
+	if err != nil {
+		t.Fatalf("profile list: %v", err)
+	}
+	if first, _, _ := strings.Cut(out, "\n"); first != "profiles from: this machine's files" {
+		t.Errorf("first line = %q\n%s", first, out)
+	}
+}
+
+// TestImportNoteNamesOnlyTheFilesThatExist verifies the note about ignored
+// local files names exactly the files present (by path), says they can be
+// removed once imported, and is absent when there is no local file: a note
+// about a file that is not there sends the user looking for nothing.
+func TestImportNoteNamesOnlyTheFilesThatExist(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		auto, slots string
+	}{
+		{"none", "", ""},
+		{"slots only", "", srcSlotText},
+		{"auto only", srcAutoText, ""},
+		{"both", srcAutoText, srcSlotText},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeModelServer(t)
+			a := lazyProfileApp(t, f)
+			writeLocalProfileFiles(t, tc.auto, tc.slots)
+			captureStderr(t)
+			src := a.profileSource(context.Background())
+			if tc.auto == "" && tc.slots == "" {
+				if len(src.Notes) != 0 {
+					t.Errorf("notes = %q, want none with no local file", src.Notes)
+				}
+				return
+			}
+			if len(src.Notes) != 1 {
+				t.Fatalf("notes = %q, want the one import note", src.Notes)
+			}
+			n := src.Notes[0]
+			if !strings.Contains(n, "wt-model profile import") || !strings.Contains(n, "removed") {
+				t.Errorf("note = %q, want the import command and that the files can be removed", n)
+			}
+			if got := strings.Contains(n, profiles.Path()); got != (tc.auto != "") {
+				t.Errorf("note = %q: names %s = %v, want %v", n, profiles.Path(), got, tc.auto != "")
+			}
+			if got := strings.Contains(n, profiles.SlotPath()); got != (tc.slots != "") {
+				t.Errorf("note = %q: names %s = %v, want %v", n, profiles.SlotPath(), got, tc.slots != "")
+			}
+		})
+	}
+}
+
+// TestParseErrorsNameTheFileOnce verifies a profile file that does not parse
+// is named once in the error, whichever copy it is: the server's two files
+// (`wt profile list`'s error and slot section) and this machine's
+// profiles.toml in native mode (`wt profile status`). A name said twice
+// ("profiles.toml: parse profiles.toml: ...") reads as two files.
+func TestParseErrorsNameTheFileOnce(t *testing.T) {
+	t.Run("server", func(t *testing.T) {
+		f := newFakeModelServer(t)
+		f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 1, Automatic: modelapi.ProfileFile{Text: "[[profiles\n"}, Slots: modelapi.ProfileFile{Text: "[[profile\n"}, Problems: []string{}}
+		a := lazyProfileApp(t, f)
+		captureStderr(t)
+		out, err := runProfileCmd(t, a, "list")
+		if err == nil || strings.Count(err.Error(), "profiles.toml") != 1 || !strings.Contains(err.Error(), "the model server's profiles.toml") {
+			t.Errorf("err = %v, want the server's profiles.toml named once", err)
+		}
+		slotLine := ""
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "slot profiles:") {
+				slotLine = l
+			}
+		}
+		if strings.Count(slotLine, "slot-profiles.toml") != 1 || !strings.Contains(slotLine, "the model server's slot-profiles.toml") {
+			t.Errorf("slot line = %q, want the server's slot-profiles.toml named once\n%s", slotLine, out)
+		}
+		pp := a.profileState()
+		if line := pp.errText(pp.loadErr); strings.Count(line, "profiles.toml") != 1 {
+			t.Errorf("launch warning text = %q, want profiles.toml named once", line)
+		}
+	})
+	t.Run("native", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		writeLocalProfileFiles(t, "[[profiles\n", "")
+		if err := os.WriteFile(filepath.Join(config.Dir(), "config.toml"), []byte("[model-server]\nmode = \"native\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a := &app{hooks: testHooks(), profilesLazy: true}
+		_, err := runProfileCmd(t, a, "status")
+		if err == nil || strings.Count(err.Error(), "profiles.toml") != 1 {
+			t.Errorf("err = %v, want profiles.toml named once", err)
+		}
+	})
+}
+
+// TestValidateErrorTextNamesTheFile verifies a validation error, which does
+// not name its file, gets the file prefixed in the launch and smoke warning,
+// so errText does not drop the name while fixing the double one.
+func TestValidateErrorTextNamesTheFile(t *testing.T) {
+	pp := &precomputedProfiles{validateErr: errors.New("profile 1: bad match"), file: "the model server's profiles.toml"}
+	if got := pp.errText(pp.validateErr); got != "the model server's profiles.toml: profile 1: bad match" {
+		t.Errorf("errText = %q", got)
+	}
+}
+
+// TestProfilesOffIsSaidByStatusAndList verifies `wt profile status` and
+// `list` say when WT_PROFILES=off switches the automatic profiles off for
+// this run, and say nothing of it otherwise: without it, "profiles: off"
+// would send the user to the host's file, which says on.
+func TestProfilesOffIsSaidByStatusAndList(t *testing.T) {
+	for _, env := range []string{"", "off"} {
+		t.Run("WT_PROFILES="+env, func(t *testing.T) {
+			t.Setenv("WT_PROFILES", env)
+			f := newFakeModelServer(t)
+			f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 1, Automatic: modelapi.ProfileFile{Text: srcAutoText}, Problems: []string{}}
+			a := lazyProfileApp(t, f)
+			captureStderr(t)
+			status, err := runProfileCmd(t, a, "status")
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := runProfileCmd(t, a, "list")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "profiles: on\n"
+			if env == "off" {
+				want = "profiles: off (WT_PROFILES=off for this run)\n"
+			}
+			if status != want {
+				t.Errorf("status = %q, want %q", status, want)
+			}
+			if got := strings.Contains(list, "WT_PROFILES=off"); got != (env == "off") {
+				t.Errorf("list names WT_PROFILES=off = %v, want %v\n%s", got, env == "off", list)
+			}
+		})
 	}
 }
 

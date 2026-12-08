@@ -40,6 +40,16 @@ func (pp *precomputedProfiles) fileName() string {
 	return pp.file
 }
 
+// errText is how a warning words err, one of pp's two errors, naming the file
+// once: the load error already names it (ensureProfiles), a validation error
+// does not and gets fileName in front.
+func (pp *precomputedProfiles) errText(err error) string {
+	if pp != nil && err == pp.loadErr {
+		return err.Error()
+	}
+	return pp.fileName() + ": " + err.Error()
+}
+
 // confirmProfile is a seam for tests: production asks on /dev/tty whether
 // to apply a resolved profile, defaulting to yes on a bare Enter or when
 // no TTY is available (non-interactive launches — scripts, wt smoke, CI —
@@ -164,7 +174,7 @@ func applyProfileForLaunch(cmd *exec.Cmd, agent string, m config.Model, cfg *con
 	selfHealAgentConfigContentTarget(agent, cmd.Dir)
 	rp, matched, perr := resolveLaunchProfile(agent, m, cfg, pp)
 	if perr != nil {
-		fmt.Fprintf(os.Stderr, "wt: %s: %v (profiles disabled for this launch)\n", pp.fileName(), perr)
+		fmt.Fprintf(os.Stderr, "wt: %s (profiles disabled for this launch)\n", pp.errText(perr))
 		return noop, nil
 	}
 	if !matched {

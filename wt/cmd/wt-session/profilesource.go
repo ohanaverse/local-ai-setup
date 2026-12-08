@@ -26,14 +26,25 @@ const (
 	originNone   = "none"   // no server answer and no copy of its: unprofiled
 )
 
+// Why a session has no fresh copy of the server's profiles (the cache and
+// none origins): each needs a different fix, so the notes and the origin line
+// tell them apart.
+const (
+	whyNoAnswer  = "no-answer"  // the server did not answer: try again later
+	whyBadAnswer = "bad-answer" // it answered with something this wt cannot use: a newer document, skew, a refused token
+	whySetting   = "setting"    // the server setting itself cannot be used: fix config.toml or the environment
+)
+
 // profileSource is where a command's profiles came from: the raw text of
 // profiles.toml (Auto) and slot-profiles.toml (Slots), the origin, whether it
-// is a stale copy, and the notes said about it (printed once, when the source
-// is first read).
+// is a stale copy, why there is no fresh copy (Why, for the cache and none
+// origins), and the notes said about it (printed once, when the source is
+// first read).
 type profileSource struct {
 	Auto, Slots []byte
 	Origin      string // "server" | "cache" | "local" | "none"
 	Stale       bool
+	Why         string // whyNoAnswer | whyBadAnswer | whySetting; "" for server and local
 	Notes       []string
 	// autoErr and slotsErr are a local file's read error (not a missing
 	// file, which is empty text): the state reports it as that file's load
@@ -43,11 +54,13 @@ type profileSource struct {
 
 // profileSource is the command's one read of its profiles, memoized: with a
 // model server configured, one request (profileFetchTimeout) and the server's
-// copy, which is then cached for that server; when the server is gone, skewed
-// or answers a newer profiles_version, the cached copy of that same server,
-// stale, else none; a server older than the endpoint (404) means this
-// machine's files, read once; native mode (or no server configured at all)
-// reads this machine's files as before. The notes go to stderr once, here.
+// copy, which is then cached for that server; when the server does not
+// answer, answers with something this wt cannot use (skew, a refused token,
+// a profiles_version other than the one it reads) or its setting cannot be
+// used, the cached copy of that same server, stale, else none; a server
+// older than the endpoint (404) means this machine's files, read once; native
+// mode (or no mode chosen at all) reads this machine's files as before. No
+// other case reads them. The notes go to stderr once, here.
 func (a *app) profileSource(ctx context.Context) profileSource {
 	if a.profSrc != nil {
 		return *a.profSrc
@@ -67,11 +80,19 @@ func (a *app) profileSource(ctx context.Context) profileSource {
 func (a *app) readProfileSource(ctx context.Context) profileSource {
 	ms, err := a.buildModels(launchStill)
 	if err != nil {
-		// Native mode, and any machine with no usable server setting: there
-		// is no server to ask, so the local files are the profiles, as they
-		// were before the server held them. (A model-driven launch on such a
-		// machine refuses on its own; `wt profile list` still lists.)
-		return localProfileSource()
+		if modelclient.IsNativeMode(err) || modelclient.IsModeUnset(err) {
+			// Native mode, or no mode chosen at all: there is no server
+			// whose copy could be the profiles, so this machine's files
+			// are, as they were before the server held them. (A
+			// model-driven launch on such a machine refuses on its own;
+			// `wt profile list` still lists.)
+			return localProfileSource()
+		}
+		// A server mode whose setting cannot be used (a missing token, a
+		// bad url, an invalid WT_MODEL_MODE): the profiles are still the
+		// server's, so the copy cached for the url the setting names,
+		// else none. Never this machine's files.
+		return cachedProfileSource(a.knownServerURL(), whySetting, errors.Unwrap(err))
 	}
 	fctx, cancel := context.WithTimeout(ctx, profileFetchTimeout)
 	defer cancel()
@@ -81,11 +102,18 @@ func (a *app) readProfileSource(ctx context.Context) profileSource {
 		src.Notes = append(src.Notes, "wt: note: the model server cannot serve profiles (it predates them); using this machine's profile files")
 		return src
 	}
-	if ferr == nil && doc.ProfilesVersion > modelapi.ProfilesVersion {
-		ferr = fmt.Errorf("profiles_version %d is newer than this wt reads, %d: update wt", doc.ProfilesVersion, modelapi.ProfilesVersion)
-	}
 	if ferr != nil {
-		return cachedProfileSource(ms.ep.URL, ferr)
+		why := whyBadAnswer
+		if noAnswer(ferr) {
+			why = whyNoAnswer
+		}
+		return cachedProfileSource(ms.ep.URL, why, ferr)
+	}
+	switch v := doc.ProfilesVersion; {
+	case v > modelapi.ProfilesVersion:
+		return cachedProfileSource(ms.ep.URL, whyBadAnswer, fmt.Errorf("profiles_version %d is newer than this wt reads, %d: update wt", v, modelapi.ProfilesVersion))
+	case v != modelapi.ProfilesVersion:
+		return cachedProfileSource(ms.ep.URL, whyBadAnswer, fmt.Errorf("profiles_version %d is not one this wt reads, %d", v, modelapi.ProfilesVersion))
 	}
 	src := profileSource{Auto: []byte(doc.Automatic.Text), Slots: []byte(doc.Slots.Text), Origin: originServer}
 	if werr := profiles.WriteCache(profiles.Cache{URL: ms.ep.URL, Automatic: doc.Automatic.Text, Slots: doc.Slots.Text}); werr != nil {
@@ -94,26 +122,84 @@ func (a *app) readProfileSource(ctx context.Context) profileSource {
 	for _, p := range doc.Problems {
 		src.Notes = append(src.Notes, "wt: warning: the model server's profiles: "+p)
 	}
-	if localProfileFilesExist() {
-		src.Notes = append(src.Notes, "wt: note: this machine's profiles.toml and slot-profiles.toml are ignored while a model server serves profiles; copy them to the host with 'wt-model profile import'")
+	if n := ignoredLocalFilesNote(); n != "" {
+		src.Notes = append(src.Notes, n)
 	}
 	return src
 }
 
-// cachedProfileSource is the fallback when the server at url did not give a
-// usable document (why): its cached copy, stale, else no profiles at all.
-func cachedProfileSource(url string, why error) profileSource {
-	reason := why.Error()
-	lead := "the model server did not serve profiles"
-	if serverGone(why) || errors.Is(why, context.DeadlineExceeded) {
-		lead = "the model server did not answer for profiles"
+// noAnswer reports whether err means the model server did not answer at all
+// (nothing at its address, the connection lost, the time ran out), as
+// opposed to an answer this wt could not use.
+func noAnswer(err error) bool {
+	var (
+		unreachable *modelclient.UnreachableError
+		lost        *modelclient.LostServerError
+	)
+	return errors.As(err, &unreachable) || errors.As(err, &lost) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// knownServerURL is the model server url a session's setting names (the
+// environment's WT_MODEL_URL first, as the endpoint takes it), or "" when
+// none is named. It keys the cache when the setting cannot be used as a
+// whole.
+func (a *app) knownServerURL() string {
+	if v := os.Getenv("WT_MODEL_URL"); v != "" {
+		return v
 	}
-	if c, ok := profiles.ReadCache(url); ok {
-		return profileSource{Auto: []byte(c.Automatic), Slots: []byte(c.Slots), Origin: originCache, Stale: true,
-			Notes: []string{fmt.Sprintf("wt: note: %s (%s); using the copy fetched from it earlier (stale)", lead, reason)}}
+	cfg, err := a.sessionCfg()
+	if err != nil || cfg == nil {
+		return ""
 	}
-	return profileSource{Origin: originNone,
+	return cfg.ModelServer().URL
+}
+
+// staleLead is what a note says happened, for each why.
+var staleLead = map[string]string{
+	whyNoAnswer:  "the model server did not answer for profiles",
+	whyBadAnswer: "the model server answered with profiles this wt cannot use",
+	whySetting:   "the model server setting is not usable",
+}
+
+// cachedProfileSource is the fallback when the server at url gave no usable
+// document (why, and the error that says so): its cached copy, stale, else no
+// profiles at all. An empty url has no copy.
+func cachedProfileSource(url, why string, cause error) profileSource {
+	reason := "no reason given"
+	if cause != nil {
+		reason = cause.Error()
+	}
+	lead := staleLead[why]
+	if url != "" {
+		if c, ok := profiles.ReadCache(url); ok {
+			return profileSource{Auto: []byte(c.Automatic), Slots: []byte(c.Slots), Origin: originCache, Stale: true, Why: why,
+				Notes: []string{fmt.Sprintf("wt: note: %s (%s); using the copy fetched from it earlier (stale)", lead, reason)}}
+		}
+	}
+	return profileSource{Origin: originNone, Why: why,
 		Notes: []string{fmt.Sprintf("wt: warning: %s (%s) and no copy is cached; launching without profiles", lead, reason)}}
+}
+
+// ignoredLocalFilesNote is the one note for this machine's profile files
+// while a model server serves profiles: it names (by path) only the files
+// that exist, the command that copies them to the host and that they can be
+// removed once imported. "" when neither exists. Only a stat; neither file
+// is read.
+func ignoredLocalFilesNote() string {
+	var present []string
+	for _, p := range []string{profiles.Path(), profiles.SlotPath()} {
+		if _, err := os.Stat(p); err == nil {
+			present = append(present, p)
+		}
+	}
+	switch len(present) {
+	case 0:
+		return ""
+	case 1:
+		return "wt: note: " + present[0] + " is ignored while a model server serves profiles; copy it to the host with 'wt-model profile import', then it can be removed"
+	}
+	return "wt: note: " + present[0] + " and " + present[1] + " are ignored while a model server serves profiles; copy them to the host with 'wt-model profile import', then they can be removed"
 }
 
 // localProfileSource reads this machine's two files. A missing file is empty
@@ -134,32 +220,26 @@ func readLocalProfileFile(path string) ([]byte, error) {
 	return data, err
 }
 
-// localProfileFilesExist reports whether either local profile file exists
-// (a stat; neither file is read).
-func localProfileFilesExist() bool {
-	for _, p := range []string{profiles.Path(), profiles.SlotPath()} {
-		if _, err := os.Stat(p); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
 // profilesOff is WT_PROFILES=off: the automatic profiles are switched off for
 // this run (slot profiles are untouched).
 func profilesOff() bool { return strings.EqualFold(strings.TrimSpace(os.Getenv("WT_PROFILES")), "off") }
 
 // ensureProfiles fills the app's profile state from profileSource the first
 // time a command needs it. newApp leaves it pending (profilesLazy); an app
-// built as a literal holds whatever state it was given.
+// built as a literal holds whatever state it was given. A parse error names
+// its file once, as where the text came from ("parse the model server's
+// profiles.toml: ..."); a read error of this machine's file names its path.
 func (a *app) ensureProfiles() {
 	if !a.profilesLazy {
 		return
 	}
 	a.profilesLazy = false
 	src := a.profileSource(context.Background())
-	a.profilesOrigin, a.profilesStale = src.Origin, src.Stale
+	a.profilesOrigin, a.profilesStale, a.profilesWhy = src.Origin, src.Stale, src.Why
 	store, lerr := profiles.ParseStore(src.Auto)
+	if lerr != nil {
+		lerr = relabelParseErr(lerr, a.profileFile("profiles.toml"))
+	}
 	if src.autoErr != nil {
 		lerr = src.autoErr
 	}
@@ -177,12 +257,21 @@ func (a *app) ensureProfiles() {
 		a.slotChecks, a.slotUnknown, a.slotLoadErr = nil, nil, src.slotsErr
 	} else {
 		a.slotChecks, a.slotUnknown, a.slotLoadErr = slotStateFrom(src.Slots)
+		if a.slotLoadErr != nil {
+			a.slotLoadErr = relabelParseErr(a.slotLoadErr, a.profileFile("slot-profiles.toml"))
+		}
 	}
-	// A parse error of the server's text (or its cached copy) names where
-	// the text came from; this machine's file keeps its plain name.
-	if a.slotLoadErr != nil && (src.Origin == originServer || src.Origin == originCache) {
-		a.slotLoadErr = fmt.Errorf("%s: %w", a.profileFile("slot-profiles.toml"), a.slotLoadErr)
+}
+
+// relabelParseErr words a profiles parse error ("parse <file>: <cause>", as
+// profiles.ParseStore and ParseSlots return it) with label as the file, so
+// it names where the text came from, once. Any other error is returned as it
+// is.
+func relabelParseErr(err error, label string) error {
+	if cause := errors.Unwrap(err); cause != nil {
+		return fmt.Errorf("parse %s: %w", label, cause)
 	}
+	return err
 }
 
 // slotStateFrom parses slot-profiles.toml's bytes and returns what the app
@@ -210,7 +299,12 @@ func (a *app) slotState() ([]profiles.SlotCheck, []string, error) {
 // the plain name for this machine's file (or an app given its state
 // directly), else where the text came from.
 func (a *app) profileFile(name string) string {
-	switch a.profilesOrigin {
+	return profileFileFrom(a.profilesOrigin, name)
+}
+
+// profileFileFrom is profileFile for a source's origin.
+func profileFileFrom(origin, name string) string {
+	switch origin {
 	case originServer:
 		return "the model server's " + name
 	case originCache:
@@ -219,19 +313,31 @@ func (a *app) profileFile(name string) string {
 	return name
 }
 
+// whyPhrase is how the origin line says why there is no fresh copy.
+var whyPhrase = map[string]string{
+	whyNoAnswer:  "the model server did not answer",
+	whyBadAnswer: "the model server's answer could not be used",
+	whySetting:   "the model server setting is not usable",
+}
+
 // profileOriginLine is the line `wt profile list|show` start with: where the
-// profiles came from, with the stale label for the cached copy. "" for an
-// app given its state directly (no source read).
+// profiles came from, with the stale label and its reason for the cached
+// copy, and the reason for none. "" for an app given its state directly (no
+// source read).
 func (a *app) profileOriginLine() string {
+	why := whyPhrase[a.profilesWhy]
+	if why == "" {
+		why = "no model server answered"
+	}
 	switch a.profilesOrigin {
 	case originServer:
 		return "profiles from: the model server"
 	case originCache:
-		return "profiles from: the cached copy of the model server's profiles (stale: the server did not answer)"
+		return "profiles from: the cached copy of the model server's profiles (stale: " + why + ")"
 	case originLocal:
 		return "profiles from: this machine's files"
 	case originNone:
-		return "profiles from: none (no model server answered and no copy is cached)"
+		return "profiles from: none (" + why + " and no copy is cached)"
 	}
 	return ""
 }

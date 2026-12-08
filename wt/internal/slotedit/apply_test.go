@@ -149,7 +149,7 @@ func TestApplyRefusesParseError(t *testing.T) {
 }
 
 // TestApplyMissingFileCreatesWithoutBackup checks the first-write case:
-// `wt profile slots add` on a machine with no slot-profiles.toml creates
+// `wt-model profile slots add` in a home with no slot-profiles.toml creates
 // the file and writes no backup, since there is nothing to back up.
 func TestApplyMissingFileCreatesWithoutBackup(t *testing.T) {
 	p := setup(t, "")

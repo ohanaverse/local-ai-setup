@@ -660,7 +660,7 @@ func removeBlock(lines []line, e entryBlock) []byte {
 // model: REMEMBER_MODEL) that equals from to to, in every entry, changing only those lines (padding and a trailing comment
 // stay, as in Set), and returns the names of the entries it changed in file
 // order (an entry with no name reads "(unnamed)"). It is the text half of
-// `wt profile slots repoint` (#687). from and to are matched whole, never as
+// `wt-model profile slots repoint` (#687). from and to are matched whole, never as
 // a prefix. An entry that writes slots as an inline table or dotted keys and
 // mentions from is refused, as Set refuses one, rather than skipped: a
 // profile left on the old id would keep working only until the redirect is

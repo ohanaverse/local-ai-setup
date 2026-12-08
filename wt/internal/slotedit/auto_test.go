@@ -125,8 +125,9 @@ func mustRead(t *testing.T, p string) []byte {
 // TestApplyKeepsComments runs each automatic-profile edit through Apply on a
 // hand-annotated profiles.toml in the wt-model home and compares the result
 // with a golden file: the file belongs to the user, so an edit changes only
-// the lines it targets and every comment survives (profiles.Save, which
-// re-encodes the file, is exactly what these editors must not be). It also
+// the lines it targets and every comment survives (a whole-file re-encode,
+// as the retired profiles.Save did, is exactly what these editors must not
+// be). It also
 // checks the model-home backup: the old bytes land in <home>/backups, never
 // beside the file.
 func TestApplyKeepsComments(t *testing.T) {
@@ -232,6 +233,38 @@ func TestSetEnabledAddsLineWhenAbsent(t *testing.T) {
 	out, err = SetEnabled(nil, true)
 	if err != nil || string(out) != "enabled = true\n" {
 		t.Errorf("empty file: %q, %v", out, err)
+	}
+}
+
+// TestSetEnabledEditsTheOneLineInPlace carries over the regression locks of
+// the session's retired `wt profile on|off` (which had its own line editor):
+// an existing enabled line is switched in place whatever follows its value (a
+// trailing comment, bare trailing whitespace, a CRLF ending), so the result
+// has exactly one enabled key and parses; every other byte, comments and
+// entries included, is kept. A second enabled line (the old bug) is a
+// duplicate key the next load rejects.
+func TestSetEnabledEditsTheOneLineInPlace(t *testing.T) {
+	const entry = "[[profiles]]\nagent = \"claude\"\nmatch = \"location\"\nlocation = \"local\"\n"
+	for _, tc := range []struct{ name, src, want string }{
+		{"comments and entries kept",
+			"enabled = true\n\n# my own hand-written comment\n" + entry + "env = { MY_OWN_KEY = \"my-own-value\" }\n",
+			"enabled = false\n\n# my own hand-written comment\n" + entry + "env = { MY_OWN_KEY = \"my-own-value\" }\n"},
+		{"trailing comment", "enabled = true  # keep local profiles on\n\n" + entry, "enabled = false  # keep local profiles on\n\n" + entry},
+		{"trailing whitespace", "enabled = true  \n\n" + entry, "enabled = false  \n\n" + entry},
+		{"crlf", strings.ReplaceAll("enabled = true\n\n"+entry, "\n", "\r\n"), strings.ReplaceAll("enabled = false\n\n"+entry, "\n", "\r\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := SetEnabled([]byte(tc.src), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != tc.want {
+				t.Errorf("got  %q\nwant %q", out, tc.want)
+			}
+			if st := mustParseStore(t, out); st.Enabled || len(st.Profiles) != 1 {
+				t.Errorf("store = %+v, want off with the one entry", st)
+			}
+		})
 	}
 }
 
