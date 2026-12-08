@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -203,33 +204,83 @@ func TestClientPrefixIsInferredFromTheRunningWt(t *testing.T) {
 }
 
 // TestClientNeverPrintsURLCredentials proves a LOCAL_AI_INSTALL_URL or
-// LOCAL_AI_HEAD_URL with userinfo is redacted in the question, the Downloaded
-// line and every error. Why: a mirror URL may carry a token.
+// LOCAL_AI_HEAD_URL carrying a secret — a password, a username-only token, a
+// query token or a fragment — never reaches the question, the Downloaded line,
+// a check or update error (a transport error that quotes the URL included) or
+// the malformed-head error, while the host still shows. Why: a mirror URL may
+// carry a token, and url.Redacted hides only a password.
 func TestClientNeverPrintsURLCredentials(t *testing.T) {
 	const secret = "TOPSECRET"
-	env := map[string]string{
-		"LOCAL_AI_INSTALL_URL": "https://user:" + secret + "@mirror.example/install.sh",
-		"LOCAL_AI_HEAD_URL":    "https://user:" + secret + "@mirror.example/head",
+	cases := map[string]struct{ install, head string }{
+		"password": {
+			"https://user:" + secret + "@mirror.example/install.sh",
+			"https://user:" + secret + "@mirror.example/head",
+		},
+		"username token": {
+			"https://" + secret + "@mirror.example/install.sh",
+			"https://" + secret + "@mirror.example/head",
+		},
+		"query token": {
+			"https://mirror.example/install.sh?token=" + secret + "&x=1",
+			"https://mirror.example/head?access_token=" + secret,
+		},
+		"fragment": {
+			"https://mirror.example/install.sh#" + secret,
+			"https://mirror.example/head#" + secret,
+		},
 	}
-	c := &client{body: "x", getenv: env}
-	c.tty, c.answer = true, true
-	if code, err := RunClient(context.Background(), "main", false, false, c.env()); code != 0 || err != nil {
-		t.Fatalf("%d %v", code, err)
-	}
-	all := c.out.String() + strings.Join(c.asked, "\n")
-	if strings.Contains(all, secret) || !strings.Contains(all, "mirror.example") {
-		t.Errorf("output %q", all)
-	}
-	for _, check := range []bool{false, true} {
-		c = &client{commit: shaA, fetchEr: errors.New("boom"), getenv: env}
-		_, err := RunClient(context.Background(), "main", check, true, c.env())
-		if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(c.out.String(), secret) {
-			t.Errorf("check %v: err %v out %q", check, err, c.out.String())
+	for name, tc := range cases {
+		env := map[string]string{"LOCAL_AI_INSTALL_URL": tc.install, "LOCAL_AI_HEAD_URL": tc.head}
+		c := &client{body: "x", getenv: env}
+		c.tty, c.answer = true, true
+		if code, err := RunClient(context.Background(), "main", false, false, c.env()); code != 0 || err != nil {
+			t.Fatalf("%s: %d %v", name, code, err)
+		}
+		all := c.out.String() + strings.Join(c.asked, "\n")
+		if strings.Contains(all, secret) || !strings.Contains(all, "mirror.example/install.sh") {
+			t.Errorf("%s: output %q", name, all)
+		}
+		// A transport error that quotes the URL it failed on, as net/http's do.
+		transport := &url.Error{Op: "Get", URL: tc.install + " " + tc.head,
+			Err: errors.New("dial " + tc.install + " and " + tc.head + ": refused")}
+		for _, fetchEr := range []error{errors.New("boom"), transport} {
+			for _, check := range []bool{false, true} {
+				c = &client{commit: shaA, fetchEr: fetchEr, getenv: env}
+				_, err := RunClient(context.Background(), "main", check, true, c.env())
+				if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(c.out.String(), secret) {
+					t.Errorf("%s: check %v: err %v out %q", name, check, err, c.out.String())
+				}
+			}
+		}
+		c = &client{commit: shaA, body: "<html>", getenv: env}
+		if _, err := RunClient(context.Background(), "main", true, false, c.env()); err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "mirror.example") {
+			t.Errorf("%s: malformed head: %v", name, err)
 		}
 	}
-	c = &client{commit: shaA, body: "<html>", getenv: env}
-	if _, err := RunClient(context.Background(), "main", true, false, c.env()); err == nil || strings.Contains(err.Error(), secret) {
-		t.Errorf("malformed head: %v", err)
+}
+
+// TestRedactKeepsOnlySchemeHostAndPath proves redact drops all userinfo, the
+// query and the fragment, and scrub removes every secret part of the URL from
+// a transport error's text. Why: these two are the only way a LOCAL_AI_*_URL
+// reaches the terminal.
+func TestRedactKeepsOnlySchemeHostAndPath(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://u:p@h.example:8443/a/install.sh?t=1#f": "https://***@h.example:8443/a/install.sh",
+		"https://tok@h.example/x":                       "https://***@h.example/x",
+		"https://h.example/x?t=1":                       "https://h.example/x",
+		"file:///m/install.sh":                          "file:///m/install.sh",
+		"://bad":                                        "<unparseable URL>",
+	} {
+		if got := redact(raw); got != want {
+			t.Errorf("redact(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	raw := "https://abc:PW1234@h.example/x?token=QS1234#FR1234"
+	msg := scrub(errors.New("Get \""+raw+"\": PW1234 QS1234 FR1234 abc"), raw)
+	for _, s := range []string{"PW1234", "QS1234", "FR1234", raw} {
+		if strings.Contains(msg, s) {
+			t.Errorf("scrub left %q in %q", s, msg)
+		}
 	}
 }
 

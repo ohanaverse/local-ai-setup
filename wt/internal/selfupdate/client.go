@@ -181,30 +181,60 @@ func clientCheck(ctx context.Context, ref string, env Env, fetch func(context.Co
 
 const shaAccept = "application/vnd.github.sha"
 
-// redact returns raw with any password in its userinfo hidden; text that does
-// not parse as a URL is not echoed.
+// redact returns raw as scheme, host and path only: any userinfo (a password or
+// a username-only token) shows as "***@", and the query and fragment are
+// dropped, since either may carry a token. Text that does not parse as a URL
+// is not echoed.
 func redact(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "<unparseable URL>"
 	}
-	return u.Redacted()
+	c := *u
+	hadUser := c.User != nil
+	c.User = nil
+	c.RawQuery, c.ForceQuery = "", false
+	c.Fragment, c.RawFragment = "", ""
+	s := c.String()
+	if hadUser {
+		// url.User would escape the stars; the marker goes in after "//".
+		s = strings.Replace(s, "//", "//***@", 1)
+	}
+	return s
 }
 
-// scrub is err's text with the URL's userinfo hidden: a transport error can
-// hold the URL, and a LOCAL_AI_*_URL may carry a token.
+// scrub is err's text with every secret part of raw hidden: the whole URL is
+// replaced by its redacted form, then any userinfo, query value or fragment
+// left in the text (a transport error can quote them apart, or escaped) is
+// replaced by "***". A LOCAL_AI_*_URL may carry a token in any of them.
 func scrub(err error, raw string) string {
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		err = ue.Err
 	}
-	msg := err.Error()
-	if u, perr := url.Parse(raw); perr == nil && u.User != nil {
-		if pw, ok := u.User.Password(); ok && pw != "" {
-			msg = strings.ReplaceAll(msg, pw, "***")
+	msg := strings.ReplaceAll(err.Error(), raw, redact(raw))
+	u, perr := url.Parse(raw)
+	if perr != nil {
+		return msg
+	}
+	var secrets []string
+	if u.User != nil {
+		secrets = append(secrets, u.User.String(), u.User.Username())
+		if pw, ok := u.User.Password(); ok {
+			secrets = append(secrets, pw)
 		}
-		if name := u.User.Username(); len(name) > 3 {
-			msg = strings.ReplaceAll(msg, name, "***")
+	}
+	secrets = append(secrets, u.RawQuery, u.Fragment, u.EscapedFragment())
+	for _, vs := range u.Query() {
+		for _, v := range vs {
+			secrets = append(secrets, v, url.QueryEscape(v))
+		}
+	}
+	for _, s := range secrets {
+		// A part of three bytes or fewer ("git", "1") would mangle ordinary
+		// words; the whole-URL replacement above already covered it there.
+		if len(s) > 3 {
+			msg = strings.ReplaceAll(msg, s, "***")
 		}
 	}
 	return msg

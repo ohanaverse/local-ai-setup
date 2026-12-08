@@ -68,8 +68,11 @@ else is exit 1 before any network call. The installer is
 - **Trust:** `LOCAL_AI_INSTALL_URL` is a trust boundary, because the script at
   that URL is run with `bash`; point it only at a source you trust. An inherited
   `LOCAL_AI_TARBALL_URL` is passed through to `install.sh`, so the source built
-  may not come from the ref named in the question. URLs are printed with any
-  password hidden, and a redirect from an https URL to a non-https one is refused.
+  may not come from the ref named in the question. URLs are printed as scheme,
+  host and path only: any userinfo (a password or a username-only token) shows
+  as `***@`, the query and fragment are left out, and the same parts are taken
+  out of a transport error's text. A redirect from an https URL to a non-https
+  one is refused.
 - **`--ref` with a checkout:** ignored (the checkout path wins); one stderr line
   says so and names the checkout.
 - **`--check`:** compares this build's stamped commit with the ref's head, read
