@@ -462,6 +462,12 @@ server that "does not report a version", an unstamped build are information),
 with `result` one of `match`, `builds_differ`, `epoch_differs`, `not_reported`,
 `unknown`, `no_server`, `unreachable` (`server` is null for the last two).
 
+## wt update
+
+`wt update [--check] [--yes]` rebuilds and reinstalls wt, wt-session and
+wt-model from the checkout this binary was built in (`make -C <checkout>
+install-all`); `--check` changes nothing. Reference: [wt-update.md](wt-update.md).
+
 ## wt token import
 
 `wt token import` is the client half of the token lifecycle (#790): it saves

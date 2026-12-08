@@ -20,9 +20,11 @@ import (
 	"github.com/ohanaverse/local-ai-setup/wt/internal/localmodels"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modeleditor"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/scores"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/selfupdate"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/servestate"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/spend"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/themes"
+	"github.com/spf13/cobra"
 )
 
 // The helpers below are copied from cmd/wt-session's tests (helpers_test.go,
@@ -62,6 +64,11 @@ func testHost() *host {
 	// the env is setupEnv's, whose launchctl seam refuses in a test binary.
 	h.confirmChange = func(string) (bool, error) { return false, errors.New("confirmChange not stubbed in this test") }
 	h.serviceEnv = h.setupEnv
+	h.updateEnv = func(*cobra.Command, bool) selfupdate.Env { return selfupdate.Env{} }
+	h.updateRoot = func() string { return "" }
+	h.offerRestart = func(*cobra.Command, servestate.Store) error {
+		return errors.New("offerRestart not stubbed in this test")
+	}
 	// `wt-model token copy-to`: no test may start a real ssh, read the real
 	// known_hosts or the live service state. A test that copies a token
 	// installs fakeSSH (tokencopy_test.go).

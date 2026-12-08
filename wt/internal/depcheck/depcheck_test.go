@@ -180,7 +180,7 @@ var otherPackages = []string{
 	"internal/exitcode", "internal/gitenv", "internal/gittest",
 	"internal/guard", "internal/initseed", "internal/launchwarn",
 	"internal/modelapi", "internal/provider", "internal/rootclaim",
-	"internal/scratchdir", "internal/sessionclaim", "internal/slotedit",
+	"internal/scratchdir", "internal/selfupdate", "internal/sessionclaim", "internal/slotedit",
 	"internal/themes", "internal/tlsfile",
 	"internal/tlstest", "internal/tokenfile",
 	"internal/tomlw", "internal/tuilayout", "internal/usage",

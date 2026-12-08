@@ -58,7 +58,15 @@ endif
 	@echo "Built bin/wt-session, bin/wt (the same binary) and bin/wt-model"
 
 install: build          # Build then install scripts to ~/.local/bin/
-	cp -r $(SRCDIR)/* $(BINDIR)/
+	mkdir -p "$(BINDIR)"
+	@# Remove before copying, as install-client does: `wt update` runs this from the
+	@# installed binary, and rewriting a running executable in place gets the process
+	@# killed (AMFI on macOS) or fails with "Text file busy" (Linux). A new inode avoids both.
+	@for f in $(SRCDIR)/*; do \
+		f=$$(basename "$$f"); \
+		rm -f "$(BINDIR)/$$f" || exit 1; \
+		cp "$(SRCDIR)/$$f" "$(BINDIR)/$$f" || exit 1; \
+	done
 	chmod +x $(BINDIR)/*-wt
 ifeq ($(shell uname -s),Darwin)
 	@# The cp above leaves the copied binary with a signature AMFI rejects
