@@ -2,6 +2,7 @@ package modelserver
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -40,13 +41,47 @@ func defaultProfiles() func() modelapi.ProfileDoc {
 			Slots:           modelapi.ProfileFile{Text: d.Slots},
 			Problems:        append([]string{}, d.Problems...),
 		}
-		if d.Automatic == "" && d.Slots == "" && len(d.Problems) > 0 && last != nil {
-			// The last good copy, saying so and why, on a copy: last itself
-			// stays as it was read, so the note is never said twice.
-			kept := *last
-			kept.Problems = append(append([]string{}, last.Problems...),
-				"serving the last good copy: "+strings.Join(d.Problems, "; "))
-			return kept
+		if last == nil {
+			last = &doc
+			return doc
+		}
+		// A file the host could not read (empty, with a problem naming it)
+		// is served from the last good copy of that file, saying so and
+		// why; the other file is served as read. last keeps what was read
+		// well, so a note is never said twice.
+		served := doc
+		var whyKept, fell []string
+		fall := func(file string, now *modelapi.ProfileFile, was modelapi.ProfileFile) {
+			if now.Text != "" || was.Text == "" {
+				return
+			}
+			prefix := modelapi.ProfileProblemPrefix(file)
+			var why []string
+			for _, p := range d.Problems {
+				if strings.HasPrefix(p, prefix) {
+					why = append(why, p)
+				}
+			}
+			if len(why) == 0 {
+				return
+			}
+			*now = was
+			whyKept = append(whyKept, why...)
+			fell = append(fell, prefix)
+		}
+		fall(modelapi.ProfileAutoFile, &served.Automatic, last.Automatic)
+		fall(modelapi.ProfileSlotsFile, &served.Slots, last.Slots)
+		if len(whyKept) > 0 {
+			// The note carries what it replaces: a fallen-back file's own
+			// problem is said once, inside it.
+			served.Problems = slices.DeleteFunc(served.Problems, func(p string) bool {
+				return slices.ContainsFunc(fell, func(pre string) bool { return strings.HasPrefix(p, pre) })
+			})
+			served.Problems = append(served.Problems, "serving the last good copy: "+strings.Join(whyKept, "; "))
+			// Remember each file's text as served, so a file kept now stays
+			// the last good one; the problems are this read's own.
+			last = &modelapi.ProfileDoc{ProfilesVersion: doc.ProfilesVersion, Automatic: served.Automatic, Slots: served.Slots, Problems: doc.Problems}
+			return served
 		}
 		last = &doc
 		return doc

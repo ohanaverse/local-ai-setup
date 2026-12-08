@@ -140,9 +140,9 @@ func (a *app) readProfileSource(ctx context.Context) profileSource {
 func hasReadProblem(doc modelapi.ProfileDoc) bool {
 	for _, p := range doc.Problems {
 		switch {
-		case strings.HasPrefix(p, "profiles.toml:") && doc.Automatic.Text == "":
+		case strings.HasPrefix(p, modelapi.ProfileProblemPrefix(modelapi.ProfileAutoFile)) && doc.Automatic.Text == "":
 			return true
-		case strings.HasPrefix(p, "slot-profiles.toml:") && doc.Slots.Text == "":
+		case strings.HasPrefix(p, modelapi.ProfileProblemPrefix(modelapi.ProfileSlotsFile)) && doc.Slots.Text == "":
 			return true
 		}
 	}

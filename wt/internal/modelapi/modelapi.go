@@ -370,6 +370,19 @@ const (
 // to do about the skew.
 const ProfilesVersion = 1
 
+// The two profile files' names, as a ProfileDoc problem names them: a problem
+// about a file starts with its name and a colon (ProfileProblemPrefix). The
+// host words its problems with these and a session reads them back with the
+// same, so a rewording cannot drift between the two.
+const (
+	ProfileAutoFile  = "profiles.toml"
+	ProfileSlotsFile = "slot-profiles.toml"
+)
+
+// ProfileProblemPrefix is what a problem about file (ProfileAutoFile or
+// ProfileSlotsFile) starts with.
+func ProfileProblemPrefix(file string) string { return file + ":" }
+
 // ProfileFile is one profile file as the host holds it. Text is the file's
 // bytes exactly as written (comments, ordering, non-ASCII), so a client must
 // not clean it.

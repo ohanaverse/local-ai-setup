@@ -91,6 +91,12 @@ func Apply(path string, edit func([]byte) ([]byte, error), o Options) (backup st
 		return "", fmt.Errorf("%s is a dangling symlink (its target does not exist); fix or remove the link first", path)
 	}
 	inHome = inHome || underModelHome(path)
+	if inHome && mode == 0o644 && !fileExists(path) {
+		// A profile file created in the wt-model home is private from the
+		// start: its env can carry tokens (profile import writes 0600 for the
+		// same reason), and an existing file keeps whatever mode it has.
+		mode = 0o600
+	}
 	err = config.WithFileLock(path+".lock", func() error {
 		if !o.ExpectMTime.IsZero() {
 			st, serr := os.Stat(path)
@@ -350,4 +356,11 @@ func writeBackup(path string, old []byte, mode os.FileMode, o Options) (string, 
 		return name, nil
 	}
 	return "", fmt.Errorf("no free backup name for %s", base)
+}
+
+// fileExists reports whether path exists (any error but not-exist counts as
+// existing, so the caller never narrows a mode it could not read).
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
 }

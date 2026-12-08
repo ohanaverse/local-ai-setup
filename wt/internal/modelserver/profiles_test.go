@@ -133,6 +133,37 @@ func TestProfilesLastGoodCopySaysSo(t *testing.T) {
 	}
 }
 
+// TestProfilesLastGoodCopyPerFile pins that one unreadable file is served
+// from its own last good copy while the other file is served as read now.
+func TestProfilesLastGoodCopyPerFile(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := os.MkdirAll(config.ModelHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const auto, slots, auto2 = "enabled = true\n", "# slots\n", "enabled = false\n"
+	writeProfileFiles(t, auto, slots)
+	read := defaultProfiles()
+	read()
+	// The slot file becomes unreadable while the automatic file changes.
+	p := profilehome.SlotPath()
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profilehome.AutoPath(), []byte(auto2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := read()
+	if d.Automatic.Text != auto2 || d.Slots.Text != slots {
+		t.Fatalf("got automatic %q slots %q, want the new automatic and the last good slots", d.Automatic.Text, d.Slots.Text)
+	}
+	if len(d.Problems) != 1 || !strings.HasPrefix(d.Problems[0], "serving the last good copy: slot-profiles.toml") {
+		t.Errorf("problems = %q, want one note naming slot-profiles.toml", d.Problems)
+	}
+}
+
 // TestProfilesConcurrentWritesServeWholeCopies pins that requests served
 // while the files are replaced (under their lock, atomically, as the
 // writers do) each get a whole old or a whole new copy of every file, never

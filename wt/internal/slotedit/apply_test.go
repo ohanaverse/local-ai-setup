@@ -347,3 +347,30 @@ func TestApplyRefusesWhenMTimeChanged(t *testing.T) {
 		t.Errorf("missing file was created: %v", err)
 	}
 }
+
+// TestApplyCreatesHomeFilePrivate verifies a profile file created in the
+// wt-model home is mode 0600 (its env can carry tokens), while one created
+// outside it keeps the 0644 default.
+func TestApplyCreatesHomeFilePrivate(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	edit := func([]byte) ([]byte, error) { return []byte("enabled = true\n"), nil }
+	for _, c := range []struct {
+		path string
+		want os.FileMode
+	}{
+		{filepath.Join(cfg, "wt-model", "profiles.toml"), 0o600},
+		{filepath.Join(t.TempDir(), "profiles.toml"), 0o644},
+	} {
+		if _, err := Apply(c.path, edit, Options{Auto: true}); err != nil {
+			t.Fatalf("Apply(%s): %v", c.path, err)
+		}
+		st, err := os.Stat(c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode().Perm(); got != c.want {
+			t.Errorf("%s mode = %o, want %o", c.path, got, c.want)
+		}
+	}
+}

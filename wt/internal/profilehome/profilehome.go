@@ -16,11 +16,12 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
 )
 
 const (
-	autoName   = "profiles.toml"
-	slotName   = "slot-profiles.toml"
+	autoName   = modelapi.ProfileAutoFile
+	slotName   = modelapi.ProfileSlotsFile
 	keepBackup = 20
 )
 
@@ -63,11 +64,16 @@ func readOne(path string, problems *[]string) string {
 	}
 	var data []byte
 	var rerr error
-	lerr := config.WithFileLockShared(path+".lock", func() error {
+	read := func() error {
 		data, rerr = os.ReadFile(path)
 		return nil
-	})
-	if lerr != nil && rerr == nil && data == nil {
+	}
+	// A read writes nothing: the lock is taken only when a writer has made
+	// its lock file (WithFileLockShared would create the file and the home).
+	// With no lock file no writer has run, so there is nothing to tear.
+	if _, serr := os.Stat(path + ".lock"); serr != nil {
+		_ = read()
+	} else if lerr := config.WithFileLockShared(path+".lock", read); lerr != nil && rerr == nil && data == nil {
 		rerr = lerr
 	}
 	if rerr != nil {

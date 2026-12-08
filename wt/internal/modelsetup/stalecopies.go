@@ -236,7 +236,9 @@ func ScanStale(ctx context.Context, env Env, st ServiceState, token string, o Sc
 			r.Skipped = append(r.Skipped, dir+": could not be listed")
 		} else {
 			for _, p := range profileBackups(dir, names) {
-				readFixed(p)
+				if want(p) {
+					readFixed(p)
+				}
 			}
 		}
 	}
