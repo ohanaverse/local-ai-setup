@@ -179,7 +179,7 @@ func (a *app) knownServerURL() string {
 // staleLead is what a note says happened, for each why.
 var staleLead = map[string]string{
 	whyNoAnswer:  "the model server did not answer for profiles",
-	whyBadAnswer: "the model server answered with profiles this wt cannot use",
+	whyBadAnswer: "the model server answered, but not with profiles this wt can use",
 	whySetting:   "the model server setting is not usable",
 }
 

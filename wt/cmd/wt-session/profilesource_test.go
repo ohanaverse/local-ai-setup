@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -316,7 +317,7 @@ func TestStaleWordingSaysWhetherTheServerAnswered(t *testing.T) {
 		{"newer document", func(f *fakeModelServer) {
 			f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 2, Problems: []string{}}
 		},
-			"the model server answered with profiles this wt cannot use",
+			"the model server answered, but not with profiles this wt can use",
 			"profiles from: the cached copy of the model server's profiles (stale: the model server's answer could not be used)",
 			"did not answer"},
 	} {
@@ -337,6 +338,28 @@ func TestStaleWordingSaysWhetherTheServerAnswered(t *testing.T) {
 				t.Errorf("origin line = %q, want %q", got, tc.line)
 			}
 		})
+	}
+}
+
+// TestUnauthorizedIsAnAnswerNotAnOutage pins how a 401 (the server refused
+// the session's token) is classified: the server answered, so it is the
+// bad-answer case (stale cached copy, the note and origin line say the
+// answer could not be used), never "did not answer", which would send the
+// user to wait for a server that is up and needs the token fixed.
+func TestUnauthorizedIsAnAnswerNotAnOutage(t *testing.T) {
+	f := newFakeModelServer(t)
+	a := lazyProfileApp(t, f)
+	if err := profiles.WriteCache(profiles.Cache{URL: f.URL, Automatic: srcAutoText}); err != nil {
+		t.Fatal(err)
+	}
+	f.Status = http.StatusUnauthorized
+	captureStderr(t)
+	src := a.profileSource(context.Background())
+	if src.Origin != "cache" || !src.Stale || src.Why != whyBadAnswer {
+		t.Fatalf("source = %+v, want the stale cached copy, why %q", src, whyBadAnswer)
+	}
+	if notesWith(src.Notes, "answered, but not with profiles this wt can use") != 1 || notesWith(src.Notes, "did not answer") != 0 {
+		t.Errorf("notes = %q, want the answered-but-unusable lead", src.Notes)
 	}
 }
 

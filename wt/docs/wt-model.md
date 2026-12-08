@@ -1056,7 +1056,7 @@ The wt-model home holds the one copy of the two profile files that sessions
 pull from the model server: `profiles.toml` (automatic profiles) and
 `slot-profiles.toml` (slot profiles). `list` prints both. `on|off` switch
 automatic profiles for every session. `slots add|set|rm|repoint` take the
-the flags `wt profile slots` used to take (it is now a pointer to these
+flags `wt profile slots` used to take (it is now a pointer to these
 commands, exit 1), and they edit the host file; a slot id must be a model or
 an alias of this host's registry (no model server is asked). Every edit keeps the file's comments, is checked against the agents'
 capability tables (`internal/agentcaps`), backs the old file up into

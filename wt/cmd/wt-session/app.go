@@ -198,8 +198,9 @@ type app struct {
 	hooks    hooks
 	theme    themes.Theme // active theme; populated by newApp()
 	profiles profiles.Store
-	// profilesLoadErr is set ONLY when profiles.Load() itself fails (a
-	// genuine parse/IO failure — the file is malformed or unreadable). When
+	// profilesLoadErr is set ONLY when profiles.toml's text does not parse
+	// (profiles.ParseStore, in ensureProfiles) or, in native mode, this
+	// machine's file cannot be read. When
 	// set, a.profiles is the zero-value Store{} (empty, Enabled: false),
 	// NOT real data, so list/show/status must report the error instead of
 	// rendering an empty/default profiles view. It names its file once
@@ -207,7 +208,7 @@ type app struct {
 	// path), so a message prints it as it is.
 	profilesLoadErr error
 	// profilesValidateErr is set ONLY when profiles.Validate() fails, which
-	// only runs when Load succeeded — a.profiles therefore still holds the
+	// only runs when the text parsed — a.profiles therefore still holds the
 	// file's real, correctly-parsed data (some profile just names a
 	// mechanism its agent doesn't declare support for). This is safe to
 	// list/show since nothing was lost; it only means that specific
@@ -224,8 +225,10 @@ type app struct {
 	// holds was not read: a launch warns about each once, and so does
 	// `wt profile list`. It can be set while slotChecks is nil.
 	slotUnknown []string
-	// slotLoadErr is profiles.LoadSlots' error: a parse or read failure.
-	// It never stops wt; a launch prints it once and shows no profile rows.
+	// slotLoadErr is slot-profiles.toml's parse error (profiles.ParseSlots,
+	// through slotStateFrom) or, in native mode, this machine's file's read
+	// error. It never stops wt; a launch prints it once and shows no
+	// profile rows.
 	slotLoadErr error
 	// profilesLazy says the profile fields above are not filled yet: newApp
 	// sets it, and the first profileState or slotState fills them from
