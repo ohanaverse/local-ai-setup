@@ -350,6 +350,8 @@ bin/update/wt --check    # installed version, and whether any source file is new
 bin/update/wt            # rebuild + reinstall from the current checkout
 ```
 
+The binaries can also update themselves: `wt update [--check] [--yes]` and `wt-model update [--check] [--yes]` run `make install-all` from the checkout they were built in (`wt-model update` then offers `wt-model restart`), and on a client installed by `install.sh` `wt update` runs that ref's installer instead. `wt version` and `wt-model version` show what is installed (and, for `wt`, how it compares with the model server). Reference: `wt/docs/wt-update.md`.
+
 A `wt-model serve` that was running keeps the old build until `wt-model restart`.
 
 Upgrading wt across #179 (the `wt_managed` route marker)? Read [04-litellm-config](04-litellm-config.md) §2 *Upgrading from a pre-#179 wt* and *Upgrading to discovered local models (#179 Phase B)*, and run `wt-model litellm sync --dry-run` before the first `wt-model model add|edit|rm`, `wt-model model init` or `wt-model cloud-sync` triggers the first real sync.
