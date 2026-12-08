@@ -619,6 +619,29 @@ func TestMissingFileSemanticsKept(t *testing.T) {
 	}
 }
 
+// TestResetModelCachesRereadsTheProfiles verifies resetModelCaches also
+// forgets the profiles read from the model server: the first-run gate calls
+// it after wt config may have changed the mode, and a source read before
+// that (from another server, or this machine's files under the old mode)
+// would otherwise launch with profiles from the wrong place.
+func TestResetModelCachesRereadsTheProfiles(t *testing.T) {
+	f := newFakeModelServer(t)
+	f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 1, Automatic: modelapi.ProfileFile{Text: srcAutoText}, Problems: []string{}}
+	a := lazyProfileApp(t, f)
+	captureStderr(t)
+	if pp := a.profileState(); len(pp.store.Profiles) != 1 {
+		t.Fatalf("first read: %+v, want the server's one profile", pp.store)
+	}
+	f.Profiles = &modelapi.ProfileDoc{ProfilesVersion: 1, Problems: []string{}}
+	a.resetModelCaches()
+	if pp := a.profileState(); len(pp.store.Profiles) != 0 {
+		t.Errorf("after reset: %+v, want the server's new (empty) copy", pp.store)
+	}
+	if n := f.count("GET /control/v1/profiles"); n != 2 {
+		t.Errorf("profile requests = %d, want 2 (one per read)", n)
+	}
+}
+
 // TestProblemsPrintedAsWarnings verifies the host's own read or parse
 // problems reach the session as warnings, once, like a broken local file's.
 func TestProblemsPrintedAsWarnings(t *testing.T) {
