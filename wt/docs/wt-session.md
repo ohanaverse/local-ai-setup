@@ -85,6 +85,7 @@ importer over ssh. The host commands are described in
 | `WT_MODEL_TOKEN_FILE` | `token_file` (and `WT_MODEL_TOKEN`) |
 | `WT_MODEL_CA_FILE` | `ca_file`; a relative path here is taken from the current directory (you typed it in your shell), and an empty value is the same as unset |
 | `WT_MODEL_TOKEN` | the token itself, as a literal; used when `WT_MODEL_TOKEN_FILE` is unset, and wins over `token_file` |
+| `WT_NO_VERSION_WARN` | any non-empty value silences the build-difference warning (see [Client and server builds](#client-and-server-builds)); it overrides no setting |
 
 The environment wins over the file, highest first: `WT_MODEL_URL`, then
 `WT_MODEL_TOKEN_FILE`, then `WT_MODEL_TOKEN`.
@@ -240,6 +241,17 @@ instead, since the server no longer speaks TLS.
 For claude and pi over an `https://` gateway with `ca_file` set, wt also sets
 `NODE_EXTRA_CA_CERTS` to the `ca_file` path, so the agent trusts the same
 certificate ([claude-wt.md](wt-agents/claude-wt.md#authentication--credentials)).
+
+## Client and server builds
+
+When the server's ping reports a build that differs from this client's, the
+session prints one line on stderr, once per session, from the ping it already
+has (no extra request; nothing when the ping failed, the server reports no
+version, the client build is unstamped, or no model server is configured). A
+different commit says to run `wt update`; a server whose compatibility epoch
+the client lacks says so more strongly. Stdout is never touched, so `--json`
+output stays valid. Set `WT_NO_VERSION_WARN` to any non-empty value to
+silence it; `wt version` shows the comparison on demand.
 
 ## Claude subscription (header mode)
 

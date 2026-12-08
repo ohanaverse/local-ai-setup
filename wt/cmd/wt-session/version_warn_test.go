@@ -1,0 +1,124 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
+)
+
+const serverCommit = "bbbbbbbbbbbb2222222222222222222222222222"
+
+// warnSession builds a modelSession against a fresh app, for calling
+// noteVersion directly.
+func warnSession(t *testing.T) *modelSession {
+	t.Helper()
+	r := newRemoteRig(t)
+	ms, err := r.a.buildModels(launchStill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ms
+}
+
+// TestNoteVersionDiffersWarnsOnceOnStderr proves differing commits print one
+// line naming `wt update`, and a second call prints nothing. Why: the warning
+// is once per session, whichever route reads the ping first.
+func TestNoteVersionDiffersWarnsOnceOnStderr(t *testing.T) {
+	withLocalBuild(t, "v1", versionCommit)
+	ms := warnSession(t)
+	var w bytes.Buffer
+	p := modelapi.Ping{Version: "v2", Commit: serverCommit}
+	ms.noteVersion(&w, p)
+	ms.noteVersion(&w, p)
+	got := w.String()
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, "wt update") {
+		t.Errorf("output = %q, want exactly one line naming wt update", got)
+	}
+}
+
+// TestNoteVersionEpochSaysTheStrongerLine proves an epoch the client lacks
+// prints the epoch line. Why: it is the incompatible case, worded apart.
+func TestNoteVersionEpochSaysTheStrongerLine(t *testing.T) {
+	withLocalBuild(t, "v1", versionCommit)
+	ms := warnSession(t)
+	var w bytes.Buffer
+	ms.noteVersion(&w, modelapi.Ping{Version: "v2", Commit: serverCommit, Epoch: modelapi.ClientServerEpoch + 1})
+	if strings.Count(w.String(), "\n") != 1 || !strings.Contains(strings.ToLower(w.String()), "epoch") {
+		t.Errorf("output = %q, want one epoch line", w.String())
+	}
+}
+
+// TestNoteVersionQuietCases proves a match, a server that reports no version,
+// an unstamped client and WT_NO_VERSION_WARN all print nothing. Why: only a
+// real, unsilenced difference is worth a line at launch.
+func TestNoteVersionQuietCases(t *testing.T) {
+	cases := []struct {
+		name  string
+		local string
+		env   string
+		p     modelapi.Ping
+	}{
+		{"match", versionCommit, "", modelapi.Ping{Version: "v1", Commit: versionCommit}},
+		{"not reported", versionCommit, "", modelapi.Ping{}},
+		{"unknown", "", "", modelapi.Ping{Version: "v2", Commit: serverCommit}},
+		{"silenced", versionCommit, "1", modelapi.Ping{Version: "v2", Commit: serverCommit}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withLocalBuild(t, "v1", tc.local)
+			t.Setenv("WT_NO_VERSION_WARN", tc.env)
+			ms := warnSession(t)
+			var w bytes.Buffer
+			ms.noteVersion(&w, tc.p)
+			if w.Len() != 0 {
+				t.Errorf("output = %q, want nothing", w.String())
+			}
+		})
+	}
+}
+
+// TestVersionWarnKeepsJSONStdoutValid proves a --json server command whose
+// build differs prints the warning once on stderr and leaves stdout one valid
+// JSON document. Why: scripts parse stdout; the note must never touch it.
+func TestVersionWarnKeepsJSONStdoutValid(t *testing.T) {
+	withLocalBuild(t, "v1", versionCommit)
+	r := newJobRig(t, jobStatus("job-1", "running", "starting"))
+	r.f.PingVersion, r.f.PingCommit = "v2", serverCommit
+	out, err := r.run(t, "job-1", "--json")
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var doc map[string]any
+	if jerr := json.Unmarshal([]byte(out), &doc); jerr != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", jerr, out)
+	}
+	if n := strings.Count(r.stderr.String(), "wt update"); n != 1 {
+		t.Errorf("stderr = %q, want the warning once", r.stderr.String())
+	}
+}
+
+// TestVersionWarnFailedPingSaysNothingMore proves a failed ping prints no
+// version line and makes no request beyond the ping. Why: the warning reuses
+// the cached ping and must not add traffic or noise to a failure.
+func TestVersionWarnFailedPingSaysNothingMore(t *testing.T) {
+	withLocalBuild(t, "v1", versionCommit)
+	r := newRemoteRig(t)
+	r.f.PingVersion, r.f.PingCommit = "v2", serverCommit
+	r.a.hooks.newClient = fastModelClient
+	r.f.Close()
+	if _, err := r.a.openModels(context.Background(), launchStill); err == nil {
+		t.Fatal("openModels succeeded against a closed server")
+	}
+	if strings.Contains(r.stderr.String(), "wt update") {
+		t.Errorf("stderr = %q, want no version line", r.stderr.String())
+	}
+	for _, q := range r.f.reqs() {
+		if !strings.Contains(q, "ping") {
+			t.Errorf("extra request %q", q)
+		}
+	}
+}

@@ -118,6 +118,7 @@ func subscriptionGuardTo(ctx context.Context, w io.Writer, ms *modelSession, row
 	// The TUI path never runs openModels: the tls_off note is said here
 	// (once per session, whichever reads the ping first).
 	ms.noteTLSOff(w, p)
+	ms.noteVersion(w, p)
 	if !p.SubscriptionPassthrough {
 		return refuse("%s", subscriptionOffReason(ms))
 	}
