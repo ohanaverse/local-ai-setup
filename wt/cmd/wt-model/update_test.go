@@ -87,3 +87,32 @@ func TestOfferRestartWithoutTerminalSaysSo(t *testing.T) {
 		t.Errorf("err %v out %q", err, buf.String())
 	}
 }
+
+// TestUpdateWithoutCheckoutRefuses proves `wt-model update` with no usable
+// checkout is exit 1 saying wt-model is not installed by install.sh, and makes
+// no Fetch or Run call. Why: only wt has a client install path.
+func TestUpdateWithoutCheckoutRefuses(t *testing.T) {
+	var touched bool
+	h := testHost()
+	h.updateRoot = func() string { return "/gone" }
+	h.updateEnv = func(cmd *cobra.Command, yes bool) selfupdate.Env {
+		return selfupdate.Env{
+			Run: func(context.Context, string, string, ...string) (string, int, error) {
+				touched = true
+				return "", 0, nil
+			},
+			Fetch: func(context.Context, string) ([]byte, error) { touched = true; return nil, nil },
+			Stat:  func(string) bool { return false },
+			Yes:   yes,
+			Out:   cmd.OutOrStdout(),
+		}
+	}
+	root := rootCmdWith(fakeDeps, h)
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"update", "--yes"})
+	err := root.Execute()
+	if exitcode.Of(err) != 1 || touched || err == nil || !strings.Contains(err.Error(), "not installed by install.sh") {
+		t.Errorf("err %v exit %d touched %v", err, exitcode.Of(err), touched)
+	}
+}

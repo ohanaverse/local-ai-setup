@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
@@ -72,7 +73,11 @@ func updateCmd(h *host, rec servestate.Store) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			code, err := selfupdate.RunCheckout(cmd.Context(), h.updateRoot(), check, h.updateEnv(cmd, yes))
+			env := h.updateEnv(cmd, yes)
+			if _, ok := selfupdate.CheckoutScript(h.updateRoot(), env); !ok {
+				return exitcode.New(1, errors.New("wt-model is not installed by install.sh, so an update needs the repo checkout it was built from (none is usable here); update it there with 'wt-model update' or 'make install-all'"), false)
+			}
+			code, err := selfupdate.RunCheckout(cmd.Context(), h.updateRoot(), check, env)
 			if err := selfupdate.Result(code, err); err != nil {
 				return err
 			}
@@ -83,6 +88,6 @@ func updateCmd(h *host, rec servestate.Store) *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&check, "check", false, "only report whether an update is available; change nothing")
-	c.Flags().BoolVar(&yes, "yes", false, "update without asking")
+	c.Flags().BoolVar(&yes, "yes", false, "update without asking (the restart is still asked on a terminal)")
 	return c
 }

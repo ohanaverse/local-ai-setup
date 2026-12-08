@@ -4,6 +4,7 @@
 wt update --check      # is an update waiting? changes nothing
 wt update              # ask, then rebuild and reinstall
 wt update --yes        # no question (a script, or a terminal-less run)
+wt update --ref REF    # with no checkout: install from this branch, tag or commit
 wt-model update [--check] [--yes]   # the same, then offers wt-model restart
 ```
 
@@ -35,15 +36,44 @@ refusal, or a restart that cannot start, it prints a line saying to run
 `wt-model restart` and the exit stays 0. A restart that was issued and did not
 answer is exit 2.
 
-A binary with no usable checkout (a tarball build, a moved or deleted
-checkout: no executable `bin/update/wt` and no `Makefile` at the stamped root)
-says so and exits 1; the update for such a client arrives in a later change.
+## A client with no checkout
+
+A binary with no usable checkout (a build installed by `install.sh`, a moved or
+deleted checkout: no executable `bin/update/wt` and no `Makefile` at the
+stamped root) updates through the installer instead. A usable checkout always
+wins; only `wt update` has this path, and `wt-model update` with no checkout
+exits 1 saying `wt-model` is not installed by `install.sh` and an update needs
+the checkout.
+
+`--ref REF` names the branch, tag or commit; the default is the ref this build
+was installed from (stamped by `install.sh`), else `HEAD`. A ref may hold only
+letters, digits and `. _ / -`, no `..`, and not start with `-` or `/`; anything
+else is exit 1 before any network call. The installer is
+`https://raw.githubusercontent.com/ohanaverse/local-ai-setup/<ref>/install.sh`;
+`LOCAL_AI_INSTALL_URL` replaces it (tests, a mirror; `file://` works), the way
+`LOCAL_AI_TARBALL_URL` replaces install.sh's own download.
+
+- **Update:** with no terminal and no `--yes` the command exits 3 before any
+  download. Otherwise it downloads the script, prints its URL and size, asks
+  (`--yes` skips the question), saves it to a private temp file (mode 0600,
+  removed after) and runs `bash` on it with stdin from `/dev/null` and
+  `LOCAL_AI_REF=<ref>` set. A non-zero script exit is exit 2: the install may be
+  partly updated, rerun it.
+- **`--check`:** compares this build's stamped commit with the ref's head, read
+  from an unauthenticated `GET` of
+  `https://api.github.com/repos/ohanaverse/local-ai-setup/commits/<ref>` with
+  `Accept: application/vnd.github.sha` (`LOCAL_AI_HEAD_URL` replaces the URL).
+  The first 12 characters decide: equal prints `Up to date: <sha>`, different
+  prints `Update available: installed <sha> → <sha>`. **Both exit 0**: a script
+  reads the `Update available` line, not the exit code. An unreachable or
+  rate-limited answer, a malformed one, or a build that records no commit prints
+  `could not check: <reason>` and exits 1. Nothing is downloaded or run.
 
 | Exit | Meaning |
 |---|---|
 | 0 | updated, or up to date / update available (`--check`) |
-| 1 | could not start: no checkout, `make` or the script would not run |
-| 2 | the update or the check failed (make non-zero: the install may be partial, rerun it) |
+| 1 | could not start or could not check: `make` or `bash` would not run, a bad `--ref`, the download failed (`--check`: `could not check: ...`) |
+| 2 | the update or the check failed (make or install.sh non-zero: the install may be partial, rerun it) |
 | 3 | approval missing or declined; a manual step reported by `--check` |
 
 No token or secret is read or printed.

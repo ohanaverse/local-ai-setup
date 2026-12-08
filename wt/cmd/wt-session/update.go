@@ -18,6 +18,7 @@ func realUpdateRoot() string { return buildinfo.Current().RepoRoot }
 // updateCmd is `wt update [--check] [--yes]`; envFor and root are per-call seams.
 func updateCmd(envFor func(cmd *cobra.Command, yes bool) selfupdate.Env, root func() string) *cobra.Command {
 	var check, yes bool
+	var ref string
 	c := &cobra.Command{
 		Use:   "update",
 		Short: "Rebuild and reinstall wt from the checkout it was built in",
@@ -26,21 +27,38 @@ func updateCmd(envFor func(cmd *cobra.Command, yes bool) selfupdate.Env, root fu
 			"the wt-repo-cleanup skill for each agent on PATH. It asks first (--yes\n" +
 			"answers; with no terminal and no --yes: exit 3, nothing run).\n" +
 			"--check runs the checkout's bin/update/wt --check instead and changes nothing.\n\n" +
+			"With no usable checkout (a client installed by install.sh) it downloads\n" +
+			"install.sh for --ref (default: the ref this build was installed from, else\n" +
+			"HEAD), shows its URL and size, asks, and runs it with bash. --check there\n" +
+			"compares this build's commit with the ref's head and runs nothing; it exits 0\n" +
+			"for both current and available, so read the 'Update available' line.\n\n" +
 			"Exit codes:\n" +
-			"  0  updated, or up to date (--check)\n" +
-			"  1  could not start (no checkout to update from, make would not run)\n" +
+			"  0  updated, or up to date or update available (--check)\n" +
+			"  1  could not start or could not check (bad --ref, download failed)\n" +
 			"  2  the update or the check failed\n" +
 			"  3  approval missing or declined, or the check reports a manual step",
-		Example:       "  wt update --check\n  wt update --yes",
+		Example:       "  wt update --check\n  wt update --yes\n  wt update --ref main",
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			code, err := selfupdate.RunCheckout(cmd.Context(), root(), check, envFor(cmd, yes))
+			env := envFor(cmd, yes)
+			if _, ok := selfupdate.CheckoutScript(root(), env); !ok {
+				if !cmd.Flags().Changed("ref") {
+					ref = buildinfo.Current().Ref
+					if ref == "" {
+						ref = "HEAD"
+					}
+				}
+				code, err := selfupdate.RunClient(cmd.Context(), ref, check, yes, env)
+				return selfupdate.Result(code, err)
+			}
+			code, err := selfupdate.RunCheckout(cmd.Context(), root(), check, env)
 			return selfupdate.Result(code, err)
 		},
 	}
 	c.Flags().BoolVar(&check, "check", false, "only report whether an update is available; change nothing")
 	c.Flags().BoolVar(&yes, "yes", false, "update without asking")
+	c.Flags().StringVar(&ref, "ref", "", "git ref to install from when there is no checkout (default: the installed ref, else HEAD)")
 	return c
 }

@@ -1,0 +1,174 @@
+package selfupdate
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// client is an Env double for RunClient: it records every Fetch, Run and temp
+// write and answers from fixed values.
+type client struct {
+	fake
+	fetched []string
+	body    string
+	fetchEr error
+	commit  string
+	getenv  map[string]string
+	temp    []byte
+	removed bool
+}
+
+func (c *client) env() Env {
+	e := c.fake.env()
+	e.Fetch = func(_ context.Context, u string) ([]byte, error) {
+		c.fetched = append(c.fetched, u)
+		return []byte(c.body), c.fetchEr
+	}
+	e.WriteTemp = func(d []byte) (string, func(), error) {
+		c.temp = d
+		return "/tmp/inst.sh", func() { c.removed = true }, nil
+	}
+	e.Getenv = func(k string) string { return c.getenv[k] }
+	e.Commit = func() string { return c.commit }
+	return e
+}
+
+const (
+	shaA = "aaaaaaaaaaaa1111111111111111111111111111"
+	shaB = "bbbbbbbbbbbb2222222222222222222222222222"
+)
+
+// TestClientCheckCompares proves --check says "Up to date" for an equal
+// 12-char prefix and "Update available: installed X -> Y" otherwise, both exit
+// 0, with one head fetch from the API URL and nothing run. Why: a script reads
+// the line, and a check must change nothing.
+func TestClientCheckCompares(t *testing.T) {
+	c := &client{commit: shaA, body: shaA + "\n"}
+	code, err := RunClient(context.Background(), "main", true, false, c.env())
+	if code != 0 || err != nil || !strings.Contains(c.out.String(), "Up to date") {
+		t.Fatalf("equal: %d %v %q", code, err, c.out.String())
+	}
+	if len(c.fetched) != 1 || c.fetched[0] != "https://api.github.com/repos/ohanaverse/local-ai-setup/commits/main" || len(c.calls) != 0 {
+		t.Errorf("fetched %q calls %q", c.fetched, c.calls)
+	}
+	c = &client{commit: shaA, body: shaB}
+	code, err = RunClient(context.Background(), "main", true, false, c.env())
+	if code != 0 || err != nil || !strings.Contains(c.out.String(), "Update available: installed aaaaaaaaaaaa → bbbbbbbbbbbb") {
+		t.Errorf("different: %d %v %q", code, err, c.out.String())
+	}
+}
+
+// TestClientCheckCouldNot proves an unreachable head, a malformed answer and
+// an unstamped build are each "could not check", exit 1. Why: a rate limit or
+// a build without a commit must not read as "up to date".
+func TestClientCheckCouldNot(t *testing.T) {
+	cases := map[string]*client{
+		"unreachable": {commit: shaA, fetchEr: errors.New("HTTP 403 (rate limited or refused)")},
+		"malformed":   {commit: shaA, body: "<html>nope</html>"},
+		"unknown":     {commit: "", body: shaB},
+	}
+	for name, c := range cases {
+		code, err := RunClient(context.Background(), "main", true, false, c.env())
+		if code != 1 || err == nil || !strings.HasPrefix(err.Error(), "could not check: ") {
+			t.Errorf("%s: %d %v", name, code, err)
+		}
+	}
+	c := cases["unknown"]
+	_, err := RunClient(context.Background(), "main", true, false, c.env())
+	if !strings.Contains(err.Error(), "does not record its commit") || len(c.fetched) != 0 {
+		t.Errorf("unknown: %v fetched %q", err, c.fetched)
+	}
+}
+
+// TestClientRejectsBadRefs proves refs that could escape a URL or an option
+// are exit 1 with no Fetch, in check and update mode. Why: the ref goes into a
+// URL and an environment variable.
+func TestClientRejectsBadRefs(t *testing.T) {
+	for _, ref := range []string{"../x", "-rf", "a b", "  ", "", "/abs", "a;b", "x?y"} {
+		for _, check := range []bool{true, false} {
+			c := &client{commit: shaA, body: shaB}
+			c.yes = true
+			code, err := RunClient(context.Background(), ref, check, true, c.env())
+			if code != 1 || err == nil || len(c.fetched) != 0 || len(c.calls) != 0 {
+				t.Errorf("ref %q check %v: %d %v fetched %q", ref, check, code, err, c.fetched)
+			}
+		}
+	}
+	for _, ref := range []string{"HEAD", "main", "v1.2.3", "feat/x-y_z", " main "} {
+		if code, _ := RunClient(context.Background(), ref, true, false, (&client{commit: shaA, body: shaA}).env()); code != 0 {
+			t.Errorf("ref %q rejected", ref)
+		}
+	}
+}
+
+// TestClientUpdateDownloadsAsksThenRuns proves an update fetches the script,
+// asks naming its URL and size, then runs bash on the saved copy with
+// LOCAL_AI_REF set, and removes the copy. Why: the person approves what will
+// run, and the ref must reach install.sh.
+func TestClientUpdateDownloadsAsksThenRuns(t *testing.T) {
+	c := &client{body: "#!/bin/bash\necho hi\n"}
+	c.tty, c.answer = true, true
+	code, err := RunClient(context.Background(), "v1.0", false, false, c.env())
+	if code != 0 || err != nil {
+		t.Fatalf("%d %v", code, err)
+	}
+	url := "https://raw.githubusercontent.com/ohanaverse/local-ai-setup/v1.0/install.sh"
+	if len(c.fetched) != 1 || c.fetched[0] != url {
+		t.Errorf("fetched %q", c.fetched)
+	}
+	if len(c.asked) != 1 || !strings.Contains(c.asked[0], url) || !strings.Contains(c.asked[0], "20 bytes") {
+		t.Errorf("asked %q", c.asked)
+	}
+	if len(c.calls) != 1 || c.calls[0] != "env LOCAL_AI_REF=v1.0 bash /tmp/inst.sh" {
+		t.Errorf("calls %q", c.calls)
+	}
+	if string(c.temp) != c.body || !c.removed {
+		t.Errorf("temp %q removed %v", c.temp, c.removed)
+	}
+}
+
+// TestClientUpdateYesSkipsTheQuestion proves --yes runs without asking and
+// LOCAL_AI_INSTALL_URL replaces the URL. Why: unattended updates, tests and mirrors.
+func TestClientUpdateYesSkipsTheQuestion(t *testing.T) {
+	c := &client{body: "x", getenv: map[string]string{"LOCAL_AI_INSTALL_URL": "file:///m/install.sh"}}
+	code, err := RunClient(context.Background(), "HEAD", false, true, c.env())
+	if code != 0 || err != nil || len(c.asked) != 0 || len(c.calls) != 1 || c.fetched[0] != "file:///m/install.sh" {
+		t.Errorf("%d %v asked %q calls %q fetched %q", code, err, c.asked, c.calls, c.fetched)
+	}
+}
+
+// TestClientNoApprovalMakesNoNetworkCall proves no terminal and no --yes is
+// exit 3 with zero Fetch and Run calls, and a "no" answer runs nothing. Why:
+// nothing is downloaded-and-run without a decision.
+func TestClientNoApprovalMakesNoNetworkCall(t *testing.T) {
+	c := &client{body: "x"}
+	code, err := RunClient(context.Background(), "HEAD", false, false, c.env())
+	if code != 3 || !errors.Is(err, ErrApprovalMissing) || len(c.fetched) != 0 || len(c.calls) != 0 {
+		t.Errorf("%d %v fetched %q calls %q", code, err, c.fetched, c.calls)
+	}
+	c = &client{body: "x"}
+	c.tty = true
+	code, err = RunClient(context.Background(), "HEAD", false, false, c.env())
+	if code != 3 || !errors.Is(err, ErrDeclined) || len(c.calls) != 0 {
+		t.Errorf("declined: %d %v calls %q", code, err, c.calls)
+	}
+}
+
+// TestClientScriptFailureIsExit2 proves a non-zero installer is exit 2 saying
+// it may be partly updated, and a failed download is exit 1 running nothing.
+// Why: the caller must tell "failed halfway" from "never began".
+func TestClientScriptFailureIsExit2(t *testing.T) {
+	c := &client{body: "x"}
+	c.exit = 5
+	code, err := RunClient(context.Background(), "HEAD", false, true, c.env())
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "partly updated") {
+		t.Errorf("%d %v", code, err)
+	}
+	c = &client{fetchEr: errors.New("offline")}
+	code, err = RunClient(context.Background(), "HEAD", false, true, c.env())
+	if code != 1 || err == nil || len(c.calls) != 0 {
+		t.Errorf("download: %d %v calls %q", code, err, c.calls)
+	}
+}

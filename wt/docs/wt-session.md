@@ -464,9 +464,13 @@ with `result` one of `match`, `builds_differ`, `epoch_differs`, `not_reported`,
 
 ## wt update
 
-`wt update [--check] [--yes]` rebuilds and reinstalls wt, wt-session and
+`wt update [--check] [--yes] [--ref REF]` rebuilds and reinstalls wt, wt-session and
 wt-model from the checkout this binary was built in (`make -C <checkout>
-install-all`); `--check` changes nothing. Reference: [wt-update.md](wt-update.md).
+install-all`); `--check` changes nothing. With no usable checkout (a client
+installed by `install.sh`) it downloads and runs that ref's `install.sh` after
+asking (`--check` compares the stamped commit with the ref's head; exit 0 for
+current and for available alike, so read the `Update available` line).
+Reference: [wt-update.md](wt-update.md).
 
 ## wt token import
 

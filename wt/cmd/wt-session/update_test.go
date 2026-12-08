@@ -77,3 +77,66 @@ func TestUpdateMakeFailureIsExit2(t *testing.T) {
 		t.Errorf("err %v (exit %d)", err, exitcode.Of(err))
 	}
 }
+
+// clientRun runs `wt update args...` where the checkout root is gone (Stat is
+// false), with fake Fetch and Run, and returns stdout, the error, the URLs
+// fetched and the commands run.
+func clientRun(t *testing.T, tty bool, args ...string) (string, error, []string, []string) {
+	t.Helper()
+	var fetched, calls []string
+	envFor := func(cmd *cobra.Command, yes bool) selfupdate.Env {
+		return selfupdate.Env{
+			Run: func(_ context.Context, _, name string, a ...string) (string, int, error) {
+				calls = append(calls, name+" "+strings.Join(a, " "))
+				return "", 0, nil
+			},
+			Stat:    func(string) bool { return false },
+			Confirm: func(string) (bool, error) { return true, nil },
+			Fetch: func(_ context.Context, u string) ([]byte, error) {
+				fetched = append(fetched, u)
+				return []byte("#!/bin/bash\n"), nil
+			},
+			WriteTemp:   func([]byte) (string, func(), error) { return "/t/i.sh", func() {}, nil },
+			Getenv:      func(string) string { return "" },
+			Commit:      func() string { return "" },
+			Interactive: tty,
+			Yes:         yes,
+			Out:         cmd.OutOrStdout(),
+		}
+	}
+	var out bytes.Buffer
+	c := updateCmd(envFor, func() string { return "/vanished" })
+	c.SetOut(&out)
+	c.SetErr(&bytes.Buffer{})
+	c.SetArgs(args)
+	err := c.Execute()
+	return out.String(), err, fetched, calls
+}
+
+// TestUpdateWithVanishedRootUsesClientPath proves a root that no longer exists
+// reaches the install.sh path, with --ref in the URL, and that make never runs.
+// Why: a moved checkout or a tarball build must still be updatable.
+func TestUpdateWithVanishedRootUsesClientPath(t *testing.T) {
+	_, err, fetched, calls := clientRun(t, false, "--yes", "--ref", "v2")
+	if err != nil || len(fetched) != 1 || !strings.Contains(fetched[0], "/v2/install.sh") || len(calls) != 1 || !strings.HasPrefix(calls[0], "env LOCAL_AI_REF=v2 bash ") {
+		t.Errorf("err %v fetched %q calls %q", err, fetched, calls)
+	}
+}
+
+// TestUpdateClientNoTerminalIsExit3 proves the client path with no terminal and
+// no --yes is exit 3 and makes no network call. Why: no download without approval.
+func TestUpdateClientNoTerminalIsExit3(t *testing.T) {
+	_, err, fetched, calls := clientRun(t, false)
+	if exitcode.Of(err) != 3 || len(fetched) != 0 || len(calls) != 0 {
+		t.Errorf("err %v fetched %q calls %q", err, fetched, calls)
+	}
+}
+
+// TestUpdateClientBadRefIsExit1 proves a bad --ref is exit 1 with no fetch.
+// Why: the ref goes into a URL and an environment variable.
+func TestUpdateClientBadRefIsExit1(t *testing.T) {
+	_, err, fetched, _ := clientRun(t, true, "--yes", "--ref", "../x")
+	if exitcode.Of(err) != 1 || len(fetched) != 0 {
+		t.Errorf("err %v fetched %q", err, fetched)
+	}
+}

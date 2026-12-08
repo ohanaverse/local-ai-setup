@@ -29,7 +29,7 @@ var ErrDeclined = errors.New("approval missing: declined")
 
 // ErrNoCheckout is returned (exit 1) when the install has no checkout to
 // update from.
-var ErrNoCheckout = errors.New("this install has no checkout to update from (the client update path arrives in the next change)")
+var ErrNoCheckout = errors.New("this install has no checkout to update from")
 
 // Env is every effect an update has, as per-call funcs.
 type Env struct {
@@ -51,6 +51,17 @@ type Env struct {
 	Yes bool
 	// Out is where the report goes.
 	Out io.Writer
+	// Fetch returns the body at url (http, https or file); nil means the
+	// real one. Used only by RunClient.
+	Fetch func(ctx context.Context, url string) ([]byte, error)
+	// WriteTemp writes data to a private (0600) temp file and returns its
+	// path and a remove func; nil means the real one. Used only by RunClient.
+	WriteTemp func(data []byte) (path string, remove func(), err error)
+	// Getenv reads an environment variable; nil means os.Getenv.
+	Getenv func(key string) string
+	// Commit is the commit this build was stamped with ("" when unknown);
+	// nil means buildinfo.Current().Commit. Used only by RunClient.
+	Commit func() string
 }
 
 func (e Env) isExec(path string) bool {
@@ -186,7 +197,7 @@ func RealEnv(out, errOut io.Writer, yes, interactive bool, confirm func(string) 
 			cmd.Dir = dir
 			var buf bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &buf, &buf
-			if name == "make" {
+			if name == "make" || name == "env" {
 				// The long build streams; the check script's output is
 				// read for its trailer and reported once, mapped.
 				cmd.Stdout = io.MultiWriter(out, &buf)
@@ -217,5 +228,8 @@ func RealEnv(out, errOut io.Writer, yes, interactive bool, confirm func(string) 
 		Interactive: interactive,
 		Yes:         yes,
 		Out:         out,
+		Fetch:       realFetch,
+		WriteTemp:   realWriteTemp,
+		Getenv:      os.Getenv,
 	}
 }
