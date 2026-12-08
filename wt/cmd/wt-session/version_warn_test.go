@@ -55,6 +55,41 @@ func TestTUIGuardWarnsOnABuildDifferenceForAnyRow(t *testing.T) {
 	}
 }
 
+// TestTUIGuardNotesTLSOffForAPlainRow proves the TUI guard says the tls_off
+// note on its note writer for a plain (non-subscription) row, once however
+// often it runs, and nothing when the ping carries no tls_off. Why: the TUI
+// never runs openModels, and the subscription checks (which said the note
+// before) return early for a plain row, so a plain TUI launch over a server
+// whose TLS is off would otherwise never learn the connection is plain http.
+func TestTUIGuardNotesTLSOffForAPlainRow(t *testing.T) {
+	const note = "wt: note: the model server's TLS is off (certificate expired 2026-11-01); this connection is plain http\n"
+	plain := modelapi.Row{ID: "omlx/q", ProviderID: "omlx", ModelName: "q", Registered: true, Action: modelapi.ActionLaunch}
+	for _, tlsOff := range []string{"certificate expired 2026-11-01", ""} {
+		r := newRemoteRig(t)
+		r.f.TLSOff = tlsOff
+		r.a.hooks.newClient = fastModelClient
+		ms, err := r.a.buildModels(launchStill)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scfg, _ := r.a.sessionCfg()
+		var notes bytes.Buffer
+		ctx := tui.WithGuardLaunch(context.Background(), tui.GuardLaunch{Agent: "claude", Notes: &notes})
+		for range 2 {
+			if err := tuiSubscriptionGuard(r.a, ms, scfg)(ctx, []modelapi.Row{plain}); err != nil {
+				t.Fatalf("guard = %v, want nil", err)
+			}
+		}
+		want := 0
+		if tlsOff != "" {
+			want = 1
+		}
+		if n := strings.Count(notes.String(), note); n != want || strings.Count(notes.String(), "TLS is off") != want {
+			t.Errorf("tls_off %q: notes = %q, want the note %d time(s)", tlsOff, notes.String(), want)
+		}
+	}
+}
+
 const serverCommit = "bbbbbbbbbbbb2222222222222222222222222222"
 
 // warnSession builds a modelSession against a fresh app, for calling

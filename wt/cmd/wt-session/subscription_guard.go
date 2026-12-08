@@ -334,9 +334,11 @@ func tuiSubscriptionGuard(a *app, ms *modelSession, scfg *config.Config) tui.Sub
 		}
 		// The TUI never runs openModels, so this guard (run on every TUI
 		// launch path, for every row) is where a plain launch says the
-		// version note. The ping is the client's cached one; a failed ping
-		// says nothing here and leaves the guard's own result alone.
+		// version note and the tls_off note (each once per session). The ping
+		// is the client's cached one; a failed ping says nothing here and
+		// leaves the guard's own result alone.
 		if p, err := ms.client.Ping(ctx); err == nil {
+			ms.noteTLSOff(w, p)
 			ms.noteVersion(w, p)
 		}
 		return subscriptionGuardTo(ctx, w, ms, rows, keys, a.hooks.login)
