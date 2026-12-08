@@ -578,3 +578,102 @@ func TestProfileTabsFitAt80x24(t *testing.T) {
 		}
 	}
 }
+
+// slotAliasBlock is an alias of tabRegistry's sonnet model.
+const slotAliasBlock = `
+[[aliases]]
+id = "alias/%s"
+targets = [
+    { model = "openrouter/anthropic--claude-sonnet-4.5-thinking", order = 1 },
+]
+`
+
+// slotExtraModel is a model the registry may lose between the tab's read and
+// a save.
+const slotExtraModel = `
+[[models]]
+id = "openrouter/extra"
+family = "f"
+provider_id = "openrouter"
+model_name = "org/extra"
+tags = []
+`
+
+// addSlotProfile fills the add form with name and one sonnet slot, and saves.
+func addSlotProfile(t *testing.T, m *model, name, id string) *model {
+	t.Helper()
+	m = pkeys(t, m, "n")
+	m = ptype(t, m, name)
+	m = pkeys(t, m, "tab")
+	m = ptype(t, m, "sonnet="+id)
+	return pkeys(t, m, "ctrl+s")
+}
+
+// TestSlotProfilesTabSaveChecksTheCurrentRegistry pins that a save checks the
+// slot ids against the registry as it is when the save runs, not the one the
+// tab read when it opened: a model removed since (on the Models tab or by
+// `wt-model model rm`) is refused and nothing is written; an alias added since
+// is accepted without a refresh; and an alias/ id the registry already had is
+// accepted through the form.
+func TestSlotProfilesTabSaveChecksTheCurrentRegistry(t *testing.T) {
+	withAlias := func(name string) string { return strings.Replace(slotAliasBlock, "%s", name, 1) }
+
+	// (a) A model removed after the tab read the registry.
+	tm := newTabMachine(t, tabRegistry+slotExtraModel+withAlias("known"))
+	pm := newProfileMachine(t, "", "")
+	m := profilesEditor(t, tm, pm, TabSlotProfiles, 100, 24)
+	writeFileT(t, tm.registry, tabRegistry+withAlias("known"))
+	m = addSlotProfile(t, m, "gone", "openrouter/extra")
+	if pm.slotSaves != 0 {
+		t.Errorf("an id the registry no longer has must not reach the write (saves = %d)", pm.slotSaves)
+	}
+	if _, err := os.Stat(pm.slotPath); err == nil {
+		t.Errorf("nothing may be written:\n%s", readFileT(t, pm.slotPath))
+	}
+	if v := flatView(m.View()); m.slots.phase != slotsForm || !strings.Contains(v, "openrouter/extra") || !strings.Contains(v, "registry") {
+		t.Fatalf("the form should refuse the removed model, naming it and the registry:\n%s", m.View())
+	}
+	m = pkeys(t, m, "esc")
+
+	// (c) An alias/ id the registry had at load is accepted through the form.
+	m = addSlotProfile(t, m, "viaalias", "alias/known")
+	if got := readFileT(t, pm.slotPath); !strings.Contains(got, `sonnet = "alias/known"`) {
+		t.Fatalf("an alias id should be written:\n%s\n%s", got, m.View())
+	}
+
+	// (b) An alias added after the tab read the registry is accepted.
+	writeFileT(t, tm.registry, tabRegistry+withAlias("known")+withAlias("fresh"))
+	m = addSlotProfile(t, m, "fresh", "alias/fresh")
+	if got := readFileT(t, pm.slotPath); !strings.Contains(got, `sonnet = "alias/fresh"`) {
+		t.Fatalf("an alias added since the tab's read should be accepted:\n%s\n%s", got, m.View())
+	}
+	if m.slots.phase != slotsList {
+		t.Errorf("the saved add goes back to the table:\n%s", m.View())
+	}
+}
+
+// TestRegistryWritesMakeTheSlotTabReadAgain pins the invalidation the other
+// tabs already do for each other: a registry write on the Models or Aliases
+// tab makes the Slot profiles tab read again on its next visit.
+func TestRegistryWritesMakeTheSlotTabReadAgain(t *testing.T) {
+	tm := newTabMachine(t, aliasTabRegistry)
+	pm := newProfileMachine(t, "", slotFixture)
+	m := profilesEditor(t, tm, pm, TabSlotProfiles, 100, 24)
+	if !m.slots.asked {
+		t.Fatal("the tab should have read on open")
+	}
+	m.applyAliasRemoved(aliasRemovedMsg{id: "alias/pair"})
+	if m.slots.asked {
+		t.Error("an alias removal should make the Slot profiles tab read again")
+	}
+	m.slots.asked = true
+	m.applyAliasSaved(aliasSavedMsg{id: "alias/pair", changed: true, from: aliasesList})
+	if m.slots.asked {
+		t.Error("an alias save should make the Slot profiles tab read again")
+	}
+	m.slots.asked = true
+	m.applyModelRemoved(modelRemovedMsg{id: "openrouter/small"})
+	if m.slots.asked {
+		t.Error("a model removal should make the Slot profiles tab read again")
+	}
+}

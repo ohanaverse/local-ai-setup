@@ -952,7 +952,9 @@ func (m *model) switchTab() tea.Cmd {
 		return m.loadAliasesCmd()
 	case m.tab == TabProfiles && !m.profiles.asked:
 		return m.loadProfilesCmd()
-	case m.tab == TabSlotProfiles && !m.slots.asked:
+	case m.tab == TabSlotProfiles && !m.slots.asked && m.slots.phase == slotsList:
+		// Not under an open form or prompt: a read would renumber the rows
+		// the form or prompt names. The read waits for a later visit.
 		return m.loadSlotsCmd()
 	case m.tab == TabSetup && !m.setup.asked:
 		return m.observeSetupCmd()

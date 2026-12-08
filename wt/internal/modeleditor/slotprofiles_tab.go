@@ -68,9 +68,10 @@ type slotsTab struct {
 	file   profileadmin.File
 	store  profiles.SlotStore
 	checks []profiles.SlotCheck
-	// ids are the host registry's model and alias ids a slot may name;
-	// idsErr says why they are unknown (every add and edit is then refused).
-	ids      []string
+	// idsErr says why the registry did not load when the tab read it, shown
+	// over the table. The slot ids themselves are never kept: every save
+	// reads the registry again (startSlotsWrite), so a model removed or an
+	// alias added since is judged on the registry as it is.
 	idsErr   string
 	parseErr string
 
@@ -104,6 +105,43 @@ type slotSavedMsg struct {
 	err    error
 	from   slotsPhase
 	keep   int
+}
+
+// slotWrite is one write of the tab: its edit and, for an add or a set,
+// target (the profile that must be usable afterwards) and the slots the form
+// gave. A removal has no target and reads no registry, as
+// `wt-model profile slots rm` reads none.
+type slotWrite struct {
+	edit   func([]byte) ([]byte, error)
+	target string
+	slots  map[string]string
+}
+
+// slotIDError is a save's refusal of a slot id the registry does not have,
+// which the form shows on its Slots field.
+type slotIDError struct{ msg string }
+
+func (e slotIDError) Error() string { return e.msg }
+
+// registryUnread is the refusal when the registry could not be read, so no
+// slot id can be checked.
+func registryUnread(err error) error {
+	why := "no registry was read"
+	if err != nil {
+		why = err.Error()
+	}
+	return errors.New("the registry did not load, so no slot id can be checked: " + why)
+}
+
+// checkSlotIDs refuses the first slot (in name order) whose id is not one of
+// ids.
+func checkSlotIDs(slots map[string]string, ids []string) error {
+	for _, s := range sortedMapKeys(slots) {
+		if id := slots[s]; !slices.Contains(ids, id) {
+			return slotIDError{fmt.Sprintf("slot %s names %q, which is not a model or alias %s", s, id, profileadmin.IDsWhere)}
+		}
+	}
+	return nil
 }
 
 // loadSlotsCmd reads the file and the registry once, off the update loop.
@@ -153,15 +191,9 @@ func (m *model) applySlots(msg slotsLoadedMsg) {
 	st.status = strings.TrimSuffix(strings.TrimSuffix(st.status, slotsReading), "\n")
 	st.file, st.loadErr, st.parseErr = msg.file, "", ""
 	st.store, st.checks = profiles.SlotStore{}, nil
-	st.ids, st.idsErr = nil, ""
-	if msg.cfg != nil {
-		st.ids = profileadmin.ModelIDs(msg.cfg)
-	} else {
-		why := "no registry was read"
-		if msg.cfgErr != nil {
-			why = msg.cfgErr.Error()
-		}
-		st.idsErr = visibleLines("the registry did not load, so no slot can be checked and every add and edit is refused: " + why)
+	st.idsErr = ""
+	if msg.cfg == nil {
+		st.idsErr = visibleLines(registryUnread(msg.cfgErr).Error() + "; a save reads it again")
 	}
 	if msg.err != nil {
 		st.loadErr = visibleLines("slot-profiles.toml not read: " + msg.err.Error())
@@ -361,9 +393,9 @@ func (m *model) updateSlotRemove(msg tea.Msg) (tea.Model, tea.Cmd) {
 		idx := st.remove
 		name := st.checks[idx].Profile.Name
 		st.phase = slotsList
-		return m, m.startSlotsWrite("removing "+visible(name)+"...", "removed "+visible(name), func(src []byte) ([]byte, error) {
+		return m, m.startSlotsWrite("removing "+visible(name)+"...", "removed "+visible(name), slotWrite{edit: func(src []byte) ([]byte, error) {
 			return slotedit.Remove(src, name)
-		}, profileadmin.SlotRemoveOptions(), slotsList, idx)
+		}}, slotsList, idx)
 	case "ctrl+c":
 		return m.quit()
 	}
@@ -371,9 +403,15 @@ func (m *model) updateSlotRemove(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// startSlotsWrite runs edit over the file in a command under o, guarded by
-// the modification time of the tab's last read.
-func (m *model) startSlotsWrite(doing, done string, edit func([]byte) ([]byte, error), o slotedit.Options, from slotsPhase, keep int) tea.Cmd {
+// startSlotsWrite runs w over the file in a command, guarded by the
+// modification time of the tab's last read. An add or a set reads the
+// registry in that command, as `wt-model profile slots add|set` reads it when
+// it runs: the form's slot ids are checked against it first (a refusal there
+// never reaches the write), and its ids are the ones slotedit.Apply checks
+// every slot of the target against under the file's lock. So a model removed
+// or an alias added on another tab, or by another program, since the tab's
+// read is judged on the registry as it is now.
+func (m *model) startSlotsWrite(doing, done string, w slotWrite, from slotsPhase, keep int) tea.Cmd {
 	st := &m.slots
 	if from == slotsForm && st.form != nil {
 		st.form.saving, st.form.err = true, ""
@@ -381,10 +419,26 @@ func (m *model) startSlotsWrite(doing, done string, edit func([]byte) ([]byte, e
 		st.status = doing
 	}
 	st.busy, st.writing = true, true
-	mtime, path, save := st.file.MTime, st.file.Path, m.opts.SlotProfiles.withDefaults().Save
+	mtime, path := st.file.MTime, st.file.Path
+	save, loadCfg := m.opts.SlotProfiles.withDefaults().Save, m.opts.Models.withDefaults().Load
 	return func() tea.Msg {
-		backup, err := save(mtime, edit, o)
-		return slotSavedMsg{done: done, backup: backup, path: path, err: err, from: from, keep: keep}
+		msg := slotSavedMsg{done: done, path: path, from: from, keep: keep}
+		o := profileadmin.SlotRemoveOptions()
+		if w.target != "" {
+			cfg, cfgErr := loadCfg()
+			if cfg == nil {
+				msg.err = registryUnread(cfgErr)
+				return msg
+			}
+			ids := profileadmin.ModelIDs(cfg)
+			if err := checkSlotIDs(w.slots, ids); err != nil {
+				msg.err = err
+				return msg
+			}
+			o = profileadmin.SlotEditOptions(ids, w.target)
+		}
+		msg.backup, msg.err = save(mtime, w.edit, o)
+		return msg
 	}
 }
 
@@ -400,7 +454,12 @@ func (m *model) applySlotSaved(msg slotSavedMsg) tea.Cmd {
 		}
 		text := "not saved: " + visibleLines(msg.err.Error())
 		if msg.from == slotsForm && st.form != nil {
-			st.phase, st.form.saving, st.form.err = slotsForm, false, text
+			st.phase, st.form.saving = slotsForm, false
+			field := -1
+			if errors.As(msg.err, new(slotIDError)) {
+				field = sfSlots
+			}
+			st.form.fail(field, text)
 		} else {
 			st.phase, st.status = slotsList, text
 		}
@@ -472,8 +531,9 @@ func (m *model) openSlotForm(idx int) {
 }
 
 // parseSlotField reads the Slots field for agent: its declared slots only,
-// each once, each a registry id.
-func (m *model) parseSlotField(agent, text string) (map[string]string, error) {
+// each once, each with an id. Whether an id is in the registry is the
+// save's question (startSlotsWrite reads the registry when it runs).
+func parseSlotField(agent, text string) (map[string]string, error) {
 	var vals []string
 	for _, part := range strings.Split(text, ",") {
 		if part = strings.TrimSpace(part); part != "" {
@@ -489,9 +549,6 @@ func (m *model) parseSlotField(agent, text string) (map[string]string, error) {
 		slots[s] = id
 		if id == "" {
 			return nil, fmt.Errorf("slot %s has no model id", s)
-		}
-		if !slices.Contains(m.slots.ids, id) {
-			return nil, fmt.Errorf("slot %s names %q, which is not a model or alias %s", s, id, profileadmin.IDsWhere)
 		}
 	}
 	return slots, nil
@@ -513,9 +570,6 @@ func parseContext(text string) (int, error) {
 func (m *model) saveSlotForm() tea.Cmd {
 	st := &m.slots
 	f := st.form
-	if st.idsErr != "" {
-		return f.fail(-1, st.idsErr)
-	}
 	ctx, err := parseContext(f.value(sfContext))
 	if err != nil {
 		return f.fail(sfContext, err.Error())
@@ -530,7 +584,7 @@ func (m *model) saveSlotForm() tea.Cmd {
 				return f.fail(sfName, name+" is already a slot profile: select it in the list and press enter to edit it")
 			}
 		}
-		slots, err := m.parseSlotField(st.formAgent, f.value(sfSlots))
+		slots, err := parseSlotField(st.formAgent, f.value(sfSlots))
 		if err != nil {
 			return f.fail(sfSlots, err.Error())
 		}
@@ -546,16 +600,16 @@ func (m *model) saveSlotForm() tea.Cmd {
 			p.Env = env
 		}
 		comment := f.value(sfComment)
-		return m.startSlotsWrite("", "added "+visible(name), func(src []byte) ([]byte, error) {
+		return m.startSlotsWrite("", "added "+visible(name), slotWrite{edit: func(src []byte) ([]byte, error) {
 			return slotedit.Add(src, p, comment)
-		}, profileadmin.SlotEditOptions(st.ids, name), slotsForm, len(st.checks))
+		}, target: name, slots: slots}, slotsForm, len(st.checks))
 	}
 
 	cur := st.checks[st.formIdx].Profile
 	var patch slotedit.Patch
 	changed := false
 	if f.changed(sfSlots) {
-		slots, err := m.parseSlotField(cur.Agent, f.value(sfSlots))
+		slots, err := parseSlotField(cur.Agent, f.value(sfSlots))
 		if err != nil {
 			return f.fail(sfSlots, err.Error())
 		}
@@ -607,7 +661,7 @@ func (m *model) saveSlotForm() tea.Cmd {
 		st.phase, st.form, st.status = slotsList, nil, "no change: "+visible(name)
 		return nil
 	}
-	return m.startSlotsWrite("", "saved "+visible(name), func(src []byte) ([]byte, error) {
+	return m.startSlotsWrite("", "saved "+visible(name), slotWrite{edit: func(src []byte) ([]byte, error) {
 		return slotedit.Set(src, name, patch)
-	}, profileadmin.SlotEditOptions(st.ids, name), slotsForm, st.formIdx)
+	}, target: name, slots: patch.Slots}, slotsForm, st.formIdx)
 }

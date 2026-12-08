@@ -844,6 +844,7 @@ func (m *model) applyAliasSaved(msg aliasSavedMsg) tea.Cmd {
 		// The Models tab's rows are stale now (a model's alias guard): its
 		// next visit reads again.
 		m.models.asked = false
+		m.slots.asked = false
 	} else {
 		al.status = "no change: " + visible(msg.id)
 	}
@@ -868,6 +869,7 @@ func (m *model) applyAliasRemoved(msg aliasRemovedMsg) tea.Cmd {
 	}
 	m.registryChanged = true
 	m.models.asked = false
+	m.slots.asked = false
 	al.status = "removed " + visible(msg.id)
 	if m.quitPending {
 		m.quitPending = false

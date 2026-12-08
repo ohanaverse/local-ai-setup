@@ -693,6 +693,7 @@ func (m *model) applyModelSaved(msg modelSavedMsg) tea.Cmd {
 		// The Aliases tab's snapshot lacks this model: its next visit reads
 		// again, so a target naming it is judged on the registry as it is.
 		m.aliases.asked = false
+		m.slots.asked = false
 	}
 	if m.quitPending {
 		m.quitPending = false

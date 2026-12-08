@@ -809,6 +809,7 @@ func (m *model) applyModelRemoved(msg modelRemovedMsg) tea.Cmd {
 	}
 	m.registryChanged = true
 	m.aliases.asked = false // its snapshot still lists the model
+	m.slots.asked = false   // its next visit reads the registry and the file again
 	mt.status = "removed " + visible(msg.id)
 	if msg.note != "" {
 		// The path again: the prompt that showed it is gone.
