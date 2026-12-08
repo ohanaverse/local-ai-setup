@@ -4,7 +4,7 @@
 
 **Goal:** Stamp real build versions into `wt`/`wt-session` and `wt-model`, report the server's build in `/control/v1/ping`, warn on every session launch when client and server builds differ, and add `version` and `update` commands to both binaries.
 
-**Architecture:** A new `internal/buildinfo` package holds the `-ldflags`-stamped values; `modelapi.Ping` gains optional fields the server fills from it; a small `internal/versioncheck` package compares a local build with a ping and words the result; `internal/selfupdate` drives `bin/update/wt` on a checkout machine and the downloaded `install.sh` on a repo-less client. Everything is advisory except the existing `api_major`/`schema` gate.
+**Architecture:** A new `internal/buildinfo` package holds the `-ldflags`-stamped values; `modelapi.Ping` gains optional fields the server fills from it; a small `internal/versioncheck` package compares a local build with a ping and words the result; `internal/selfupdate` drives `make install-all` (and `bin/update/wt --check`) on a checkout machine and the downloaded `install.sh` on a repo-less client. Everything is advisory except the existing `api_major`/`schema` gate.
 
 **Tech Stack:** Go 1.26.7 (`wt/` module, cobra), GNU make, bash 3.2 (`install.sh`, `bin/update/*`).
 
@@ -120,10 +120,10 @@
 
 **Interfaces:**
 - Consumes: `buildinfo.Current().RepoRoot`; the `confirmChange` approval seam style (`cmd/wt-model/serviceplan.go`); `wt-model restart`'s driver.
-- Produces: `type Env struct{ Run func(ctx, dir string, name string, args ...string) (stdout string, exit int, err error); Stat func(string)(bool); Confirm func(question string) (bool, error); Interactive bool }`, `func CheckoutScript(root string, env Env) (script string, ok bool)` (true when `<root>/bin/update/wt` exists and is executable), `func RunCheckout(ctx, root string, check bool, env Env) (exitCode int, err error)`; commands `wt update [--check] [--yes]` and `wt-model update [--check] [--yes]`.
+- Produces: `type Env struct{ Run func(ctx, dir string, name string, args ...string) (stdout string, exit int, err error); Stat func(string)(bool); Confirm func(question string) (bool, error); Interactive bool }`, `func CheckoutScript(root string, env Env) (script string, ok bool)` (true when `<root>/bin/update/wt` exists and is executable and `<root>/Makefile` exists), `func RunCheckout(ctx, root string, check bool, env Env) (exitCode int, err error)`; commands `wt update [--check] [--yes]` and `wt-model update [--check] [--yes]`.
 
-- [ ] **Step 1: Write failing tests** (fake `Env`, no real process): `--check` runs the script with `--check` and changes nothing; an update asks first and `--yes` skips the question; no terminal and no `--yes` → exit 3, script not run; script exit 1 → exit 2; `CheckoutScript` is false for an empty or missing root (falls to Task 7's path, never panics); `wt-model update` after a successful update offers `wt-model restart` (and asks, since serve keeps the old binary).
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** The commands call `bin/update/wt` and map its trailer/exit contract (`[update:wt] <status> — <detail>`; exit 0 ok, 1 failed, 3 manual step) onto this command's exits; no rebuild logic here.
+- [ ] **Step 1: Write failing tests** (fake `Env`, no real process): `--check` runs `bin/update/wt --check` and changes nothing; an update asks first (naming `make install-all` and the root) and `--yes` skips the question, then runs `make -C <root> install-all`; no terminal and no `--yes` → exit 3, nothing run; `make` exit non-zero → exit 2; `CheckoutScript` is false for an empty or missing root (falls to Task 7's path, never panics); `wt-model update` after a successful update offers `wt-model restart` (and asks, since serve keeps the old binary).
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** `--check` calls `bin/update/wt --check` and maps its trailer/exit contract (`[update:wt] <status> — <detail>`; exit 0 ok, 1 failed, 3 manual step) onto this command's exits; the update itself calls `make -C <root> install-all` (the user's decision; it also refreshes the `wt-repo-cleanup` skill for each agent on `PATH`). No rebuild logic here. `RunCheckout`'s `Env.Run` therefore runs two different commands (the script for `--check`, `make` for the update): test both.
 - [ ] **Step 4: Run** → PASS. **Step 5: Docs, commit** `feat(wt,wt-model): add update for a checkout machine`.
 
 ### Task 7: `update` on a repo-less client

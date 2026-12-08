@@ -81,8 +81,11 @@ launch check adds no request.
   report a version* (an older server; not an error). `--json` for scripts. No server configured:
   prints only its own. `wt-model version` prints its own build.
 - `wt update [--check] [--yes] [--ref REF]` and `wt-model update [--check] [--yes]`:
-  - Checkout machine (the stamped repo root still holds `bin/update/wt`): run that script. `--check`
-    maps to its `--check`.
+  - Checkout machine (the stamped repo root still holds `bin/update/wt` and a `Makefile`): `--check`
+    runs `bin/update/wt --check` (it changes nothing); an update runs `make -C <root> install-all`
+    (decided 2026-12-07), which rebuilds `wt`, `wt-session` and `wt-model` and refreshes the
+    `wt-repo-cleanup` skill for each agent found on `PATH`, so it matches what a re-run of
+    `install.sh` leaves on a client.
   - Repo-less client: download `install.sh` at the ref, show what will run, ask, then run it with
     stdin from `/dev/null`. `--check` compares the installed commit to the ref's head and changes
     nothing. The ref defaults to the installed commit's `LOCAL_AI_REF` if one was recorded, else
@@ -111,8 +114,8 @@ deliberate mismatches.
   for the client); `CLAUDE.md`'s Commands list gains the two commands. Guides do not embed live
   versions: show the command.
 - `make pre-pr` is the gate; GitHub CI is off.
-- `bin/update/wt` stays the single place that knows how to rebuild a checkout; `wt update` calls it
-  and does not reimplement it.
+- `make install-all` is the single place that knows how to install a checkout and `bin/update/wt
+  --check` the single place that judges staleness; `wt update` calls them and reimplements neither.
 
 ## Left to the builder
 
@@ -130,6 +133,7 @@ deliberate mismatches.
 
 - A build difference warns and never blocks, including an epoch difference.
 - `WT_NO_VERSION_WARN` exists.
-- `wt update` on a checkout machine runs the repo script, so it also rebuilds `wt-model` there.
+- `wt update` on a checkout machine runs `make install-all` (the user's decision), so it also
+  rebuilds `wt-model` and refreshes the skill there.
 - An epoch is added even though `schema` exists, so changes that do not touch the catalog can still
   be flagged.
