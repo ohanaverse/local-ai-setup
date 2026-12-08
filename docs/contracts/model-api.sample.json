@@ -73,6 +73,12 @@
     "rows": [{"model": "omlx/qwen3.8-35b", "requests": 12, "prompt_tokens": 40210, "completion_tokens": 9876, "spend": 0}],
     "unattributed": 2
   },
+  "profiles": {
+    "profiles_version": 1,
+    "automatic": {"text": "# automatic profiles\n[[profile]]\nname = \"fast\"\n"},
+    "slots": {"text": "# slot profiles\n[work]\nopus = \"alias/claude-opus\"\n"},
+    "problems": []
+  },
   "usage": {
     "version": 1,
     "as_of": "2026-11-28T12:00:00Z",
