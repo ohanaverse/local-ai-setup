@@ -244,8 +244,10 @@ certificate ([claude-wt.md](wt-agents/claude-wt.md#authentication--credentials))
 
 ## Client and server builds
 
-When the server's ping reports a build that differs from this client's, the
-session prints one line on stderr, once per session, from the ping it already
+When the server's ping reports a build that differs from this client's, wt
+prints one line on stderr, once per process, from every command that asks the
+model server (launches, TUI picker launches included, `wt smoke`,
+`wt start|stop`, `wt job`, `wt usage`, `wt model list --server`), from the ping it already
 has (no extra request; nothing when the ping failed, the server reports no
 version, the client build is unstamped, or no model server is configured). A
 different commit says to run `wt update`; a server whose compatibility epoch

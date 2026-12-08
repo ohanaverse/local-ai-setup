@@ -8,7 +8,52 @@ import (
 	"testing"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/modelapi"
+	"github.com/ohanaverse/local-ai-setup/wt/internal/tui"
 )
+
+// TestTUIGuardWarnsOnABuildDifferenceForAnyRow proves the TUI guard says the
+// version line on its note writer for a plain (non-subscription) row when the
+// builds differ, says nothing when they match or the ping fails, and returns
+// nil each time. Why: the TUI never runs openModels, so a plain TUI launch
+// reaches the ping only through this guard.
+func TestTUIGuardWarnsOnABuildDifferenceForAnyRow(t *testing.T) {
+	plain := modelapi.Row{ID: "omlx/q", ProviderID: "omlx", ModelName: "q", Registered: true, Action: modelapi.ActionLaunch}
+	cases := []struct {
+		name    string
+		version string
+		commit  string
+		closed  bool
+		want    int
+	}{
+		{"differs", "v2", serverCommit, false, 1},
+		{"matches", "v1", versionCommit, false, 0},
+		{"ping fails", "v2", serverCommit, true, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withLocalBuild(t, "v1", versionCommit)
+			r := newRemoteRig(t)
+			r.f.PingVersion, r.f.PingCommit = tc.version, tc.commit
+			r.a.hooks.newClient = fastModelClient
+			ms, err := r.a.buildModels(launchStill)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scfg, _ := r.a.sessionCfg()
+			if tc.closed {
+				r.f.Close()
+			}
+			var notes bytes.Buffer
+			ctx := tui.WithGuardLaunch(context.Background(), tui.GuardLaunch{Agent: "claude", Notes: &notes})
+			if err := tuiSubscriptionGuard(r.a, ms, scfg)(ctx, []modelapi.Row{plain}); err != nil {
+				t.Fatalf("guard = %v, want nil", err)
+			}
+			if n := strings.Count(notes.String(), "wt update"); n != tc.want {
+				t.Errorf("notes = %q, want %d version line(s)", notes.String(), tc.want)
+			}
+		})
+	}
+}
 
 const serverCommit = "bbbbbbbbbbbb2222222222222222222222222222"
 
