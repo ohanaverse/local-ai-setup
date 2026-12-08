@@ -86,12 +86,18 @@ func readOne(path string, problems *[]string) string {
 // Backup copies path into <model home>/backups, prunes that file's backups
 // to the newest 20 and returns the new backup's path. A missing path is the
 // read error; a caller creating the file skips the backup.
+//
+// The prune is best effort: once the backup is written, a failure to remove
+// an old one is ignored, so the edit the backup guards goes on (refusing it
+// over housekeeping would block every later edit too). The extra backups
+// stay and the next Backup tries again.
 func Backup(path string) (string, error) {
 	bak, err := config.BackupHomeFile(path, time.Now())
 	if err != nil {
 		return "", err
 	}
-	return bak, prune(path)
+	_ = prune(path) // best effort, see above
+	return bak, nil
 }
 
 // prune removes all but the newest keepBackup backups of path.

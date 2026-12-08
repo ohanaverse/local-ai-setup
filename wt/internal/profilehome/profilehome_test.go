@@ -96,3 +96,46 @@ func TestBackupKeepsNewest20(t *testing.T) {
 		t.Fatalf("other name's backup pruned: %v", err)
 	}
 }
+
+// fillBackupsWithAStuckOldest gives path 20 backups in the home's backups
+// directory, the oldest of which cannot be removed (a non-empty directory
+// under a backup's name), so the next prune fails.
+func fillBackupsWithAStuckOldest(t *testing.T, h, path string) string {
+	t.Helper()
+	dir := filepath.Join(h, "backups")
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	stuck := filepath.Join(dir, filepath.Base(path)+".bak-"+base.Format("20060102-150405"))
+	if err := os.MkdirAll(filepath.Join(stuck, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < 20; i++ {
+		name := filepath.Base(path) + ".bak-" + base.Add(time.Duration(i)*time.Second).Format("20060102-150405")
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return stuck
+}
+
+// TestBackupSucceedsWhenThePruneFails pins that pruning is best effort: a
+// backup that was written is returned without an error even when removing
+// an old one fails, so the edit it guards goes on. Failing it would refuse
+// an edit whose backup is safely on disk, over housekeeping.
+func TestBackupSucceedsWhenThePruneFails(t *testing.T) {
+	h := home(t)
+	src := SlotPath()
+	if err := os.WriteFile(src, []byte("x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stuck := fillBackupsWithAStuckOldest(t, h, src)
+	bak, err := Backup(src)
+	if err != nil {
+		t.Fatalf("Backup = %q, %v; want the backup and no error", bak, err)
+	}
+	if got, rerr := os.ReadFile(bak); rerr != nil || string(got) != "x = 1\n" {
+		t.Errorf("backup %q = %q, %v; want the file's bytes", bak, got, rerr)
+	}
+	if _, serr := os.Stat(stuck); serr != nil {
+		t.Errorf("the stuck backup is gone (%v); the test did not make the prune fail", serr)
+	}
+}

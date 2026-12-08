@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ohanaverse/local-ai-setup/wt/internal/agents"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/config"
@@ -191,6 +192,41 @@ func TestApplyKeepsComments(t *testing.T) {
 				t.Errorf("backup written beside the file: %v", m)
 			}
 		})
+	}
+}
+
+// TestApplyGoesOnWhenThePruneFails checks that an edit of a file in the
+// wt-model home is written when its backup was made but pruning the old
+// backups failed: the prune is housekeeping, and refusing an edit whose
+// backup is safely on disk would block every later edit until someone
+// cleared the backups directory by hand.
+func TestApplyGoesOnWhenThePruneFails(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	p := profilehome.AutoPath()
+	dir := filepath.Join(config.ModelHome(), "backups")
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// 20 backups, the oldest a non-empty directory no prune can remove.
+	if err := os.MkdirAll(filepath.Join(dir, "profiles.toml.bak-"+base.Format("20060102-150405"), "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < 20; i++ {
+		name := "profiles.toml.bak-" + base.Add(time.Duration(i)*time.Second).Format("20060102-150405")
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(p, []byte("enabled = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bak, err := Apply(p, func(b []byte) ([]byte, error) { return SetEnabled(b, false) }, Options{Auto: true, CheckAuto: autoCheck})
+	if err != nil {
+		t.Fatalf("Apply = %v, want the edit written", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "enabled = false\n" {
+		t.Errorf("file = %q, want the edit", got)
+	}
+	if b, _ := os.ReadFile(bak); string(b) != "enabled = true\n" {
+		t.Errorf("backup %q = %q, want the old file", bak, b)
 	}
 }
 
