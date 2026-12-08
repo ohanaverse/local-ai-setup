@@ -28,7 +28,10 @@ const (
 	// the model server. Raise it by one in any change that needs both sides
 	// updated and does not already raise APIMajor or SchemaVersion; a client
 	// and a server whose epochs differ are out of step. The ping carries it
-	// (an older server omits it, read as 0).
+	// (an older server omits it, read as 0). While it is 1, an absent epoch
+	// is not judged; when ClientServerEpoch is raised above 1, change the
+	// `p.Epoch != 0` guard in versioncheck.Compare to treat 0 as differing
+	// (a server that predates epochs cannot speak the new epoch's API).
 	ClientServerEpoch = 1
 )
 
