@@ -57,6 +57,10 @@ type Env struct {
 	// WriteTemp writes data to a private (0600) temp file and returns its
 	// path and a remove func; nil means the real one. Used only by RunClient.
 	WriteTemp func(data []byte) (path string, remove func(), err error)
+	// ExecDir is the directory of the running executable, symlinks resolved
+	// ("" when it cannot be told); nil means the real one. Used only by
+	// RunClient, to update in place.
+	ExecDir func() string
 	// Getenv reads an environment variable; nil means os.Getenv.
 	Getenv func(key string) string
 	// Commit is the commit this build was stamped with ("" when unknown);
@@ -228,8 +232,8 @@ func RealEnv(out, errOut io.Writer, yes, interactive bool, confirm func(string) 
 		Interactive: interactive,
 		Yes:         yes,
 		Out:         out,
-		Fetch:       realFetch,
 		WriteTemp:   realWriteTemp,
 		Getenv:      os.Getenv,
+		ExecDir:     realExecDir,
 	}
 }

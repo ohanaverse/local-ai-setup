@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -69,12 +70,16 @@ func RunClient(ctx context.Context, ref string, check, yes bool, env Env) (int, 
 	if !ValidRef(ref) {
 		return 1, fmt.Errorf("invalid --ref %q: use letters, digits and . _ / - only, no \"..\", and not a leading - or /", ref)
 	}
+	if check {
+		fetch := env.Fetch
+		if fetch == nil {
+			fetch = fetchWith(newHTTPClient(), shaAccept)
+		}
+		return clientCheck(ctx, ref, env, fetch, out)
+	}
 	fetch := env.Fetch
 	if fetch == nil {
-		fetch = realFetch
-	}
-	if check {
-		return clientCheck(ctx, ref, env, fetch, out)
+		fetch = fetchWith(newHTTPClient(), "")
 	}
 	yes = yes || env.Yes
 	if !yes && (!env.Interactive || env.Confirm == nil) {
@@ -84,16 +89,17 @@ func RunClient(ctx context.Context, ref string, check, yes bool, env Env) (int, 
 	if src == "" {
 		src = fmt.Sprintf(installURLFmt, ref)
 	}
+	shown := redact(src)
 	script, err := fetch(ctx, src)
 	if err != nil {
-		return 1, fmt.Errorf("could not download %s: %w", src, err)
+		return 1, fmt.Errorf("could not download %s: %s", shown, scrub(err, src))
 	}
 	if len(script) == 0 {
-		return 1, fmt.Errorf("could not download %s: empty answer", src)
+		return 1, fmt.Errorf("could not download %s: empty answer", shown)
 	}
-	fmt.Fprintf(out, "Downloaded the installer from %s (%d bytes)\n", src, len(script))
+	fmt.Fprintf(out, "Downloaded the installer from %s (%d bytes)\n", shown, len(script))
 	if !yes {
-		q := fmt.Sprintf("Run the installer downloaded from %s (%d bytes) with bash? It rebuilds and reinstalls the wt client from ref %s.", src, len(script), ref)
+		q := fmt.Sprintf("Run the installer downloaded from %s (%d bytes) with bash? It rebuilds and reinstalls the wt client from ref %s.", shown, len(script), ref)
 		ok, err := env.Confirm(q)
 		if err != nil {
 			if errors.Is(err, ErrApprovalMissing) {
@@ -115,8 +121,20 @@ func RunClient(ctx context.Context, ref string, check, yes bool, env Env) (int, 
 	}
 	defer remove()
 	fmt.Fprintf(out, "Running the installer for ref %s\n", ref)
-	// env adds LOCAL_AI_REF; a Run that sets no stdin reads /dev/null.
-	_, code, err := env.Run(ctx, "", "env", "LOCAL_AI_REF="+ref, "bash", path)
+	// env adds LOCAL_AI_REF (and LOCAL_AI_PREFIX, so the install lands where
+	// this wt runs); a Run that sets no stdin reads /dev/null.
+	args := []string{"LOCAL_AI_REF=" + ref}
+	if env.getenv("LOCAL_AI_PREFIX") == "" {
+		execDir := realExecDir
+		if env.ExecDir != nil {
+			execDir = env.ExecDir
+		}
+		if dir := execDir(); dir != "" {
+			args = append(args, "LOCAL_AI_PREFIX="+dir)
+		}
+	}
+	args = append(args, "bash", path)
+	_, code, err := env.Run(ctx, "", "env", args...)
 	if err != nil {
 		return 1, fmt.Errorf("could not run bash: %w", err)
 	}
@@ -147,11 +165,11 @@ func clientCheck(ctx context.Context, ref string, env Env, fetch func(context.Co
 	}
 	body, err := fetch(ctx, src)
 	if err != nil {
-		return fail(err.Error())
+		return fail(scrub(err, src))
 	}
 	head := strings.ToLower(strings.TrimSpace(string(body)))
 	if len(head) < shortLen || len(head) > 64 || strings.Trim(head, "0123456789abcdef") != "" {
-		return fail("the answer from " + src + " is not a commit sha")
+		return fail("the answer from " + redact(src) + " is not a commit sha")
 	}
 	if len(installed) >= shortLen && installed[:shortLen] == head[:shortLen] {
 		fmt.Fprintf(out, "Up to date: %s\n", short(installed))
@@ -161,46 +179,109 @@ func clientCheck(ctx context.Context, ref string, env Env, fetch func(context.Co
 	return 0, nil
 }
 
-// realFetch reads a file:// URL from disk and an http(s) URL with a timeout;
-// the body is capped. It asks for GitHub's bare-sha media type, which other
-// servers ignore.
-func realFetch(ctx context.Context, raw string) ([]byte, error) {
+const shaAccept = "application/vnd.github.sha"
+
+// redact returns raw with any password in its userinfo hidden; text that does
+// not parse as a URL is not echoed.
+func redact(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, err
+		return "<unparseable URL>"
 	}
-	if u.Scheme == "file" {
-		return os.ReadFile(u.Path)
+	return u.Redacted()
+}
+
+// scrub is err's text with the URL's userinfo hidden: a transport error can
+// hold the URL, and a LOCAL_AI_*_URL may carry a token.
+func scrub(err error, raw string) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return nil, fmt.Errorf("unsupported URL scheme %q", u.Scheme)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github.sha")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-			return nil, fmt.Errorf("HTTP %d (rate limited or refused)", resp.StatusCode)
+	msg := err.Error()
+	if u, perr := url.Parse(raw); perr == nil && u.User != nil {
+		if pw, ok := u.User.Password(); ok && pw != "" {
+			msg = strings.ReplaceAll(msg, pw, "***")
 		}
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		if name := u.User.Username(); len(name) > 3 {
+			msg = strings.ReplaceAll(msg, name, "***")
+		}
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	return msg
+}
+
+// realExecDir is the directory of the running executable with symlinks
+// resolved, or "" when it cannot be told.
+func realExecDir() string {
+	exe, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return ""
 	}
-	if len(b) > maxBody {
-		return nil, errors.New("the answer is too large")
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
 	}
-	return b, nil
+	return filepath.Dir(exe)
+}
+
+// newHTTPClient is the real transport: a timeout and noDowngrade.
+func newHTTPClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: noDowngrade}
+}
+
+// noDowngrade refuses a redirect from an https request to a non-https target,
+// naming only the host.
+func noDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing a redirect from https to %s (host %s)", req.URL.Scheme, req.URL.Hostname())
+	}
+	return nil
+}
+
+// fetchWith returns a fetch that reads a file:// URL from disk and an
+// http(s) URL with hc; the body is capped. A non-empty accept is sent as the
+// Accept header (the head lookup asks for the bare-sha media type).
+func fetchWith(hc *http.Client, accept string) func(context.Context, string) ([]byte, error) {
+	return func(ctx context.Context, raw string) ([]byte, error) {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return nil, errors.New("not a valid URL")
+		}
+		if u.Scheme == "file" {
+			return os.ReadFile(u.Path)
+		}
+		if u.Scheme != "https" && u.Scheme != "http" {
+			return nil, fmt.Errorf("unsupported URL scheme %q", u.Scheme)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+		if err != nil {
+			return nil, errors.New("not a valid URL")
+		}
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			return nil, errors.New(scrub(err, raw))
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+				return nil, fmt.Errorf("HTTP %d (rate limited or refused)", resp.StatusCode)
+			}
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(b) > maxBody {
+			return nil, errors.New("the answer is too large")
+		}
+		return b, nil
+	}
 }
 
 // realWriteTemp writes data to a new 0600 file in the temp dir.

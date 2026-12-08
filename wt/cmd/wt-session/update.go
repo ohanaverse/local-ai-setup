@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/ohanaverse/local-ai-setup/wt/internal/buildinfo"
 	"github.com/ohanaverse/local-ai-setup/wt/internal/selfupdate"
 	"github.com/spf13/cobra"
@@ -52,6 +54,9 @@ func updateCmd(envFor func(cmd *cobra.Command, yes bool) selfupdate.Env, root fu
 				}
 				code, err := selfupdate.RunClient(cmd.Context(), ref, check, yes, env)
 				return selfupdate.Result(code, err)
+			}
+			if cmd.Flags().Changed("ref") {
+				fmt.Fprintf(cmd.ErrOrStderr(), "wt: --ref applies only to a machine without a checkout; updating from %s\n", root())
 			}
 			code, err := selfupdate.RunCheckout(cmd.Context(), root(), check, env)
 			return selfupdate.Result(code, err)

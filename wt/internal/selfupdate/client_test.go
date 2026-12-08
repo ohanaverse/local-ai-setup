@@ -3,6 +3,8 @@ package selfupdate
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -32,6 +34,7 @@ func (c *client) env() Env {
 	}
 	e.Getenv = func(k string) string { return c.getenv[k] }
 	e.Commit = func() string { return c.commit }
+	e.ExecDir = func() string { return "" }
 	return e
 }
 
@@ -170,5 +173,101 @@ func TestClientScriptFailureIsExit2(t *testing.T) {
 	code, err = RunClient(context.Background(), "HEAD", false, true, c.env())
 	if code != 1 || err == nil || len(c.calls) != 0 {
 		t.Errorf("download: %d %v calls %q", code, err, c.calls)
+	}
+}
+
+// TestClientPrefixIsInferredFromTheRunningWt proves the installer gets
+// LOCAL_AI_PREFIX set to the directory of the running wt, an explicit
+// LOCAL_AI_PREFIX wins untouched, and an unresolvable executable adds nothing.
+// Why: a client installed with --prefix must be updated in place, not into the
+// default directory while the wt on PATH stays old.
+func TestClientPrefixIsInferredFromTheRunningWt(t *testing.T) {
+	run := func(dir string, getenv map[string]string) string {
+		c := &client{body: "x", getenv: getenv}
+		e := c.env()
+		e.ExecDir = func() string { return dir }
+		if code, err := RunClient(context.Background(), "main", false, true, e); code != 0 || err != nil {
+			t.Fatalf("%d %v", code, err)
+		}
+		return c.calls[0]
+	}
+	if got := run("/opt/wt/bin", nil); got != "env LOCAL_AI_REF=main LOCAL_AI_PREFIX=/opt/wt/bin bash /tmp/inst.sh" {
+		t.Errorf("inferred: %q", got)
+	}
+	if got := run("/opt/wt/bin", map[string]string{"LOCAL_AI_PREFIX": "/mine"}); strings.Contains(got, "LOCAL_AI_PREFIX") {
+		t.Errorf("explicit prefix overridden: %q", got)
+	}
+	if got := run("", nil); strings.Contains(got, "LOCAL_AI_PREFIX") {
+		t.Errorf("unresolvable: %q", got)
+	}
+}
+
+// TestClientNeverPrintsURLCredentials proves a LOCAL_AI_INSTALL_URL or
+// LOCAL_AI_HEAD_URL with userinfo is redacted in the question, the Downloaded
+// line and every error. Why: a mirror URL may carry a token.
+func TestClientNeverPrintsURLCredentials(t *testing.T) {
+	const secret = "TOPSECRET"
+	env := map[string]string{
+		"LOCAL_AI_INSTALL_URL": "https://user:" + secret + "@mirror.example/install.sh",
+		"LOCAL_AI_HEAD_URL":    "https://user:" + secret + "@mirror.example/head",
+	}
+	c := &client{body: "x", getenv: env}
+	c.tty, c.answer = true, true
+	if code, err := RunClient(context.Background(), "main", false, false, c.env()); code != 0 || err != nil {
+		t.Fatalf("%d %v", code, err)
+	}
+	all := c.out.String() + strings.Join(c.asked, "\n")
+	if strings.Contains(all, secret) || !strings.Contains(all, "mirror.example") {
+		t.Errorf("output %q", all)
+	}
+	for _, check := range []bool{false, true} {
+		c = &client{commit: shaA, fetchEr: errors.New("boom"), getenv: env}
+		_, err := RunClient(context.Background(), "main", check, true, c.env())
+		if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(c.out.String(), secret) {
+			t.Errorf("check %v: err %v out %q", check, err, c.out.String())
+		}
+	}
+	c = &client{commit: shaA, body: "<html>", getenv: env}
+	if _, err := RunClient(context.Background(), "main", true, false, c.env()); err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("malformed head: %v", err)
+	}
+}
+
+// TestFetchRefusesAnHTTPSDowngradeRedirect proves the real fetch's redirect
+// policy refuses a redirect from https to http, naming only the host. Why: a
+// downgrade would let the installer be swapped on the wire.
+func TestFetchRefusesAnHTTPSDowngradeRedirect(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("script")) }))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL, http.StatusFound)
+	}))
+	defer secure.Close()
+	hc := secure.Client()
+	hc.CheckRedirect = noDowngrade
+	_, err := fetchWith(hc, "")(context.Background(), secure.URL)
+	if err == nil || !strings.Contains(err.Error(), "refusing a redirect from https to http") || strings.Contains(err.Error(), "script") {
+		t.Errorf("err %v", err)
+	}
+}
+
+// TestFetchSendsTheShaAcceptOnlyWhenAsked proves the Accept header is sent for
+// the head lookup and not for the installer download. Why: the installer
+// request should carry nothing GitHub-specific.
+func TestFetchSendsTheShaAcceptOnlyWhenAsked(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Accept"))
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	if _, err := fetchWith(srv.Client(), shaAccept)(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetchWith(srv.Client(), "")(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != shaAccept || got[1] == shaAccept {
+		t.Errorf("Accept headers %q", got)
 	}
 }

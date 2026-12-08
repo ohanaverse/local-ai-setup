@@ -118,7 +118,7 @@ func clientRun(t *testing.T, tty bool, args ...string) (string, error, []string,
 // Why: a moved checkout or a tarball build must still be updatable.
 func TestUpdateWithVanishedRootUsesClientPath(t *testing.T) {
 	_, err, fetched, calls := clientRun(t, false, "--yes", "--ref", "v2")
-	if err != nil || len(fetched) != 1 || !strings.Contains(fetched[0], "/v2/install.sh") || len(calls) != 1 || !strings.HasPrefix(calls[0], "env LOCAL_AI_REF=v2 bash ") {
+	if err != nil || len(fetched) != 1 || !strings.Contains(fetched[0], "/v2/install.sh") || len(calls) != 1 || !strings.HasPrefix(calls[0], "env LOCAL_AI_REF=v2 ") {
 		t.Errorf("err %v fetched %q calls %q", err, fetched, calls)
 	}
 }
@@ -138,5 +138,34 @@ func TestUpdateClientBadRefIsExit1(t *testing.T) {
 	_, err, fetched, _ := clientRun(t, true, "--yes", "--ref", "../x")
 	if exitcode.Of(err) != 1 || len(fetched) != 0 {
 		t.Errorf("err %v fetched %q", err, fetched)
+	}
+}
+
+// TestUpdateRefWithCheckoutSaysItIsIgnored proves --ref given on a machine
+// with a usable checkout prints one stderr line naming the checkout and still
+// updates from it. Why: a silently ignored flag reads as honoured.
+func TestUpdateRefWithCheckoutSaysItIsIgnored(t *testing.T) {
+	var calls []string
+	var errBuf bytes.Buffer
+	envFor := func(cmd *cobra.Command, yes bool) selfupdate.Env {
+		return selfupdate.Env{
+			Run: func(_ context.Context, _, name string, a ...string) (string, int, error) {
+				calls = append(calls, name+" "+strings.Join(a, " "))
+				return "", 0, nil
+			},
+			Stat: func(string) bool { return true },
+			Yes:  yes,
+			Out:  cmd.OutOrStdout(),
+		}
+	}
+	c := updateCmd(envFor, func() string { return "/r" })
+	c.SetOut(&bytes.Buffer{})
+	c.SetErr(&errBuf)
+	c.SetArgs([]string{"--yes", "--ref", "v3"})
+	if err := c.Execute(); err != nil || len(calls) != 1 || calls[0] != "make -C /r install-all" {
+		t.Fatalf("err %v calls %q", err, calls)
+	}
+	if got := errBuf.String(); !strings.Contains(got, "--ref applies only to a machine without a checkout; updating from /r") {
+		t.Errorf("stderr %q", got)
 	}
 }

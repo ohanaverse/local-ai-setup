@@ -59,6 +59,19 @@ else is exit 1 before any network call. The installer is
   removed after) and runs `bash` on it with stdin from `/dev/null` and
   `LOCAL_AI_REF=<ref>` set. A non-zero script exit is exit 2: the install may be
   partly updated, rerun it.
+- **Where it installs:** the script gets `LOCAL_AI_PREFIX` set to the
+  directory of the running `wt` (symlinks resolved), so a client installed with
+  `--prefix /opt/wt/bin` is updated in place; an explicit `LOCAL_AI_PREFIX`
+  in the environment wins, and an executable that cannot be resolved adds
+  nothing (the installer's default applies). A non-default `--src` or `--agents`
+  is not inferred: give it again through `LOCAL_AI_SRC` and `LOCAL_AI_AGENTS`.
+- **Trust:** `LOCAL_AI_INSTALL_URL` is a trust boundary, because the script at
+  that URL is run with `bash`; point it only at a source you trust. An inherited
+  `LOCAL_AI_TARBALL_URL` is passed through to `install.sh`, so the source built
+  may not come from the ref named in the question. URLs are printed with any
+  password hidden, and a redirect from an https URL to a non-https one is refused.
+- **`--ref` with a checkout:** ignored (the checkout path wins); one stderr line
+  says so and names the checkout.
 - **`--check`:** compares this build's stamped commit with the ref's head, read
   from an unauthenticated `GET` of
   `https://api.github.com/repos/ohanaverse/local-ai-setup/commits/<ref>` with
