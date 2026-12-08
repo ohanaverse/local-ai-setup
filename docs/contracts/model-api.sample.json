@@ -75,8 +75,8 @@
   },
   "profiles": {
     "profiles_version": 1,
-    "automatic": {"text": "# automatic profiles\n[[profile]]\nname = \"fast\"\n"},
-    "slots": {"text": "# slot profiles\n[work]\nopus = \"alias/claude-opus\"\n"},
+    "automatic": {"text": "# automatic profiles\nenabled = true\n\n[[profiles]]\nagent = \"codex\"\nmatch = \"location\"\nlocation = \"local\"\nargs = [\"-c\", \"model_reasoning_effort=low\"]\n"},
+    "slots": {"text": "# slot profiles\n[[profile]]\nname = \"work\"\nagent = \"claude\"\ndefault = \"opus\"\n\n[profile.slots]\nopus = \"alias/claude-opus\"\n"},
     "problems": []
   },
   "usage": {
