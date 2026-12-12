@@ -175,3 +175,36 @@ func TestOpenCodeYoloPassthroughSubcommand(t *testing.T) {
 		t.Errorf("args = %v, want [--auto=true models]", got)
 	}
 }
+
+// TestOpenCodeReorderYolo pins where ReorderYolo puts the flag: behind "run"
+// even after the root's known global options, never twice when the user passed
+// --auto, and nowhere for an argv it cannot place (an unknown option's arity
+// is unknown, so "run" might be its value). Why it matters: opencode v2.4.6
+// rejects the flag before "run" (issue #849).
+func TestOpenCodeReorderYolo(t *testing.T) {
+	d := opencodeDriver{}
+	const y = "--auto=true"
+	tests := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"run first", []string{y, "run", "x"}, []string{"run", y, "x"}},
+		{"run only", []string{y, "run"}, []string{"run", y}},
+		{"bool global before run", []string{y, "--print-logs", "run", "x"}, []string{"--print-logs", "run", y, "x"}},
+		{"value global before run", []string{y, "--model", "m", "run", "x"}, []string{"--model", "m", "run", y, "x"}},
+		{"equals global before run", []string{y, "--log-level=INFO", "run", "x"}, []string{"--log-level=INFO", "run", y, "x"}},
+		{"user --auto after run", []string{y, "run", "--auto", "x"}, []string{"run", "--auto", "x"}},
+		{"user --auto=false after run", []string{y, "run", "--auto=false", "x"}, []string{"run", "--auto=false", "x"}},
+		{"unknown option before run", []string{y, "--weird", "run", "x"}, []string{y, "--weird", "run", "x"}},
+		{"other subcommand", []string{y, "models"}, []string{y, "models"}},
+		{"no yolo flag", []string{"run", "x"}, []string{"run", "x"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := d.ReorderYolo(tc.in); !slices.Equal(got, tc.want) {
+				t.Errorf("ReorderYolo(%v) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
