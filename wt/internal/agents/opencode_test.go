@@ -149,10 +149,10 @@ func TestOpenCodeYoloFlagIsAuto(t *testing.T) {
 }
 
 // TestOpenCodeYoloPassthroughSubcommand pins the argv of a yolo launch whose
-// passthrough args start with a subcommand (`wt --yolo -A opencode -- run
-// "do X"`): the flag must carry its own value, so opencode still resolves
-// "run". With a bare "--auto" there, opencode printed its root help instead
-// of running the prompt.
+// passthrough args start with "run" (`wt --yolo -A opencode -- run "do X"`):
+// the flag must follow "run" (opencode v2.4.6 rejects it before, issue #849)
+// and carry its own value ("=true"; a bare "--auto" before a subcommand
+// swallowed it on 1.18).
 func TestOpenCodeYoloPassthroughSubcommand(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -163,7 +163,15 @@ func TestOpenCodeYoloPassthroughSubcommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildLaunchCmdGateway: %v", err)
 	}
-	if got := cmd.Args[1:]; !slices.Equal(got, []string{"--auto=true", "run", "do X"}) {
-		t.Errorf("args = %v, want [--auto=true run \"do X\"]", got)
+	if got := cmd.Args[1:]; !slices.Equal(got, []string{"run", "--auto=true", "do X"}) {
+		t.Errorf("args = %v, want [run --auto=true \"do X\"]", got)
+	}
+	// Another subcommand keeps the flag leading: only "run" is known to need it after.
+	cmd, _, err = BuildLaunchCmdGateway("opencode", config.Model{Native: true, ModelName: "native"}, t.TempDir(), true, Gateway{}, nil, []string{"models"})
+	if err != nil {
+		t.Fatalf("BuildLaunchCmdGateway: %v", err)
+	}
+	if got := cmd.Args[1:]; !slices.Equal(got, []string{"--auto=true", "models"}) {
+		t.Errorf("args = %v, want [--auto=true models]", got)
 	}
 }
